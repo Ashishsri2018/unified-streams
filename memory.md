@@ -237,3 +237,33 @@ Chronological summary of sessions and outcomes. Full technical detail lives in t
 - Definite defect: 30 URLs contain unencoded spaces (22x Beamup 4khdHub, 6x Railway MoviezWap, 2x Beamup Movies4U) and strict clients reject them. Percent-encoding them recovers 15 links (10 Beamup, 5 Railway).
 - Persistent failures (retry unchanged): 429 x26 and 500 x6 on Railway; 403 x12 NetMirror on Beamup ignore Referer/UA changes; 404 clusters are `asrmo/wetki` (Railway 25) and `gpdl.rohitkiskk.workers.dev` (Beamup 31). Worst Railway providers: Dahmermovies 0/15, CNCVerse Bridge 0/6, MoviezWap 0/6, Quinox 12/29.
 - Findings only; no code, config, or deployment changes were made. Raw data in `/tmp/opencode/our_{addons,probe}.json`.
+
+## PenguPlay-inspired UI redesign plan (Nov 29 2026)
+- Created `ui-redesign-plan.md`: a detailed, phased plan for a server-rendered dashboard UI modeled on https://pengu.uk/ for `/configure`, `/status`, and `/providers`, with visual alignment for `/admin`.
+- Plan covers: reference analysis and exact design tokens, current UI audit, target IA (Overview/Sources/Filters/Install/Status), component and layout specs, accessibility/performance budgets, state and persistence model, asset/API architecture, provider-catalog contract, testing strategy, file-by-file changes, risks, and acceptance criteria.
+- Key decisions: no React or new dependencies; keep `UserConfig` v2 and the existing manifest URL format; expose fleet selection via `backends`; make the public provider catalog read-only (per-user provider selection deferred to Phase 3 with worker contract changes); keep `/status` and `/providers` routes; use native `<dialog>` for the install modal and mobile drawer; no accounts, server config, Jellyfin, donation, ranking, or formatter features.
+- No code, build, deploy, commit, or push performed.
+
+## UI redesign implementation: Phases 0-2 (Nov 29 2026)
+- Implemented `ui-redesign-plan.md` Phases 0-2 (Phase 3 per-user selection and config compression deferred as planned). No new runtime dependencies, no build/deploy/commit/push.
+- Phase 0: added `src/addon/ui/` with tokens/layout/components CSS, hashed `/ui/app.css` and `/ui/app.js` asset routes (ETag/304/HEAD/immutable cache), nonce-safe bootstrap serializer with Zod cookie validation, and pure config/catalog helpers. Critical tokens stay inline; full CSS moved to the asset route because the inline payload exceeded 18KB.
+- Phase 1: `/configure` now renders a dashboard shell (sidebar, drawer, sticky topbar, five hash-routed panels). Fleet switches read/write `UserConfig.backends`; filters map to `StreamFilterConfig`; install/copy/open/reset and a native install dialog are wired. Config URL encoding retains v2 key order and byte parity with `encodeUserConfig`. Last config persists in `localStorage`; URL prefill wins. Theme/sidebar cookies drive no-flash rendering.
+- Phase 2: added `GET/HEAD /api/providers/catalog` with 1500ms per-fleet timeout, locked-provider filtering, field sanitization, 15s cache, and HTTP 200 fail-open. Sources renders a searchable grouped catalog; the native Status panel fetches `/health`, polls every 15s only while visible, and aborts in-flight requests. `/status`, `/providers`, and `/admin` now share the token palette; `/providers` gained a Sources CTA.
+- Tests: updated `tests/features/app.test.ts` for the bootstrap/asset contract; added `tests/features/uiAssets.test.ts`, `tests/features/providerCatalog.test.ts`, and `tests/unit/uiConfig.test.ts` (config parity, validation, catalog sanitization, bootstrap escaping). `npm run lint`, `npm run typecheck`, `npx vitest run tests/unit`, and `npm run test:feature` (355/355) pass.
+- Docs: rewrote `styleguide.md`, added a public dashboard UI section to `architecture.md`, appended caveats to `known-issues.md`. Manual browser checks (keyboard, 320/1440px, reduced motion, both themes) still needed before deploy.
+
+## Local UI smoke test and standalone-page CSS fix (Nov 29 2026)
+- Started `DATA_DIR=./data npm run dev` locally and verified `/configure`, `/status`, `/providers`, `/health`, `/ui/app.css`, `/ui/app.js`, and `/api/providers/catalog` all return 200; catalog reported 27/45/64 providers per fleet; HEAD and CSP headers checked.
+- Found that moving `/status`, `/providers`, and `/admin` onto the shared CSS dropped legacy `main` width/padding, `header` flex layout, `.brand`, `.logo`, `.subtitle`, `.button`, and table max-height rules. Added those to `src/addon/ui/components.ts` (standalone-only rules scoped with `body:not(.app)`); rechecked every page for classes without CSS rules (none remain).
+- Re-ran `npm run typecheck`, `npm run lint`, 12 unit tests, and 355 feature tests: all pass. Dev server stopped after verification (`port7000=000`). No build, deploy, commit, or push.
+
+## Remaining UI gap fixes (Nov 29 2026)
+- Added keyboard/touch tooltips to the Filters cards (`:focus-within`/`:hover` plus tap-to-pin with Escape/outside-click close) and wired `data-action="tip"` in the client.
+- Migrated `/status` off the legacy inline script: it now renders `renderStatusPanel()` in a simplified shell with the bootstrap payload and hashed `/ui/app.js`. Kept `getStatusScripts()` only for legacy unit coverage; updated app/statusHtml test assertions to the shared markup.
+- Sources now shows per-fleet catalog errors and updater state; Overview quick stats show cache hit rate and memory.
+- Added comment/whitespace compactors for the shared CSS and JS bundles (CSS 27KB→24KB, JS 48KB→39KB raw; gzip 5.3KB / 10.6KB) with runtime syntax and DOM smoke tests. Raw budgets remain unmet; documented in `known-issues.md`.
+- Updated tests and docs. Verified `npm run typecheck`, `npm run lint`, 12 unit tests, 355 feature tests, and a live smoke test (`/status` uses the shared runtime; three tooltip triggers on `/configure`); dev server stopped afterwards. No build, deploy, commit, or push.
+
+## Switch button CSS fix (Nov 29 2026)
+- Symptom: filter/fleet toggles looked like circles and appeared unresponsive. Cause: shared `button` base rule forces `min-height:40px`, overriding the 22px `.switch` height. Fixed with `min-height:0`/`min-width:0` overrides on `.switch`, `.help`, `.chip button`, and admin `td.row-actions button`; added regression assertions in `uiAssets.test.ts`.
+- Note: "Include unknown …" switches stay disabled until their bound filter is set; the hint text next to them explains why. All lint/typecheck/unit/feature checks pass (355 tests). Server stopped as requested.

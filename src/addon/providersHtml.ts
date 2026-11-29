@@ -1,3 +1,5 @@
+import { UI_CSS } from './ui/assets.js';
+
 export interface ProvidersPageOptions {
   addonName: string;
   logoUrl: string;
@@ -6,97 +8,25 @@ export interface ProvidersPageOptions {
 }
 
 export function getProvidersCss(): string {
-  return `:root {
-  color-scheme: dark;
-  --bg: #070b14;
-  --panel: #101827;
-  --line: #243044;
-  --text: #e5edf8;
-  --muted: #93a4bc;
-  --accent: #60a5fa;
-  --ok: #34d399;
-  --bad: #fb7185;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  min-height: 100vh;
-  font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-  color: var(--text);
-  background: radial-gradient(900px 500px at 10% -10%, #1d2a5a55, transparent), var(--bg);
-}
-main { max-width: 900px; margin: 0 auto; padding: 40px 20px 80px; }
-header {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  margin-bottom: 24px;
-}
+  return `${UI_CSS}
 .brand { display: flex; gap: 14px; align-items: center; }
-.logo { width: 52px; height: 52px; border-radius: 15px; }
-h1 { margin: 0; font-size: clamp(22px, 3vw, 30px); letter-spacing: -.03em; }
-p { margin: 0; color: var(--muted); }
-.subtitle { margin-top: 4px; font-size: 13px; }
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: #0a121f;
-  font-weight: 700;
-  letter-spacing: .04em;
-  font-size: 12px;
-}
-.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 12px var(--ok); }
-.section {
-  background: linear-gradient(180deg, #111b2bdd, #0c1422ee);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 20px;
-  box-shadow: 0 14px 40px #0005;
-}
-.section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-.section h2 { margin: 0; font-size: 17px; }
-.chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.logo { width: 52px; height: 52px; border-radius: var(--radius-lg); }
+.subtitle { margin-top: 4px; font-size: var(--text-sm); }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .provider {
   display: inline-flex;
   align-items: center;
-  padding: 8px 13px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: #0a121f;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
-.empty { color: var(--muted); }
-.error-line {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: #3d1620;
-  color: #fecdd3;
-  font-size: 13px;
-}
-.actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-button, .button {
-  appearance: none;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 9px 14px;
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-  text-decoration: none;
-  background: #162136;
-  color: var(--text);
-}
-button:hover, .button:hover { border-color: #35507a; }
-.footer { margin-top: 18px; color: var(--muted); font-size: 12px; }`;
+.empty { color: var(--muted); }`;
 }
 
 export function getProvidersScripts(): string {
@@ -174,7 +104,8 @@ export function renderProvidersPage(options: ProvidersPageOptions): string {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#101114" />
 <title>${options.addonName} - Working providers</title>
 <style nonce="${options.scriptNonce}">${css}</style>
 </head>
@@ -189,6 +120,7 @@ export function renderProvidersPage(options: ProvidersPageOptions): string {
       </div>
     </div>
     <div class="actions">
+      <a class="button" href="${options.configureUrl}#sources">Open source catalog</a>
       <a class="button" href="${options.configureUrl}">Configure</a>
       <button type="button" id="providers-refresh">Refresh</button>
     </div>

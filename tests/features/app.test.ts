@@ -191,8 +191,20 @@ describe('gateway HTTP endpoints and contract', () => {
     const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
     expect(nonce).toBeTruthy();
     expect(csp).not.toContain("'unsafe-inline'");
-    expect(res.text).toContain(`<script nonce="${nonce}">`);
     expect(res.text).toContain(`<style nonce="${nonce}">`);
+    expect(res.text).toContain('/ui/app.css?v=');
+    expect(res.text).toContain('/ui/app.js?v=');
+    expect(res.text).toContain(`nonce="${nonce}" defer`);
+    expect(res.text).toContain('id="us-bootstrap"');
+    expect(res.text).toContain('data-panel="overview"');
+    expect(res.text).toContain('data-tab="sources"');
+    expect(res.text).toContain('data-tab="filters"');
+    expect(res.text).toContain('data-tab="install"');
+    expect(res.text).toContain('data-tab="status"');
+    expect(res.text).toContain('id="fleet-switch-sa7"');
+    expect(res.text).toContain('data-action="tip"');
+    expect(res.text).toContain('role="tooltip"');
+    expect(csp).toContain("connect-src 'self'");
   });
 
   it('GET /:config/configure prefills the saved configuration', async () => {
@@ -204,12 +216,14 @@ describe('gateway HTTP endpoints and contract', () => {
     });
     const res = await request(app).get(`/${encoded}/configure`);
     expect(res.status).toBe(200);
-    expect(res.text).toContain('const PREFILL_CONFIG = ');
+    expect(res.text).toContain('id="us-bootstrap"');
+    expect(res.text).toContain('data-panel="sources"');
     expect(res.text).toContain('"maxRes":720');
     expect(res.text).toContain('"backends":["vega"]');
     expect(res.text).toContain('"subtitleLangs":["en","es"]');
     expect(res.text).toContain('"includeUnknownSubtitleLang":false');
     expect(res.text).toContain('Stream filters');
+    expect(res.text).toContain('id="fleet-switch-vega"');
     expect(res.text).not.toContain('Provider fleets');
     expect(res.text).not.toContain('id="fleet-sa7"');
     expect(res.text).toContain('id="subtitleLangs"');
@@ -329,9 +343,14 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(resGet.status).toBe(200);
     expect(resGet.headers['content-type']).toContain('text/html');
     expect(resGet.headers['x-frame-options']).toBe('DENY');
-    expect(resGet.text).toContain('Unified Streams status');
-    expect(resGet.text).toContain('provider-rows');
-    expect(resGet.text).toContain('provider-search');
+    expect(resGet.text).toContain('Unified Streams - Status');
+    expect(resGet.text).toContain('id="status-rows"');
+    expect(resGet.text).toContain('id="status-search"');
+    expect(resGet.text).toContain('id="us-bootstrap"');
+    expect(resGet.text).toContain('/ui/app.js?v=');
+    expect(resGet.text).toContain('data-panel="status"');
+    expect(resGet.text).toContain('data-action="health-retry"');
+    expect(resGet.text).not.toContain('provider-rows');
     expect(resGet.text).toContain('Fleets');
     expect(resGet.text).toContain('Providers');
 
@@ -343,8 +362,8 @@ describe('gateway HTTP endpoints and contract', () => {
     const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
     expect(nonce).toBeTruthy();
     expect(csp).not.toContain("'unsafe-inline'");
-    expect(resGet.text).toContain(`<script nonce="${nonce}">`);
     expect(resGet.text).toContain(`<style nonce="${nonce}">`);
+    expect(resGet.text).toContain(`nonce="${nonce}" defer`);
   });
 
   it('GET and HEAD /providers render the working providers page', async () => {

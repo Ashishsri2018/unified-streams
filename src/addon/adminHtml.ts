@@ -1,5 +1,5 @@
 import type { AdminRuntimeSettings } from './stream.js';
-import { getStatusCss } from './statusHtml.js';
+import { UI_CSS } from './ui/assets.js';
 
 export interface AdminPageOptions {
   addonName: string;
@@ -37,7 +37,7 @@ function escapeHtml(value: string): string {
 }
 
 function baseCss(): string {
-  return `${getStatusCss()}
+  return `${UI_CSS}
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .section-head h2 { margin: 0; }
 .provider-name { font-weight: 650; }
@@ -53,7 +53,7 @@ td.provider-cell { white-space: normal; min-width: 180px; }
 .updated { color: #ddd6fe; border-color: #6d28d9; background: #1e1035; }
 .warn { color: #fecdd3; font-size: 12px; word-break: break-word; }
 td.row-actions { text-align: right; white-space: nowrap; }
-td.row-actions button { padding: 6px 12px; font-size: 12px; }
+td.row-actions button { min-height: 0; padding: 6px 12px; font-size: 12px; }
 td.row-actions button + button { margin-left: 6px; }
 td.row-actions button:disabled { opacity: .45; cursor: not-allowed; }
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }

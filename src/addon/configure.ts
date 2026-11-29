@@ -1,16 +1,8 @@
 import type { Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { decodeUserConfig } from './userConfig.js';
-import { renderConfigurePageHtml } from './configureHtml.js';
-
-function escapeJsonForScript(json: string): string {
-  return json
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-}
+import { readUiCookies } from './ui/bootstrap.js';
+import { renderConfigurePageHtml } from './ui/pages.js';
 
 function normalizeBaseUrl(value: string): string | null {
   try {
@@ -43,11 +35,21 @@ export function getPublicBaseUrl(req: Request, configuredPublicUrl?: string): st
   return `${fallbackProto}://localhost:7000`;
 }
 
-export function handleConfigure(req: Request, res: Response, configuredPublicUrl?: string): void {
-  const baseUrl = getPublicBaseUrl(req, configuredPublicUrl);
+export interface ConfigurePageOptions {
+  publicBaseUrl?: string;
+  addonVersion: string;
+  adminEnabled: boolean;
+}
+
+export function handleConfigure(
+  req: Request,
+  res: Response,
+  options: ConfigurePageOptions = { addonVersion: 'development', adminEnabled: false },
+): void {
+  const baseUrl = getPublicBaseUrl(req, options.publicBaseUrl);
   const rawConfig = req.params.config;
   const userConfig = decodeUserConfig(rawConfig);
-  const prefillJson = escapeJsonForScript(JSON.stringify(userConfig));
+  const cookies = readUiCookies(req);
   const nonce = crypto.randomBytes(16).toString('base64');
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -57,7 +59,7 @@ export function handleConfigure(req: Request, res: Response, configuredPublicUrl
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader(
     'Content-Security-Policy',
-    `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}' https:; img-src 'self' data: https:;`,
+    `default-src 'self'; script-src 'nonce-${nonce}' 'self'; style-src 'nonce-${nonce}' 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self';`,
   );
   res.setHeader('Access-Control-Allow-Origin', '*');
 
@@ -66,6 +68,16 @@ export function handleConfigure(req: Request, res: Response, configuredPublicUrl
     return;
   }
 
-  const html = renderConfigurePageHtml(baseUrl, prefillJson, nonce);
+  const html = renderConfigurePageHtml({
+    baseUrl,
+    addonName: 'Unified Streams',
+    version: options.addonVersion,
+    adminEnabled: options.adminEnabled,
+    config: userConfig,
+    configSource: rawConfig ? 'url' : 'default',
+    theme: cookies.theme,
+    sidebar: cookies.sidebar,
+    scriptNonce: nonce,
+  });
   res.status(200).send(html);
 }

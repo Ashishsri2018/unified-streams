@@ -10,6 +10,8 @@ import { handleManifestProxyRoute } from './manifestProxy.js';
 import { handleGramCinemaRefreshRoute } from './gramCinemaRefresh.js';
 import { buildManifest } from './manifest.js';
 import { handleLogoPng, handleLogoSvg, handleFavicon } from './logo.js';
+import { handleUiCss, handleUiJs } from './ui/assets.js';
+import { handleProviderCatalog } from './catalog.js';
 import { logger } from '../core/logger.js';
 
 function asyncRoute(
@@ -79,8 +81,14 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
   app.head(['/manifest.json', '/:config/manifest.json'], handleManifestRoute);
 
   // Configure routes
-  app.get(['/configure', '/:config/configure'], (req, res) => handleConfigure(req, res, ctx.publicBaseUrl));
-  app.head(['/configure', '/:config/configure'], (req, res) => handleConfigure(req, res, ctx.publicBaseUrl));
+  const configureRoute = (req: Request, res: Response) =>
+    handleConfigure(req, res, {
+      publicBaseUrl: ctx.publicBaseUrl,
+      addonVersion: ctx.addonVersion,
+      adminEnabled: Boolean(ctx.adminToken),
+    });
+  app.get(['/configure', '/:config/configure'], configureRoute);
+  app.head(['/configure', '/:config/configure'], configureRoute);
 
   // Manifest-only HLS proxy. Media segments stay on the upstream CDN.
   const manifestProxy = ctx.manifestProxy;
@@ -112,6 +120,15 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
   const streamRoute = asyncRoute((req, res) => handleStreamRoute(req, res, ctx));
   app.get(['/stream/:type/:id.json', '/:config/stream/:type/:id.json'], streamRoute);
   app.head(['/stream/:type/:id.json', '/:config/stream/:type/:id.json'], streamRoute);
+
+  // Shared dashboard assets and the public provider catalog
+  app.get('/ui/app.css', handleUiCss);
+  app.head('/ui/app.css', handleUiCss);
+  app.get('/ui/app.js', handleUiJs);
+  app.head('/ui/app.js', handleUiJs);
+  const catalogRoute = asyncRoute((req, res) => handleProviderCatalog(req, res, ctx));
+  app.get('/api/providers/catalog', catalogRoute);
+  app.head('/api/providers/catalog', catalogRoute);
 
   // Observability routes
   const healthRoute = asyncRoute((req, res) => handleHealth(req, res, ctx, startedAt));

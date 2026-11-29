@@ -406,3 +406,29 @@ Status: accepted; apply the migration and use one writer.
 - **Lazy load is best effort.** Enabling a provider loads its bundle from the active snapshot; a load failure is reported in the catalog (`lastError`) and does not fail the toggle. Disabling drops the bundle from the active snapshot but the underlying module cache for that snapshot is only fully released when the snapshot is replaced or the worker restarts.
 - **Gateway fan-out failures still return HTTP 200 with empty streams.** Admin catalog/selection endpoints can return 502/503 when a worker or its catalog is unavailable.
 - **Timeouts remain deploy-time.** The panel shows the effective values but does not change them. Runtime timeout edits would need the same versioned push/persist flow plus bounded Zod validation.
+
+## UI redesign (Phases 0-2, Nov 29 2026)
+
+- **No per-user provider selection.** `/api/providers/catalog` is read-only and
+  deliberately omits locked providers, `lastError`, `version`, and
+  `previousVersion`. Selecting individual providers needs the Phase 3 worker
+  request-filtering contract and cache-key changes; it is not implemented.
+- **Local persistence only.** Config is saved in `localStorage`; there is no
+  server-side account or sync. A config-bearing URL always wins over saved
+  settings, with a dismissible banner explaining the difference.
+- **Dialog support.** Install modal and mobile drawer rely on native
+  `<dialog>.showModal()`. Older browsers that lack it keep the inline install
+  actions on the page; the dialog simply does not open.
+- **Bundle sizes.** After whitespace/comment compaction the shared stylesheet is
+  ~24KB raw / ~5.3KB gzip and the client runtime is ~39KB raw / ~10.6KB gzip.
+  The gzip sizes are within ~6% of the plan's targets (5KB / 10KB); raw sizes
+  remain above the 18KB / 30KB targets because the feature set is broader than
+  those budgets assumed. Both are same-origin, hashed, immutable, and contain no
+  framework or third-party code. Meeting the raw targets would require removing
+  dashboard features or adding a minification build step (currently out of scope).
+- **Legacy status script.** `getStatusScripts()` in `statusHtml.ts` is retained
+  only for the existing `statusHtml.test.ts` unit coverage; the `/status` page
+  itself now uses the shared client runtime and no longer emits that inline script.
+- **Assets are immutable.** After changing `src/addon/ui/*`, the content hash in
+  `/ui/app.css?v=...` and `/ui/app.js?v=...` changes; browsers with a cached old
+  asset keep it until the new HTML is loaded. Never edit a served asset in place.

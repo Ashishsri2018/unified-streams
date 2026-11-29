@@ -66,18 +66,45 @@ start via `NODE_OPTIONS` (see `docker-entrypoint.sh`).
 - `src/addon/`: Gateway application layer:
   - `app.ts`: Express application with explicit HTTP method handlers.
   - `manifest.ts`: Stremio manifest generator.
-  - `configure.ts`: Accessible, responsive configuration UI.
+  - `configure.ts`: Dashboard configure route; derives the public base URL, decodes the v2 config, reads theme/sidebar cookies, sets CSP/headers, and renders the shared shell.
+  - `catalog.ts`: Public, read-only provider catalog with per-fleet sanitization, 15s in-memory cache, and fail-open responses.
+  - `ui/`: Shared dashboard design system (`tokens.ts`, `layout.ts`, `components.ts`), page renderers (`pages.ts`), bootstrap serialization (`bootstrap.ts`), pure config/catalog helpers (`shared.ts`), browser runtime (`client.ts`), and hashed asset handlers (`assets.ts`).
   - `stream.ts`: Stream resolution orchestrator.
   - `filters.ts`: Canonical stream filtering (resolution, size); inline `stream.subtitles` and `stream.drm` pass through unchanged.
   - `merge.ts`: URL classification, deduplication, and sorting. Every stream keeps its full `drm` object, and a DRM-bearing copy wins when the same URL is duplicated.
   - `health.ts` & `stats.ts`: Observability endpoints with aggregated provider metrics across fleets, real worker roundtrip latency measurements, updater error propagation, and accurate fleet working state (`ok`, `degraded`, `error`).
-  - `status.ts` & `statusHtml.ts`: Dark-mode real-time status dashboard with per-provider metrics table, filter search, prominent fleet working badges (`WORKING`, `DEGRADED`, `OFFLINE`), updater failure banners, and 15s auto-refresh.
+  - `status.ts` & `statusHtml.ts`: Standalone real-time status page with per-provider metrics table, search, fleet badges, and 15s auto-refresh; renders the shared status panel and client runtime in a simplified shell.
+  - `providers.ts` & `providersHtml.ts`: Standalone working-providers page using shared tokens, with a CTA to the configure Sources panel.
+  - `admin.ts` & `adminHtml.ts`: Protected provider admin; visual tokens come from the shared UI asset.
 - `src/fleets/`: Worker implementations:
   - `sa7/`: SA7 scraper engine running in isolated CommonJS context.
   - `nuvio/`: Nuvio scraper engine running in ES context. Non-blocking snapshot manager serves active in-memory snapshots immediately on incoming requests (stale-while-revalidate), triggering remote updates asynchronously in the background. Scraper manifest parser normalizes both relative `providers/*.js` paths and full remote `https://*.codeberg.page/...` URLs.
   - `vega/`: Vega scraper engine running in ES context. Preloads baseline providers and state store on startup; all updates execute out-of-band via `/internal/reload`.
 - `cloudflare/`: Optional remote log ingestion Worker, D1 settings backup, and D1 schema.
 - `scripts/`: Dev, policy check, icon verification, and deployment scripts.
+
+## 2a. Public dashboard UI
+
+`/configure` is a server-rendered dashboard shell with five hash-routed panels:
+`#overview`, `#sources`, `#filters`, `#install`, and `#status`. All panels are in
+the initial HTML (hidden except the active one); `src/addon/ui/client.ts` toggles
+them, manages config state, and writes derived values with `textContent`. The
+config URL format is unchanged: `base64url(JSON.stringify(UserConfig v2))`.
+
+- Theme and sidebar state come from validated `us_theme` / `us_sidebar` cookies.
+  Last config is kept in `localStorage`; URL prefill wins over stored config.
+- Fleet switches write `UserConfig.backends` (at least one fleet). Filters map
+  one-to-one to `StreamFilterConfig`; no new config fields were added.
+- `/ui/app.css` and `/ui/app.js` are hashed, immutable, ETag/HEAD-capable asset
+  routes. Only critical tokens are inline; CSP allows `'self'` plus the nonce.
+- `GET/HEAD /api/providers/catalog` fans out to `WorkerClient.getProviders()`
+  with a 1500ms per-fleet timeout, strips locked entries and all error/version
+  fields, caches for 15s keyed by policy version, and always returns HTTP 200.
+  `HEAD` performs no worker fan-out. There is no per-user provider selection.
+- The Status panel fetches `/health` directly, polls every 15s only while active
+  and visible, and aborts in-flight requests when hidden or when leaving the panel.
+- `/status` and `/providers` remain standalone pages/routes; `/admin` remains
+  protected and token-gated. All three now share the token palette.
 
 ## 3. Strict Rules & Boundaries
 - Gateway is the only public interface.

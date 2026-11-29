@@ -1,132 +1,18 @@
+import { UI_CSS } from './ui/assets.js';
+import { renderStandaloneStatusPageHtml } from './ui/pages.js';
+
 export interface StatusPageOptions {
   addonName: string;
   logoUrl: string;
   configureUrl: string;
   scriptNonce: string;
+  baseUrl?: string;
+  version?: string;
+  theme?: 'dark' | 'light';
 }
 
 export function getStatusCss(): string {
-  return `:root {
-  color-scheme: dark;
-  --bg: #070b14;
-  --panel: #101827;
-  --line: #243044;
-  --text: #e5edf8;
-  --muted: #93a4bc;
-  --accent: #60a5fa;
-  --ok: #34d399;
-  --warn: #fbbf24;
-  --bad: #fb7185;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  min-height: 100vh;
-  font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-  color: var(--text);
-  background: radial-gradient(900px 500px at 10% -10%, #1d2a5a55, transparent), var(--bg);
-}
-main { max-width: 1180px; margin: 0 auto; padding: 36px 20px 80px; }
-header {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  margin-bottom: 24px;
-}
-.brand { display: flex; gap: 14px; align-items: center; }
-.logo { width: 52px; height: 52px; border-radius: 15px; }
-h1 { margin: 0; font-size: clamp(22px, 3vw, 30px); letter-spacing: -.03em; }
-p { margin: 0; color: var(--muted); }
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: #0a121f;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .06em;
-  font-size: 11px;
-}
-.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
-.ok .dot { background: var(--ok); box-shadow: 0 0 12px var(--ok); }
-.degraded .dot { background: var(--warn); box-shadow: 0 0 12px var(--warn); }
-.error .dot { background: var(--bad); box-shadow: 0 0 12px var(--bad); }
-.ok { color: var(--ok); }
-.degraded { color: var(--warn); }
-.error { color: var(--bad); }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
-.card {
-  background: linear-gradient(180deg, #111b2bdd, #0c1422ee);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 18px;
-  box-shadow: 0 14px 40px #0005;
-}
-.card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
-.card .value { margin-top: 8px; font-size: 25px; font-weight: 750; letter-spacing: -.03em; }
-.card .sub { margin-top: 6px; color: var(--muted); font-size: 12px; }
-.section {
-  background: linear-gradient(180deg, #111b2bdd, #0c1422ee);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 20px;
-  margin-top: 18px;
-}
-.section h2 { margin: 0 0 14px; font-size: 17px; }
-.components { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
-.component { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: #0a121f; }
-.component-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.component-name { font-weight: 750; font-size: 15px; }
-.component-meta {
-  margin-top: 10px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 12px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.component-meta strong { color: var(--text); font-weight: 600; }
-.error-line { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #3d1620; color: #fecdd3; font-size: 12px; word-break: break-word; }
-.search-bar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
-.search-input {
-  background: #0a121f;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 12px;
-  font: inherit;
-  color: var(--text);
-  width: 100%;
-  max-width: 320px;
-  outline: none;
-}
-.search-input:focus { border-color: var(--accent); }
-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #1b2638; white-space: nowrap; }
-th { color: var(--muted); font-weight: 650; position: sticky; top: 0; background: #0d1624; }
-tr:hover td { background: #0e1828; }
-.table-wrap { overflow: auto; max-height: 560px; border: 1px solid var(--line); border-radius: 12px; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.muted { color: var(--muted); }
-.actions { display: flex; gap: 10px; flex-wrap: wrap; }
-button, .button {
-  appearance: none;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 9px 14px;
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-  text-decoration: none;
-  background: #162136;
-  color: var(--text);
-}
-button:hover, .button:hover { border-color: #35507a; }
-.footer { margin-top: 18px; color: var(--muted); font-size: 12px; }`;
+  return UI_CSS;
 }
 
 export function getStatusScripts(): string {
@@ -286,61 +172,11 @@ setInterval(refresh, 15000);`;
 }
 
 export function renderStatusPage(options: StatusPageOptions): string {
-  const css = getStatusCss();
-  const scripts = getStatusScripts();
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${options.addonName} - Status</title>
-<style nonce="${options.scriptNonce}">${css}</style>
-</head>
-<body>
-<main>
-  <header>
-    <div class="brand">
-      <img class="logo" src="${options.logoUrl}" alt="${options.addonName} Logo" />
-      <div>
-        <h1>${options.addonName} status</h1>
-        <p id="checked">Loading health...</p>
-      </div>
-    </div>
-    <div class="actions">
-      <a class="button" href="${options.configureUrl}">Configure</a>
-      <button type="button" id="refresh">Refresh</button>
-    </div>
-  </header>
-
-  <div id="overall" class="badge"><span class="dot"></span><span>loading</span></div>
-
-  <div class="grid" id="summary"></div>
-
-  <section class="section">
-    <h2>Fleets</h2>
-    <div class="components" id="components"></div>
-  </section>
-
-  <section class="section">
-    <h2>Providers</h2>
-    <div class="search-bar">
-      <input type="search" id="provider-search" class="search-input" placeholder="Filter providers (e.g. vega, anime, movie)..." />
-      <span class="muted" id="provider-count"></span>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th>Fleet</th><th>Provider</th><th>State</th><th>Calls</th><th>OK</th><th>Empty</th><th>Errors</th><th>Timeouts</th><th>Response</th><th>Yield</th><th>Avg ms</th><th>Last error</th></tr>
-        </thead>
-        <tbody id="provider-rows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <p class="footer">JSON: <a href="/health">/health</a> · <a href="/stats">/stats</a> · This page refreshes every 15 seconds.</p>
-</main>
-<script nonce="${options.scriptNonce}">${scripts}</script>
-</body>
-</html>`;
+  return renderStandaloneStatusPageHtml({
+    addonName: options.addonName,
+    baseUrl: options.baseUrl ?? options.configureUrl,
+    version: options.version ?? '',
+    theme: options.theme ?? 'dark',
+    scriptNonce: options.scriptNonce,
+  });
 }

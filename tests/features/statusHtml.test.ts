@@ -128,8 +128,9 @@ describe('status dashboard health refresh', () => {
       configureUrl: 'http://example.test/configure',
       scriptNonce: 'nonce',
     });
-    expect(html).toContain('<th>Response</th>');
-    expect(html).toContain('<th>Yield</th>');
+    expect(html).toContain('data-sort="responseRate"');
+    expect(html).toContain('data-sort="yieldRate"');
+    expect(html).toContain('id="us-bootstrap"');
   });
 
   it('renders response and yield rates per provider', async () => {
