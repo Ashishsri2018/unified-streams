@@ -142,20 +142,31 @@ jobs:
           if [ ${#CONFIG_PAIRS[@]} -gt 0 ]; then
             # Beamup's SSH wrapper forwards only one KEY=VALUE to Dokku per
             # call and rejects --no-restart, so sync one variable at a time.
-            for pair in "${CONFIG_PAIRS[@]}"; do
-              set +e
-              output=$(ssh "dokku@$BEAMUP_HOST" "config:set $APP $pair" 2>&1)
-              status=$?
-              set -e
-              printf '%s\n' "$output"
-              if [ "$status" -ne 0 ]; then
-                if printf '%s' "$output" | grep -q "All checks successful" || printf '%s' "$output" | grep -q "command finished succesfully"; then
-                  echo "::warning::Dokku config set succeeded; cluster sync hook completed with non-fatal status."
-                else
-                  exit "$status"
+            # Compare a hash first so unchanged secrets do not redeploy.
+            DESIRED_HASH="$(printf '%s\n' "${CONFIG_PAIRS[@]}" | sha256sum | cut -d' ' -f1)"
+            set +e
+            current="$(ssh "dokku@$BEAMUP_HOST" "config:get $APP ENV_SYNC_HASH" 2>/dev/null)"
+            current_status=$?
+            set -e
+            current="$(printf '%s\n' "$current" | tr -d '\r' | grep -E "^[0-9a-f]{64}$" | tail -n 1 || true)"
+            if [ "$current_status" -eq 0 ] && [ "$current" = "$DESIRED_HASH" ]; then
+              echo "Beamup environment already matches (hash $DESIRED_HASH); skipping sync."
+            else
+              for pair in "${CONFIG_PAIRS[@]}" "ENV_SYNC_HASH=$DESIRED_HASH"; do
+                set +e
+                output=$(ssh "dokku@$BEAMUP_HOST" "config:set $APP $pair" 2>&1)
+                status=$?
+                set -e
+                printf '%s\n' "$output"
+                if [ "$status" -ne 0 ]; then
+                  if printf '%s' "$output" | grep -q "All checks successful" || printf '%s' "$output" | grep -q "command finished succesfully"; then
+                    echo "::warning::Dokku config set succeeded; cluster sync hook completed with non-fatal status."
+                  else
+                    exit "$status"
+                  fi
                 fi
-              fi
-            done
+              done
+            fi
           fi
 
       - name: Push to Beamup
