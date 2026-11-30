@@ -11,11 +11,11 @@ const { values } = parseArgs({
   strict: false,
 });
 
-const endpoint = values.endpoint || process.env.CLOUDFLARE_LOG_ENDPOINT;
-const token = values.token || process.env.CLOUDFLARE_LOG_TOKEN;
+const endpoint = values.endpoint || process.env.CLOUDFLARE_WORKER_URL;
+const token = values.token || process.env.CLOUDFLARE_TOKEN;
 
 if (!endpoint) {
-  console.log('No CLOUDFLARE_LOG_ENDPOINT specified. Provide via env or --endpoint.');
+  console.log('No CLOUDFLARE_WORKER_URL specified. Provide via env or --endpoint.');
   process.exit(0);
 }
 

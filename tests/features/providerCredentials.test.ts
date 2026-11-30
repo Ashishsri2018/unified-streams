@@ -6,7 +6,6 @@ import { loadAppEnv } from '../../src/core/env.js';
 import {
   applyProviderCredentials,
   createProviderCredentialsStore,
-  migrateLegacyProviderCredentials,
   ProviderCredentialsPatchSchema,
 } from '../../src/core/providerCredentials.js';
 
@@ -149,100 +148,6 @@ describe('provider credentials store', () => {
       ProviderCredentialsPatchSchema.safeParse({ tmdbApiKey: 'line\nbreak' }).success,
     ).toBe(false);
     expect(ProviderCredentialsPatchSchema.parse({ tmdbApiKey: '' }).tmdbApiKey).toBeNull();
-  });
-  it('migrates and strips credentials from legacy settings JSON', () => {
-    const dir = tempDir();
-    try {
-      const store = createProviderCredentialsStore({ dataDir: dir });
-      store.load();
-      const env = loadAppEnv({
-        PROVIDER_SETTINGS_JSON: JSON.stringify({
-          vega: {
-            kv: {
-              febboxCookie: 'ui=legacy_febbox',
-              kartoons_device_session: { token: 'legacy_kartoons', deviceId: 'd1' },
-            },
-          },
-          nuvio: { fjoral: { cinemaTvToken: 'gc_session=legacy_provider' } },
-        }),
-        SCRAPER_SETTINGS_JSON: JSON.stringify({
-          fjoral: { cinemaTvToken: 'legacy_scraper', enable720p: false },
-          other: { keep: true },
-        }),
-      });
-
-      const result = migrateLegacyProviderCredentials(store, env);
-      expect(result.migrated).toEqual(['febboxUiCookie', 'gramCinemaToken', 'kartoonsToken']);
-      expect(result.stripped).toEqual(['febboxUiCookie', 'kartoonsToken', 'gramCinemaToken']);
-      expect(JSON.parse(env.PROVIDER_SETTINGS_JSON ?? '{}')).toEqual({
-        vega: { kv: { kartoons_device_session: { deviceId: 'd1' } } },
-        nuvio: { fjoral: {} },
-      });
-      expect(JSON.parse(env.SCRAPER_SETTINGS_JSON ?? '{}')).toEqual({
-        fjoral: { enable720p: false },
-        other: { keep: true },
-      });
-
-      const resolved = store.resolve(EMPTY_ENV);
-      expect(resolved.values.febboxUiCookie).toBe('ui=legacy_febbox');
-      expect(resolved.values.gramCinemaToken).toBe('legacy_scraper');
-      expect(resolved.values.kartoonsToken).toBe('legacy_kartoons');
-      expect(resolved.status.fields.febboxUiCookie.source).toBe('file');
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('strips empty legacy credential keys without migrating them', () => {
-    const dir = tempDir();
-    try {
-      const store = createProviderCredentialsStore({ dataDir: dir });
-      store.load();
-      const env = loadAppEnv({
-        PROVIDER_SETTINGS_JSON: JSON.stringify({ vega: { kv: { febboxCookie: '' } } }),
-        SCRAPER_SETTINGS_JSON: JSON.stringify({ fjoral: { cinemaTvToken: '   ' } }),
-      });
-
-      const result = migrateLegacyProviderCredentials(store, env);
-      expect(result.migrated).toEqual([]);
-      expect(result.stripped).toEqual(['febboxUiCookie', 'gramCinemaToken']);
-      expect(JSON.parse(env.PROVIDER_SETTINGS_JSON ?? '{}')).toEqual({
-        vega: { kv: {} },
-      });
-      expect(JSON.parse(env.SCRAPER_SETTINGS_JSON ?? '{}')).toEqual({ fjoral: {} });
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('does not migrate legacy credentials over an explicit clear or dedicated env value', () => {
-    const dir = tempDir();
-    try {
-      const store = createProviderCredentialsStore({ dataDir: dir });
-      store.load();
-      store.update({ gramCinemaToken: null });
-
-      const env = loadAppEnv({
-        FEBBOX_UI_COOKIE: 'ui=dedicated',
-        PROVIDER_SETTINGS_JSON: JSON.stringify({
-          vega: { kv: { febboxCookie: 'ui=legacy' } },
-          nuvio: { fjoral: { cinemaTvToken: 'legacy_provider' } },
-        }),
-      });
-
-      const result = migrateLegacyProviderCredentials(store, env);
-      expect(result.migrated).toEqual([]);
-      expect(result.stripped).toEqual(['febboxUiCookie', 'gramCinemaToken']);
-      expect(env.FEBBOX_UI_COOKIE).toBe('ui=dedicated');
-      expect(store.get().values.febboxUiCookie).toBeUndefined();
-      expect(store.resolve(env).status.fields.gramCinemaToken).toEqual({
-        configured: false,
-        source: 'cleared',
-      });
-      expect(store.resolve(env).values.febboxUiCookie).toBe('ui=dedicated');
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
   });
 
 });

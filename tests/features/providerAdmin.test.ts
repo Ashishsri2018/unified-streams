@@ -202,7 +202,7 @@ describe('provider admin gateway', () => {
     return createGatewayApp(ctx, Date.now());
   }
 
-  it('returns 404 for /admin when ADMIN_TOKEN is absent', async () => {
+  it('returns 404 for /admin when the admin token is absent', async () => {
     const app = makeApp();
     expect((await request(app).get('/admin')).status).toBe(404);
     expect((await request(app).post('/admin/api/providers/toggle')).status).toBe(404);
@@ -393,6 +393,8 @@ describe('provider admin gateway', () => {
       expect(page.status).toBe(200);
       expect(page.text).toContain('Cloudflare');
       expect(page.text).toContain('integration-cloudflareWorkerUrl');
+      expect(page.text).toContain('integration-logSink');
+      expect(page.text).toContain('integration-manifestProxyTokenTtlMs');
 
       const loaded = await request(app).get('/admin/api/integrations').set('Cookie', cookie);
       expect(loaded.status).toBe(200);
@@ -415,6 +417,8 @@ describe('provider admin gateway', () => {
           segmentProxyBaseUrl: 'https://segments.example',
           manifestProxySecret: 'manifest-secret-value',
           segmentProxyTokenTtlMs: '120000',
+          manifestProxyTokenTtlMs: '180000',
+          logSink: 'cloudflare',
         });
       expect(saved.status).toBe(200);
       expect(saved.body.ok).toBe(true);
@@ -428,6 +432,12 @@ describe('provider admin gateway', () => {
         source: 'file',
         value: 120000,
       });
+      expect(saved.body.fields.manifestProxyTokenTtlMs).toEqual({
+        configured: true,
+        source: 'file',
+        value: 180000,
+      });
+      expect(saved.body.fields.logSink).toEqual({ configured: true, source: 'file' });
       expect(JSON.stringify(saved.body)).not.toContain('cf-secret-token');
       expect(JSON.stringify(saved.body)).not.toContain('manifest-secret-value');
 
@@ -437,6 +447,8 @@ describe('provider admin gateway', () => {
       expect(persisted.cloudflareToken).toBe('cf-secret-token');
       expect(persisted.manifestProxySecret).toBe('manifest-secret-value');
       expect(persisted.segmentProxyTokenTtlMs).toBe(120000);
+      expect(persisted.manifestProxyTokenTtlMs).toBe(180000);
+      expect(persisted.logSink).toBe('cloudflare');
       expect(fs.statSync(path.join(configDir, 'runtime-config.json')).mode & 0o777).toBe(
         0o600,
       );
@@ -452,6 +464,12 @@ describe('provider admin gateway', () => {
         .set('Cookie', cookie)
         .send({ segmentProxyTokenTtlMs: '1000' });
       expect(invalidTtl.status).toBe(400);
+
+      const invalidSink = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ logSink: 'file' });
+      expect(invalidSink.status).toBe(400);
 
       const empty = await request(app)
         .post('/admin/api/integrations')

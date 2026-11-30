@@ -8,17 +8,17 @@ import {
   resolvePolicyProfileName,
   type FleetName,
 } from './providerPolicy.js';
+import {
+  parseProviderSettings,
+  parseScraperSettings,
+  parseVegaSettings,
+} from './fleetSettings.js';
 
 type Fleet = FleetName;
 
 export const DEFAULT_ANIMEAPI_URL = 'https://animeapi.my.id';
 export const DEFAULT_KITSU_URL = 'https://kitsu.io/api/edge';
 export const DEFAULT_TVMAZE_URL = 'https://api.tvmaze.com';
-
-const OptionalUrl = z.preprocess(
-  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-  z.string().url().optional(),
-);
 
 export const HttpsOriginSchema = z
   .string()
@@ -95,7 +95,6 @@ export const EnvSchema = z.object({
   NUVIO_INTERNAL_URL: z.string().default('http://127.0.0.1:7002'),
   VEGA_INTERNAL_URL: z.string().default('http://127.0.0.1:7003'),
   APP_SECRET: z.string().optional(),
-  ADMIN_TOKEN: z.string().optional(),
   TMDB_API_KEY: z.string().optional(),
   PROVIDER_SETTINGS_JSON: z.string().optional(),
   SCRAPER_SETTINGS_JSON: z.string().optional(),
@@ -103,13 +102,8 @@ export const EnvSchema = z.object({
   GRAMCINEMA_TOKEN: z.string().optional(),
   KARTOONS_TOKEN: z.string().optional(),
   GITHUB_TOKEN: z.string().optional(),
-  INTERNAL_TOKEN: z.string().optional(),
   CLOUDFLARE_WORKER_URL: OptionalHttpsOrigin,
   CLOUDFLARE_TOKEN: z.string().optional(),
-  CLOUDFLARE_LOG_ENDPOINT: z.string().optional(),
-  CLOUDFLARE_LOG_TOKEN: z.string().optional(),
-  CLOUDFLARE_SETTINGS_ENDPOINT: OptionalUrl,
-  CLOUDFLARE_SETTINGS_TOKEN: z.string().optional(),
   MANIFEST_PROXY_SECRET: z.string().optional(),
   MANIFEST_PROXY_TOKEN_TTL_MS: z.coerce.number().int().min(60000).default(21600000),
   SEGMENT_PROXY_BASE_URL: OptionalHttpsOrigin,
@@ -118,7 +112,11 @@ export const EnvSchema = z.object({
   GIT_COMMIT: z.string().default('development'),
 });
 
-export type AppEnv = z.infer<typeof EnvSchema>;
+type ParsedEnv = z.infer<typeof EnvSchema>;
+export type AppEnv = ParsedEnv & {
+  ADMIN_TOKEN?: string;
+  INTERNAL_TOKEN?: string;
+};
 export type AppSecretRole = 'admin' | 'internal' | 'manifest';
 
 /** Derive a role-scoped token so one APP_SECRET can replace three secrets. */
@@ -141,28 +139,16 @@ function nonEmpty(value: string | undefined): string | undefined {
 
 export function applyDerivedSecrets(env: AppEnv): AppEnv {
   const appSecret = nonEmpty(env.APP_SECRET);
+  env.ADMIN_TOKEN = appSecret ? deriveAppToken(appSecret, 'admin') : undefined;
+  env.INTERNAL_TOKEN = appSecret ? deriveAppToken(appSecret, 'internal') : undefined;
+
   if (appSecret) {
-    env.ADMIN_TOKEN = nonEmpty(env.ADMIN_TOKEN) ?? deriveAppToken(appSecret, 'admin');
-    env.INTERNAL_TOKEN = nonEmpty(env.INTERNAL_TOKEN) ?? deriveAppToken(appSecret, 'internal');
     // Segment tokens leave the gateway, so require an explicit
     // MANIFEST_PROXY_SECRET whenever segment rewriting is enabled.
     if (!env.SEGMENT_PROXY_BASE_URL || nonEmpty(env.MANIFEST_PROXY_SECRET)) {
       env.MANIFEST_PROXY_SECRET =
         nonEmpty(env.MANIFEST_PROXY_SECRET) ?? deriveAppToken(appSecret, 'manifest');
     }
-  }
-
-  const workerUrl = nonEmpty(env.CLOUDFLARE_WORKER_URL);
-  if (workerUrl) {
-    env.CLOUDFLARE_LOG_ENDPOINT =
-      nonEmpty(env.CLOUDFLARE_LOG_ENDPOINT) ?? `${workerUrl}/v1/logs`;
-    env.CLOUDFLARE_SETTINGS_ENDPOINT =
-      nonEmpty(env.CLOUDFLARE_SETTINGS_ENDPOINT) ?? workerUrl;
-  }
-  const cloudflareToken = nonEmpty(env.CLOUDFLARE_TOKEN);
-  if (cloudflareToken) {
-    env.CLOUDFLARE_LOG_TOKEN = nonEmpty(env.CLOUDFLARE_LOG_TOKEN) ?? cloudflareToken;
-    env.CLOUDFLARE_SETTINGS_TOKEN = nonEmpty(env.CLOUDFLARE_SETTINGS_TOKEN) ?? cloudflareToken;
   }
 
   return env;
@@ -243,8 +229,7 @@ export function normalizeGramCinemaToken(raw: string | undefined): string {
 
 /**
  * The gateway needs the same GramCinema token as the Nuvio worker to refresh
- * expiring LinkerX CDN links. Legacy credentials inside settings JSON are
- * migrated at startup and are not read here.
+ * expiring LinkerX CDN links. Credential keys inside settings JSON are ignored.
  */
 export function resolveGramCinemaToken(env: Pick<AppEnv, 'GRAMCINEMA_TOKEN'>): string {
   return normalizeGramCinemaToken(env.GRAMCINEMA_TOKEN);
@@ -269,20 +254,15 @@ export function deriveFleetEnv(
   // The gateway aborts a worker fetch at BACKEND_TIMEOUT_MS. Workers must finish
   // (and return partial results) before that hard cutoff, so keep a safety margin.
   const workerDeadlineMs = Math.max(2000, env.BACKEND_TIMEOUT_MS - WORKER_DEADLINE_MARGIN_MS);
+  const providerSettings = parseProviderSettings(env.PROVIDER_SETTINGS_JSON);
   let fleetSettings = '{}';
-  if (env.PROVIDER_SETTINGS_JSON) {
-    try {
-      const parsed = JSON.parse(env.PROVIDER_SETTINGS_JSON) as Record<string, unknown>;
-      if (parsed && typeof parsed === 'object') {
-        if (parsed[fleet]) {
-          fleetSettings = JSON.stringify(parsed[fleet]);
-        } else if (fleet === 'vega' && (parsed.kv || parsed.skipTimings !== undefined)) {
-          fleetSettings = JSON.stringify(parsed);
-        }
-      }
-    } catch {
-      fleetSettings = '{}';
-    }
+  if (Object.prototype.hasOwnProperty.call(providerSettings, fleet)) {
+    fleetSettings = JSON.stringify(providerSettings[fleet]);
+  } else if (
+    fleet === 'vega' &&
+    (providerSettings.kv || providerSettings.skipTimings !== undefined)
+  ) {
+    fleetSettings = JSON.stringify(providerSettings);
   }
 
   const fleetDataDir = path.join(env.DATA_DIR, fleet);
@@ -355,26 +335,13 @@ export function deriveFleetEnv(
     outEnv.SCRAPER_TIMEOUT_MS = String(workerDeadlineMs);
     outEnv.HTTP_TIMEOUT_MS = String(env.HTTP_TIMEOUT_MS);
 
-    let scraperSettings: Record<string, Record<string, unknown>> = {};
-    if (env.SCRAPER_SETTINGS_JSON) {
-      try {
-        const parsed = JSON.parse(env.SCRAPER_SETTINGS_JSON);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          scraperSettings = parsed as Record<string, Record<string, unknown>>;
-        }
-      } catch {
-        scraperSettings = {};
-      }
-    }
-    if (env.PROVIDER_SETTINGS_JSON) {
-      try {
-        const parsed = JSON.parse(env.PROVIDER_SETTINGS_JSON) as Record<string, unknown>;
-        if (parsed && typeof parsed === 'object' && parsed.nuvio && typeof parsed.nuvio === 'object') {
-          scraperSettings = { ...(parsed.nuvio as Record<string, Record<string, unknown>>), ...scraperSettings };
-        }
-      } catch {
-        // ignore
-      }
+    let scraperSettings = parseScraperSettings(env.SCRAPER_SETTINGS_JSON);
+    const nuvioSettings = providerSettings.nuvio;
+    if (nuvioSettings && typeof nuvioSettings === 'object' && !Array.isArray(nuvioSettings)) {
+      scraperSettings = {
+        ...(nuvioSettings as Record<string, Record<string, unknown>>),
+        ...scraperSettings,
+      };
     }
     stripLegacyScraperCredentials(scraperSettings);
     const gramCinemaToken = resolveGramCinemaToken(env);
@@ -401,16 +368,8 @@ export function deriveFleetEnv(
     outEnv.SETTLE_MS = '0';
     outEnv.EMPTY_FENCE_MS = '0';
 
-    let vegaSettings: { skipTimings?: boolean; kv?: Record<string, unknown> } = {};
-    try {
-      vegaSettings = JSON.parse(fleetSettings);
-      if (!vegaSettings || typeof vegaSettings !== 'object' || Array.isArray(vegaSettings)) {
-        vegaSettings = {};
-      }
-    } catch {
-      vegaSettings = {};
-    }
-    if (!vegaSettings.kv || typeof vegaSettings.kv !== 'object' || Array.isArray(vegaSettings.kv)) {
+    const vegaSettings = parseVegaSettings(fleetSettings);
+    if (!vegaSettings.kv) {
       vegaSettings.kv = {};
     }
     delete vegaSettings.kv.febboxCookie;

@@ -1,7 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import v8 from 'node:v8';
 import { createRequire } from 'node:module';
 import {
@@ -18,7 +17,6 @@ import { createProviderOverridesStore, parseProviderOverrides } from './core/pro
 import {
   applyProviderCredentials,
   createProviderCredentialsStore,
-  migrateLegacyProviderCredentials,
 } from './core/providerCredentials.js';
 import { createManifestProxyStore } from './core/manifestProxyConfig.js';
 import {
@@ -135,7 +133,6 @@ async function main(): Promise<void> {
   });
   credentialsStore.load();
   const seededCredentialFields = credentialsStore.seedFromEnv(env);
-  const legacyCredentialMigration = migrateLegacyProviderCredentials(credentialsStore, env);
   applyProviderCredentials(env, credentialsStore.resolve(env).values);
 
   const runtimeConfigStore = createRuntimeConfigStore({
@@ -151,17 +148,6 @@ async function main(): Promise<void> {
   if (seededCredentialFields.length > 0) {
     logger.info('provider_credentials.seeded', { fields: seededCredentialFields });
   }
-  if (legacyCredentialMigration.migrated.length > 0) {
-    logger.info('provider_credentials.migrated_legacy', {
-      fields: legacyCredentialMigration.migrated,
-    });
-  }
-  if (legacyCredentialMigration.stripped.length > 0) {
-    logger.warn('provider_credentials.legacy_json_stripped', {
-      fields: legacyCredentialMigration.stripped,
-      message: 'Credentials in PROVIDER_SETTINGS_JSON/SCRAPER_SETTINGS_JSON are deprecated',
-    });
-  }
   if (seededRuntimeConfigFields.length > 0) {
     logger.info('runtime_config.seeded', { fields: seededRuntimeConfigFields });
   }
@@ -176,16 +162,6 @@ async function main(): Promise<void> {
     dataDir: env.DATA_DIR,
     heapLimitMb: Math.round(v8.getHeapStatistics().heap_size_limit / (1024 * 1024)),
   });
-
-  const legacyTokenKeys = (['ADMIN_TOKEN', 'INTERNAL_TOKEN', 'MANIFEST_PROXY_SECRET'] as const).filter(
-    (key) => Boolean(env[key]),
-  );
-  if (!env.APP_SECRET && legacyTokenKeys.length > 0) {
-    logger.warn('config.legacy_tokens_in_use', {
-      keys: legacyTokenKeys,
-      message: 'Set APP_SECRET to derive admin, internal, and manifest tokens',
-    });
-  }
 
   process.on('unhandledRejection', (reason) => {
     logger.error('process.unhandled_rejection', reason);
@@ -229,16 +205,15 @@ async function main(): Promise<void> {
   });
   manifestProxyStore.load();
 
-  let manifestProxySecret = env.MANIFEST_PROXY_SECRET || env.INTERNAL_TOKEN || env.ADMIN_TOKEN;
+  const manifestProxySecret = env.MANIFEST_PROXY_SECRET;
   if (!manifestProxySecret) {
-    manifestProxySecret = crypto.randomBytes(32).toString('hex');
-    logger.warn('manifest_proxy.secret_fallback', {
-      message: 'MANIFEST_PROXY_SECRET is unset; using a per-process random secret',
+    logger.warn('manifest_proxy.disabled_missing_secret', {
+      message: 'MANIFEST_PROXY_SECRET is unset; manifest proxying is disabled',
     });
   }
 
-  // Segment tokens travel to a public Cloudflare Worker, so never reuse the
-  // INTERNAL_TOKEN / ADMIN_TOKEN fallback or the per-process random secret.
+  // Segment tokens travel to a public Cloudflare Worker, so only use an
+  // explicit manifest proxy secret.
   let segmentProxy: SegmentProxyRuntime | undefined;
   if (env.SEGMENT_PROXY_BASE_URL) {
     if (env.MANIFEST_PROXY_SECRET) {
@@ -255,7 +230,7 @@ async function main(): Promise<void> {
   }
 
   const gramCinemaToken = resolveGramCinemaToken(env);
-  const gramCinemaRefresh = gramCinemaToken
+  const gramCinemaRefresh = gramCinemaToken && manifestProxySecret
     ? {
         token: gramCinemaToken,
         secret: manifestProxySecret,
@@ -264,8 +239,8 @@ async function main(): Promise<void> {
     : undefined;
 
   const remoteSettings = new RemoteSettingsClient({
-    endpoint: env.CLOUDFLARE_SETTINGS_ENDPOINT,
-    token: env.CLOUDFLARE_SETTINGS_TOKEN,
+    endpoint: env.CLOUDFLARE_WORKER_URL,
+    token: env.CLOUDFLARE_TOKEN,
   });
   if (remoteSettings.isConfigured()) {
     try {
@@ -317,12 +292,16 @@ async function main(): Promise<void> {
     runtimeConfigStore,
     getRuntimeConfigStatus: () => runtimeConfigStore.resolve(env).status,
     remoteSettings,
-    manifestProxy: {
-      secret: manifestProxySecret,
-      ttlMs: env.MANIFEST_PROXY_TOKEN_TTL_MS,
-      store: manifestProxyStore,
-      ...(segmentProxy ? { segmentProxy } : {}),
-    },
+    ...(manifestProxySecret
+      ? {
+          manifestProxy: {
+            secret: manifestProxySecret,
+            ttlMs: env.MANIFEST_PROXY_TOKEN_TTL_MS,
+            store: manifestProxyStore,
+            ...(segmentProxy ? { segmentProxy } : {}),
+          },
+        }
+      : {}),
     gramCinemaRefresh,
     adminSettings: {
       instanceProfile: env.INSTANCE_PROFILE,

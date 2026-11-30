@@ -126,11 +126,11 @@ export const logger = new Logger();
 
 export function configureLoggerFromEnv(env: AppEnv): void {
   const sinks: LogSink[] =
-    env.LOG_SINK === 'cloudflare' && env.CLOUDFLARE_LOG_ENDPOINT
+    env.LOG_SINK === 'cloudflare' && env.CLOUDFLARE_WORKER_URL
       ? [
           new CloudflareSink({
-            endpoint: env.CLOUDFLARE_LOG_ENDPOINT,
-            token: env.CLOUDFLARE_LOG_TOKEN,
+            endpoint: env.CLOUDFLARE_WORKER_URL,
+            token: env.CLOUDFLARE_TOKEN,
           }),
         ]
       : [new StdoutSink(env.LOG_FORMAT === 'pretty')];

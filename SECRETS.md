@@ -25,7 +25,7 @@ APP_SECRET=... npm run secret:derive -- admin
 ```
 
 - **Admin page:** cannot set it.
-- CI syncs `APP_SECRET` to Beamup and Railway. It derives `ADMIN_TOKEN`, `INTERNAL_TOKEN`, and the manifest-signing secret.
+- CI syncs `APP_SECRET` to Beamup and Railway. It derives the admin and internal-worker tokens and, when no segment proxy is configured, the manifest-signing secret. `ADMIN_TOKEN` and `INTERNAL_TOKEN` environment overrides were removed.
 
 ### `TMDB_API_KEY`
 
@@ -54,7 +54,7 @@ These can be environment values or saved from `/admin` → Provider credentials.
 
 ### `GRAMCINEMA_TOKEN`
 
-- **Get it:** log in at bollywood.eu.org (GramCinema) and copy the session cookie/token used by the provider. The legacy settings key is `cinemaTvToken`.
+- **Get it:** log in at bollywood.eu.org (GramCinema) and copy the session cookie/token used by the provider. The retired settings key `cinemaTvToken` is stripped and ignored.
 - **Set it:** env `GRAMCINEMA_TOKEN`, or `/admin` → GramCinema token.
 - Raw values plus `gc_session=…` and `Bearer …` prefixes are accepted.
 - Used by the Nuvio GramCinema provider and `/proxy/gramcinema` link refresh.
@@ -99,7 +99,7 @@ npx wrangler secret put AUTH_TOKEN
 
 ### `LOG_SINK`
 
-- Set `LOG_SINK=cloudflare` in the runtime environment to ship logs. Not a secret and not editable from `/admin`.
+- Set `LOG_SINK=cloudflare` in the runtime environment or `/admin` → Log sink to ship logs. Not a secret.
 
 ## Segment proxy (optional)
 
@@ -134,7 +134,7 @@ npx wrangler secret put MANIFEST_PROXY_SECRET
 
 ## `/admin` fields
 
-Sign in with `APP_SECRET=... npm run secret:derive -- admin` output, or a legacy `ADMIN_TOKEN`.
+Sign in with the output of `APP_SECRET=... npm run secret:derive -- admin`.
 
 | Admin field | Environment fallback | Persists to |
 |---|---|---|
@@ -146,14 +146,16 @@ Sign in with `APP_SECRET=... npm run secret:derive -- admin` output, or a legacy
 | Cloudflare token | `CLOUDFLARE_TOKEN` | `DATA_DIR/runtime-config.json` |
 | Segment proxy URL | `SEGMENT_PROXY_BASE_URL` | `DATA_DIR/runtime-config.json` |
 | Segment token TTL | `SEGMENT_PROXY_TOKEN_TTL_MS` | `DATA_DIR/runtime-config.json` |
+| Manifest token TTL | `MANIFEST_PROXY_TOKEN_TTL_MS` | `DATA_DIR/runtime-config.json` |
 | Manifest proxy secret | `MANIFEST_PROXY_SECRET` | `DATA_DIR/runtime-config.json` |
+| Log sink | `LOG_SINK` | `DATA_DIR/runtime-config.json` |
 
 The page also manages provider enable/disable overrides and the Cloudflare D1 settings backup.
 
 ## Rules and caveats
 
-- Do **not** set `ADMIN_TOKEN` or `INTERNAL_TOKEN` when using `APP_SECRET`; unset stale platform values.
+- `ADMIN_TOKEN` and `INTERNAL_TOKEN` are no longer read; remove stale platform values. The only token overrides are the explicit `MANIFEST_PROXY_SECRET` and Cloudflare Worker token.
 - Admin-saved values override environment fallbacks. Clearing a field suppresses the fallback; restart the gateway to apply changes.
 - Environment values seed the stores only when the files are absent. After that, change values through `/admin` or delete the store file to re-seed.
 - Keep `DATA_DIR` on a persistent volume; otherwise admin-saved values are lost on restart.
-- `APP_SECRET`, `GITHUB_TOKEN`, deployment secrets, `CLOUDFLARE_API_TOKEN`, `LOG_SINK`, and infra settings cannot be set from `/admin`.
+- `APP_SECRET`, `GITHUB_TOKEN`, deployment secrets, `CLOUDFLARE_API_TOKEN`, and infra settings cannot be set from `/admin`.

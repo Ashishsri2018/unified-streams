@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { deriveAppToken, loadAppEnv } from '../../src/core/env.js';
+import { loadAppEnv } from '../../src/core/env.js';
 import {
   applyRuntimeConfigToEnv,
   createRuntimeConfigStore,
+  DEFAULT_LOG_SINK,
+  DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS,
   RuntimeConfigPatchSchema,
 } from '../../src/core/runtimeConfig.js';
 
@@ -18,7 +20,9 @@ const EMPTY_ENV = {
   CLOUDFLARE_TOKEN: undefined,
   SEGMENT_PROXY_BASE_URL: undefined,
   SEGMENT_PROXY_TOKEN_TTL_MS: 3_600_000,
+  MANIFEST_PROXY_TOKEN_TTL_MS: 21_600_000,
   MANIFEST_PROXY_SECRET: undefined,
+  LOG_SINK: DEFAULT_LOG_SINK as 'stdout' | 'cloudflare',
 };
 
 describe('runtime config store', () => {
@@ -34,12 +38,14 @@ describe('runtime config store', () => {
         CLOUDFLARE_TOKEN: 'cf-token',
         SEGMENT_PROXY_BASE_URL: 'https://segments.example',
         MANIFEST_PROXY_SECRET: 'explicit-manifest-secret',
+        LOG_SINK: 'cloudflare',
       });
       expect(seeded).toEqual([
         'cloudflareWorkerUrl',
         'cloudflareToken',
         'segmentProxyBaseUrl',
         'manifestProxySecret',
+        'logSink',
       ]);
 
       const filePath = path.join(dir, 'runtime-config.json');
@@ -55,6 +61,7 @@ describe('runtime config store', () => {
           CLOUDFLARE_TOKEN: 'new-token',
           SEGMENT_PROXY_BASE_URL: undefined,
           MANIFEST_PROXY_SECRET: undefined,
+          LOG_SINK: 'stdout',
         }),
       ).toEqual([]);
       expect(
@@ -78,6 +85,7 @@ describe('runtime config store', () => {
         CLOUDFLARE_TOKEN: undefined,
         SEGMENT_PROXY_BASE_URL: undefined,
         MANIFEST_PROXY_SECRET: 'derived-looking-token',
+        LOG_SINK: 'stdout',
       });
       expect(seeded).toEqual([]);
     } finally {
@@ -101,7 +109,9 @@ describe('runtime config store', () => {
         CLOUDFLARE_TOKEN: 'env-token',
         SEGMENT_PROXY_BASE_URL: 'https://segments.example',
         SEGMENT_PROXY_TOKEN_TTL_MS: 3_600_000,
+        MANIFEST_PROXY_TOKEN_TTL_MS: 21_600_000,
         MANIFEST_PROXY_SECRET: 'env-secret',
+        LOG_SINK: 'stdout',
       });
       expect(resolved.values.cloudflareWorkerUrl).toBe('https://file.example');
       expect(resolved.values.cloudflareToken).toBe('env-token');
@@ -124,6 +134,8 @@ describe('runtime config store', () => {
         configured: false,
         source: 'cleared',
       });
+      expect(resolved.values.manifestProxyTokenTtlMs).toBe(21_600_000);
+      expect(resolved.status.fields.logSink).toEqual({ configured: true, source: 'env' });
       expect(resolved.managed).toEqual([
         'cloudflareWorkerUrl',
         'segmentProxyTokenTtlMs',
@@ -134,7 +146,7 @@ describe('runtime config store', () => {
     }
   });
 
-  it('applies managed values and clears stale Cloudflare derivations', () => {
+  it('applies managed values without legacy Cloudflare derivations', () => {
     const env = loadAppEnv({
       APP_SECRET: 'test_app_secret_value_1234567890',
       CLOUDFLARE_WORKER_URL: 'https://old.example',
@@ -142,7 +154,7 @@ describe('runtime config store', () => {
       SEGMENT_PROXY_BASE_URL: 'https://old-segments.example',
       MANIFEST_PROXY_SECRET: 'old-manifest-secret',
     });
-    expect(env.CLOUDFLARE_LOG_ENDPOINT).toBe('https://old.example/v1/logs');
+    expect(env.CLOUDFLARE_WORKER_URL).toBe('https://old.example');
 
     const dir = tempDir();
     try {
@@ -153,27 +165,41 @@ describe('runtime config store', () => {
         cloudflareToken: 'new-token',
         segmentProxyBaseUrl: null,
         segmentProxyTokenTtlMs: 120000,
+        manifestProxyTokenTtlMs: 120000,
         manifestProxySecret: null,
+        logSink: 'cloudflare',
       });
       applyRuntimeConfigToEnv(env, store.resolve(env));
 
       expect(env.CLOUDFLARE_WORKER_URL).toBe('https://new.example');
       expect(env.CLOUDFLARE_TOKEN).toBe('new-token');
-      expect(env.CLOUDFLARE_LOG_ENDPOINT).toBe('https://new.example/v1/logs');
-      expect(env.CLOUDFLARE_SETTINGS_ENDPOINT).toBe('https://new.example');
-      expect(env.CLOUDFLARE_LOG_TOKEN).toBe('new-token');
-      expect(env.CLOUDFLARE_SETTINGS_TOKEN).toBe('new-token');
       expect(env.SEGMENT_PROXY_BASE_URL).toBeUndefined();
       expect(env.SEGMENT_PROXY_TOKEN_TTL_MS).toBe(120000);
-      expect(env.MANIFEST_PROXY_SECRET).toBe(
-        deriveAppToken('test_app_secret_value_1234567890', 'manifest'),
-      );
+      expect(env.MANIFEST_PROXY_TOKEN_TTL_MS).toBe(120000);
+      expect(env.LOG_SINK).toBe('cloudflare');
+      expect(env.MANIFEST_PROXY_SECRET).toBeUndefined();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('keeps segment rewriting disabled when a managed URL has no secret', () => {
+  it('does not reuse an APP_SECRET-derived manifest token when segments are enabled', () => {
+    const env = loadAppEnv({ APP_SECRET: 'test_app_secret_value_1234567890' });
+    expect(env.MANIFEST_PROXY_SECRET).toBeDefined();
+    const dir = tempDir();
+    try {
+      const store = createRuntimeConfigStore({ dataDir: dir });
+      store.load();
+      store.update({ segmentProxyBaseUrl: 'https://segments.example' });
+      applyRuntimeConfigToEnv(env, store.resolve(env));
+      expect(env.SEGMENT_PROXY_BASE_URL).toBe('https://segments.example');
+      expect(env.MANIFEST_PROXY_SECRET).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps segment rewriting and manifest derivation disabled when a managed secret is cleared', () => {
     const env = loadAppEnv({
       APP_SECRET: 'test_app_secret_value_1234567890',
       MANIFEST_PROXY_SECRET: 'old-manifest-secret',
@@ -228,5 +254,30 @@ describe('runtime config store', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('keeps an explicit manifest clear authoritative without segment rewriting', () => {
+    const env = loadAppEnv({
+      APP_SECRET: 'test_app_secret_value_1234567890',
+      MANIFEST_PROXY_SECRET: 'old-manifest-secret',
+    });
+    const dir = tempDir();
+    try {
+      const store = createRuntimeConfigStore({ dataDir: dir });
+      store.load();
+      store.update({ manifestProxySecret: null });
+      applyRuntimeConfigToEnv(env, store.resolve(env));
+      expect(env.MANIFEST_PROXY_SECRET).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates log sink and manifest TTL updates', () => {
+    expect(RuntimeConfigPatchSchema.parse({ logSink: 'cloudflare' }).logSink).toBe('cloudflare');
+    expect(RuntimeConfigPatchSchema.safeParse({ logSink: 'file' }).success).toBe(false);
+    expect(RuntimeConfigPatchSchema.parse({ manifestProxyTokenTtlMs: '120000' }).manifestProxyTokenTtlMs).toBe(120000);
+    expect(RuntimeConfigPatchSchema.safeParse({ manifestProxyTokenTtlMs: '1000' }).success).toBe(false);
+    expect(DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS).toBe(21_600_000);
   });
 });

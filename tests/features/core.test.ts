@@ -87,14 +87,16 @@ describe('provider policy and concurrency', () => {
     expect(sa7Env.INTERNAL_TOKEN).toBe(appEnv.INTERNAL_TOKEN);
   });
 
-  it('keeps explicit legacy tokens as APP_SECRET overrides', () => {
+  it('ignores removed ADMIN_TOKEN and INTERNAL_TOKEN overrides', () => {
     const appEnv = loadAppEnv({
       APP_SECRET: 'test_app_secret_value_1234567890',
       ADMIN_TOKEN: 'legacy-admin-token',
       INTERNAL_TOKEN: 'legacy-internal-token',
     });
-    expect(appEnv.ADMIN_TOKEN).toBe('legacy-admin-token');
-    expect(appEnv.INTERNAL_TOKEN).toBe('legacy-internal-token');
+    expect(appEnv.ADMIN_TOKEN).toMatch(/^[0-9a-f]{64}$/);
+    expect(appEnv.INTERNAL_TOKEN).toMatch(/^[0-9a-f]{64}$/);
+    expect(appEnv.ADMIN_TOKEN).not.toBe('legacy-admin-token');
+    expect(appEnv.INTERNAL_TOKEN).not.toBe('legacy-internal-token');
     expect(appEnv.MANIFEST_PROXY_SECRET).toMatch(/^[0-9a-f]{64}$/);
   });
 
@@ -106,25 +108,15 @@ describe('provider policy and concurrency', () => {
     expect(appEnv.MANIFEST_PROXY_SECRET).toBeUndefined();
   });
 
-  it('derives Cloudflare endpoints and tokens from one URL and token', () => {
+  it('keeps one Cloudflare Worker URL and token', () => {
     const appEnv = loadAppEnv({
       CLOUDFLARE_WORKER_URL: 'https://cf.example',
       CLOUDFLARE_TOKEN: 'cf_test_token',
     });
-    expect(appEnv.CLOUDFLARE_LOG_ENDPOINT).toBe('https://cf.example/v1/logs');
-    expect(appEnv.CLOUDFLARE_SETTINGS_ENDPOINT).toBe('https://cf.example');
-    expect(appEnv.CLOUDFLARE_LOG_TOKEN).toBe('cf_test_token');
-    expect(appEnv.CLOUDFLARE_SETTINGS_TOKEN).toBe('cf_test_token');
-
-    const overridden = loadAppEnv({
-      CLOUDFLARE_WORKER_URL: 'https://cf.example',
-      CLOUDFLARE_TOKEN: 'cf_test_token',
-      CLOUDFLARE_LOG_ENDPOINT: 'https://logs.example/custom',
-      CLOUDFLARE_SETTINGS_TOKEN: 'legacy-settings-token',
-    });
-    expect(overridden.CLOUDFLARE_LOG_ENDPOINT).toBe('https://logs.example/custom');
-    expect(overridden.CLOUDFLARE_LOG_TOKEN).toBe('cf_test_token');
-    expect(overridden.CLOUDFLARE_SETTINGS_TOKEN).toBe('legacy-settings-token');
+    expect(appEnv.CLOUDFLARE_WORKER_URL).toBe('https://cf.example');
+    expect(appEnv.CLOUDFLARE_TOKEN).toBe('cf_test_token');
+    expect(appEnv).not.toHaveProperty('CLOUDFLARE_LOG_ENDPOINT');
+    expect(appEnv).not.toHaveProperty('CLOUDFLARE_SETTINGS_ENDPOINT');
   });
 
   it('derives vega env with febboxCookie from FEBBOX_UI_COOKIE', () => {

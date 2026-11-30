@@ -13,6 +13,8 @@ import {
   type ProviderCredentialsStatus,
 } from '../core/providerCredentials.js';
 import {
+  DEFAULT_LOG_SINK,
+  DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS,
   DEFAULT_SEGMENT_PROXY_TOKEN_TTL_MS,
   RuntimeConfigPatchSchema,
   type RuntimeConfigStatus,
@@ -120,7 +122,9 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       CLOUDFLARE_TOKEN: undefined,
       SEGMENT_PROXY_BASE_URL: undefined,
       SEGMENT_PROXY_TOKEN_TTL_MS: DEFAULT_SEGMENT_PROXY_TOKEN_TTL_MS,
+      MANIFEST_PROXY_TOKEN_TTL_MS: DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS,
       MANIFEST_PROXY_SECRET: undefined,
+      LOG_SINK: DEFAULT_LOG_SINK,
     }).status;
   }
 
