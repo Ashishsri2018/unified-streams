@@ -192,17 +192,20 @@ describe('segment proxy Worker', () => {
     expect(upstream.headers.get('access-control-allow-origin')).toBe('*');
 
     vi.useFakeTimers();
+    let signalCalled: () => void = () => {};
+    const fetchCalled = new Promise<void>((resolve) => {
+      signalCalled = resolve;
+    });
     const hangingFetch = vi.fn(
       (_url: string, init?: RequestInit) =>
         new Promise((_resolve, reject) => {
+          signalCalled();
           init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
         }),
     );
     vi.stubGlobal('fetch', hangingFetch);
     const pending = invoke(signedToken());
-    for (let i = 0; i < 50 && hangingFetch.mock.calls.length === 0; i += 1) {
-      await vi.advanceTimersByTimeAsync(0);
-    }
+    await fetchCalled;
     expect(hangingFetch).toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(20_000);
     expect((await pending).status).toBe(504);
