@@ -193,6 +193,26 @@ Cloudflare Workers**). Then fill in the addresses.
 - **Important:** the app's token and the logging piece's `AUTH_TOKEN` must be
   exactly the same. If they are not, logs are rejected.
 
+### Logging Worker `AUTH_TOKEN`
+
+- **What it is:** the same shared password as `CLOUDFLARE_TOKEN`, stored on the
+  logging Worker itself. The Worker refuses requests without it, so this must be
+  set or the Worker answers "Ingest token not configured".
+- **Automatic (recommended):** the `deploy-cloudflare` workflow copies the GitHub
+  secret `CLOUDFLARE_TOKEN` into the Worker as `AUTH_TOKEN`. If you use
+  `npm run setup -- --deploy-cloudflare`, there is nothing else to do.
+- **Manual:** if you publish the logging Worker yourself, set the secret and
+  paste the exact same value you used for `CLOUDFLARE_TOKEN`:
+
+  ```bash
+  cd cloudflare/ingest-worker
+  npx wrangler secret put AUTH_TOKEN
+  ```
+
+- **Where it lives:** inside Cloudflare as a Worker secret. It is not a GitHub
+  secret and there is no `/admin` field for it; `CLOUDFLARE_TOKEN` on the app is
+  the value you keep and copy here.
+
 ### `SEGMENT_PROXY_BASE_URL`
 - **What it is:** the web address of the video-segment helper.
 - **How to get it:** after deploying, open Cloudflare dashboard → Workers &
