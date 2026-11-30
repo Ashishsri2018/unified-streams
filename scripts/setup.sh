@@ -3,16 +3,19 @@
 # deploy and provider token secrets listed in SECRETS.md.
 #
 # Usage:
-#   bash scripts/setup.sh                 # interactive prompt for each secret
+#   bash scripts/setup.sh                 # set secrets, then offer to deploy
 #   bash scripts/setup.sh --install-only  # only ensure gh is installed/auth'd
+#   bash scripts/setup.sh --secrets-only  # set secrets; never deploy
+#   bash scripts/setup.sh --deploy-cloudflare  # always deploy, no confirmation
 #   bash scripts/setup.sh --repo OWNER/NAME
 #   bash scripts/setup.sh --force         # offer to overwrite existing secrets
 #   bash scripts/setup.sh --from-env      # non-interactive, read VALUES from env
-#   bash scripts/setup.sh --deploy-cloudflare  # after secrets, trigger the deploy workflow
 #
 # Existing secrets are skipped unless --force is passed. Values entered at the
 # prompt are never echoed. Nothing is written to disk. When APP_SECRET is set
 # in this run, the derived admin `/admin` login token is printed at the end.
+# After setup, an interactive run offers to deploy Cloudflare and the app; the
+# Worker URLs are read back from the deploy logs and saved automatically.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -22,9 +25,10 @@ INSTALL_ONLY=0
 FORCE=0
 FROM_ENV=0
 DEPLOY_CLOUDFLARE=0
+SECRETS_ONLY=0
 
 usage() {
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -34,6 +38,7 @@ while [ $# -gt 0 ]; do
     --install-only) INSTALL_ONLY=1; shift ;;
     --force) FORCE=1; shift ;;
     --from-env) FROM_ENV=1; shift ;;
+    --secrets-only) SECRETS_ONLY=1; shift ;;
     --deploy-cloudflare) DEPLOY_CLOUDFLARE=1; shift ;;
     -h|--help) usage 0 ;;
     *) echo "Unknown argument: $1" >&2; usage 1 ;;
@@ -101,6 +106,8 @@ detect_repo() {
 }
 
 # Secret metadata, index-aligned. KIND is one of: value | file | generate-blank
+# The Worker URLs are not prompted: they are read back from the deploy log and
+# saved automatically after a Cloudflare deploy.
 SECRET_NAMES=(
   APP_SECRET
   TMDB_API_KEY
@@ -114,9 +121,7 @@ SECRET_NAMES=(
   GRAMCINEMA_TOKEN
   KARTOONS_TOKEN
   GITHUB_TOKEN
-  CLOUDFLARE_WORKER_URL
   CLOUDFLARE_TOKEN
-  SEGMENT_PROXY_BASE_URL
 )
 SECRET_KINDS=(
   generate-blank
@@ -127,8 +132,6 @@ SECRET_KINDS=(
   value
   value
   generate-blank
-  value
-  value
   value
   value
   value
@@ -148,9 +151,7 @@ SECRET_DESCS=(
   "GramCinema session token from bollywood.eu.org (optional)"
   "Kartoons device token (optional)"
   "GitHub PAT for updater rate-limit headroom (optional)"
-  "Cloudflare Worker URL for log ingest/D1 backup (optional)"
   "Cloudflare ingest/dashboard token; must match Worker AUTH_TOKEN (optional)"
-  "Segment-proxy Worker origin (optional)"
 )
 
 existing_secrets() {
@@ -309,6 +310,26 @@ ensure_secret() {
   set_secret "$name" "$value"
 }
 
+extract_worker_url() {
+  local run_id="$1" worker="$2"
+  gh run view "$run_id" --repo "$REPO" --log 2>/dev/null \
+    | grep -oE "https://${worker}\.[A-Za-z0-9._-]+\.workers\.dev" \
+    | head -n 1
+}
+
+save_worker_url() {
+  local name="$1" url="$2" label="$3"
+  if [ -z "$url" ]; then
+    warn "could not read the $label URL from the deploy log; set $name manually"
+    return 0
+  fi
+  if secret_is_set "$name" && [ "$FORCE" -eq 0 ]; then
+    say "- $name: already set (detected $url; use --force to update)"
+    return 0
+  fi
+  set_secret "$name" "$url"
+}
+
 deploy_cloudflare() {
   say ""
   say "Preparing Cloudflare deploy..."
@@ -319,7 +340,7 @@ deploy_cloudflare() {
     "Gateway token; also becomes the ingest Worker AUTH_TOKEN (must match)" generate-blank || ok=1
   ensure_secret MANIFEST_PROXY_SECRET \
     "Segment-proxy signing secret (must match the gateway)" generate-blank || ok=1
-  [ "$ok" -eq 0 ] || die "required Cloudflare secrets are missing; aborting deploy"
+  [ "$ok" -eq 0 ] || { warn "required Cloudflare secrets are missing; aborting deploy"; return 1; }
 
   local ref
   ref="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
@@ -328,30 +349,48 @@ deploy_cloudflare() {
   say ""
   say "Triggering deploy-cloudflare workflow..."
   if [ -n "$ref" ]; then
-    gh workflow run deploy-cloudflare.yml --repo "$REPO" --ref "$ref"
+    gh workflow run deploy-cloudflare.yml --repo "$REPO" --ref "$ref" || {
+      warn "could not dispatch the workflow; is it pushed to '$ref'?"
+      return 1
+    }
   else
-    gh workflow run deploy-cloudflare.yml --repo "$REPO"
+    gh workflow run deploy-cloudflare.yml --repo "$REPO" || {
+      warn "could not dispatch the workflow; push it first"
+      return 1
+    }
   fi
 
   sleep 3
-  local run_id
+  local run_id=""
   run_id="$(gh run list --repo "$REPO" --workflow deploy-cloudflare.yml \
     --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)"
-  if [ -n "$run_id" ]; then
-    say "Watching run $run_id..."
-    gh run watch "$run_id" --repo "$REPO" --exit-status || \
-      die "deploy run failed; inspect with: gh run view $run_id --repo $REPO"
-  else
+  if [ -z "$run_id" ]; then
     say "Run queued; check with: gh run list --repo $REPO --workflow deploy-cloudflare.yml"
+    return 0
+  fi
+
+  say "Watching run $run_id..."
+  if ! gh run watch "$run_id" --repo "$REPO" --exit-status; then
+    warn "deploy run failed; inspect with: gh run view $run_id --repo $REPO"
+    return 1
   fi
 
   say ""
-  say "Deploy requested. Point the gateway at the Workers (Cloudflare dashboard -> Workers & Pages):"
-  say "  CLOUDFLARE_WORKER_URL=<https origin of unified-streams-ingest>"
-  say "  CLOUDFLARE_TOKEN=<the CLOUDFLARE_TOKEN value you set>"
-  say "  SEGMENT_PROXY_BASE_URL=<https origin of unified-streams-segments>"
-  say "  MANIFEST_PROXY_SECRET=<the MANIFEST_PROXY_SECRET value you set>"
-  say "  LOG_SINK=cloudflare"
+  say "Reading Worker addresses from the deploy log..."
+  save_worker_url CLOUDFLARE_WORKER_URL \
+    "$(extract_worker_url "$run_id" unified-streams-ingest)" "ingest Worker"
+  save_worker_url SEGMENT_PROXY_BASE_URL \
+    "$(extract_worker_url "$run_id" unified-streams-segments)" "segment proxy"
+
+  say ""
+  say "Triggering the app deploy (ci.yml) so the new settings are applied..."
+  if ! gh workflow run ci.yml --repo "$REPO" --ref main; then
+    warn "could not trigger ci.yml on main; push a commit to run it"
+  fi
+
+  say ""
+  say "Done. The Cloudflare Workers are deployed and the app deploy was triggered."
+  say "Watch the app deploy with: gh run list --repo $REPO --workflow ci.yml"
 }
 
 main() {
@@ -363,8 +402,19 @@ main() {
   ensure_auth
   detect_repo
   run_secrets
+
+  local do_deploy=0 answer=""
   if [ "$DEPLOY_CLOUDFLARE" -eq 1 ]; then
-    deploy_cloudflare
+    do_deploy=1
+  elif [ "$SECRETS_ONLY" -eq 0 ] && [ "$FROM_ENV" -eq 0 ] && [ -t 0 ]; then
+    IFS= read -r -p "Deploy Cloudflare Workers and redeploy the app now? [y/N]: " answer || answer=""
+    case "$answer" in
+      y|Y|yes|YES) do_deploy=1 ;;
+    esac
+  fi
+
+  if [ "$do_deploy" -eq 1 ]; then
+    deploy_cloudflare || warn "deploy did not complete; see the messages above"
   fi
 }
 

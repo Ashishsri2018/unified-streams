@@ -66,8 +66,10 @@ npm run setup
 ```
 
 It installs the GitHub helper, asks for your keys one at a time, saves them for
-you, and prints your `/admin` login code. A full plain-language walkthrough of
-every key is in [SECRETS.md](SECRETS.md).
+you, and prints your `/admin` login code. At the end it offers to deploy the
+optional Cloudflare pieces and redeploy the app; the Worker addresses are read
+back and saved automatically. A full plain-language walkthrough of every key is
+in [SECRETS.md](SECRETS.md).
 
 After the app is running, you can also change most settings later from the
 `/admin` page in your browser.

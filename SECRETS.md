@@ -18,6 +18,9 @@ to put it.
 
 4. Answer the questions. Your typing is hidden, and you can press Enter to skip
    anything marked optional.
+5. When it asks **"Deploy Cloudflare Workers and redeploy the app now?"**, answer
+   `y` if you want the optional Cloudflare pieces set up too. Otherwise press
+   Enter.
 
 The command does the hard parts for you:
 
@@ -25,13 +28,17 @@ The command does the hard parts for you:
 - asks you to sign in to GitHub (a browser window opens);
 - asks for each value below, one at a time;
 - saves each value in GitHub for you;
-- prints your `/admin` login code at the end.
+- prints your `/admin` login code at the end;
+- if you agree, deploys the Cloudflare pieces, reads their addresses back from
+  the deploy log, saves those addresses, and redeploys the app.
 
 Tips:
 
 - If a value is already saved, the command skips it. Add `--force` to change it.
 - Nothing you type is written to a file on your computer.
-- To also publish the optional Cloudflare pieces: `npm run setup -- --deploy-cloudflare`.
+- To skip deploying: `npm run setup -- --secrets-only`. The two Cloudflare
+  addresses are then left unset until you deploy (or add them yourself).
+- To deploy without being asked: `npm run setup -- --deploy-cloudflare`.
 - You can safely stop and run it again later.
 
 If you ever want to save just one value yourself, use this and paste the value
@@ -160,9 +167,10 @@ GitHub secrets (setup command) or later on the `/admin` page.
 Cloudflare is only needed for extra features: saving logs, backing up settings,
 and helping some video players load. If you do not use it, leave these blank.
 
-First, deploy the two Cloudflare pieces by running
-`npm run setup -- --deploy-cloudflare` (or use GitHub → Actions → **Deploy
-Cloudflare Workers**). Then fill in the addresses.
+The normal `npm run setup` offers to deploy the two Cloudflare pieces at the
+end, and fills in their addresses for you. You can also deploy separately with
+`npm run setup -- --deploy-cloudflare` or GitHub → Actions → **Deploy Cloudflare
+Workers**, then set the addresses yourself.
 
 ### `CLOUDFLARE_API_TOKEN`
 - **What it is:** a key that lets GitHub publish the Cloudflare pieces for you.
@@ -177,8 +185,10 @@ Cloudflare Workers**). Then fill in the addresses.
 - **How to get it:** after deploying, open Cloudflare dashboard → Workers &
   Pages → `unified-streams-ingest` and copy its address, for example
   `https://unified-streams-ingest.your-name.workers.dev`.
-- **Where to put it:** GitHub secret `CLOUDFLARE_WORKER_URL` (setup command),
-  the server's own settings, or `/admin` → Cloudflare Worker URL.
+- **Where to put it:** nothing to do if you let `npm run setup` deploy the
+  Workers; the address is saved automatically. To set it yourself, use the
+  GitHub secret `CLOUDFLARE_WORKER_URL`, the server's own settings, or `/admin`
+  → Cloudflare Worker URL.
 - **Format:** an `https://` address only, with nothing after it. Leave blank to
   turn logging and settings backup off.
 
@@ -217,8 +227,10 @@ Cloudflare Workers**). Then fill in the addresses.
 - **What it is:** the web address of the video-segment helper.
 - **How to get it:** after deploying, open Cloudflare dashboard → Workers &
   Pages → `unified-streams-segments` and copy its address.
-- **Where to put it:** GitHub secret `SEGMENT_PROXY_BASE_URL` (setup command),
-  the server's own settings, or `/admin` → Segment proxy URL.
+- **Where to put it:** nothing to do if you let `npm run setup` deploy the
+  Workers; the address is saved automatically. To set it yourself, use the
+  GitHub secret `SEGMENT_PROXY_BASE_URL`, the server's own settings, or `/admin`
+  → Segment proxy URL.
 - **Format:** an `https://` address only. Leave blank to keep this feature off
   (it also needs the secret below).
 
