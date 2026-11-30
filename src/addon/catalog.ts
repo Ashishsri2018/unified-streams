@@ -18,11 +18,6 @@ export function resetCatalogCache(): void {
   cached = null;
 }
 
-function safeError(value: unknown): string {
-  if (typeof value !== 'string' || !value) return 'unavailable';
-  return value.slice(0, 200);
-}
-
 function buildFailure(checkedAt: string): PublicCatalog {
   return { ok: false, checkedAt, error: 'unavailable', fleets: [] };
 }
@@ -63,7 +58,7 @@ async function buildCatalog(ctx: StreamHandlerContext): Promise<PublicCatalog> {
       fleets.push({
         fleet: FLEETS[index],
         ok: false,
-        error: safeError(result.reason instanceof Error ? result.reason.message : result.reason),
+        error: 'unavailable',
         providers: [],
       });
     }

@@ -336,6 +336,8 @@ export const UI_CLIENT_JS = `(function () {
     var readiness = problems.length === 0 ? 'Ready for Stremio' : 'Fix ' + problems.length + ' issue' + (problems.length === 1 ? '' : 's');
     setText('install-readiness', readiness);
     setText('dialog-readiness', readiness);
+    var readinessBadge = byId('dialog-readiness');
+    if (readinessBadge) readinessBadge.className = 'badge ' + (problems.length === 0 ? 'tint-ok' : 'tint-bad');
     setText('mobile-readiness', readiness + ' · ' + config.backends.length + ' fleets');
     setText('kpi-ready', readiness);
     setText('kpi-filters', activeCount(config) + ' active');
@@ -363,7 +365,6 @@ export const UI_CLIENT_JS = `(function () {
     setText('url-note', url.length > 2000 ? 'This link is longer than 2000 characters. Some apps may limit URL length.' : '');
     renderChips();
     applyPresetState();
-    saveConfig();
   }
 
   function applyPresetState() {
@@ -382,18 +383,13 @@ export const UI_CLIENT_JS = `(function () {
     config.minRes = readNumber('minRes');
     config.maxRes = readNumber('maxRes');
     config.maxSizeGB = readNumber('maxSizeGB');
-    var input = byId('subtitleLangs');
-    if (input && input.value.trim()) {
-      var parts = input.value.split(',');
-      var seen = {};
-      var langs = [];
-      for (var i = 0; i < parts.length && langs.length < 20; i += 1) {
-        var lang = parts[i].trim().toLowerCase();
-        if (lang && !seen[lang]) { seen[lang] = true; langs.push(lang); }
-      }
-      config.subtitleLangs = langs;
-    }
     updateDerivedOnly();
+  }
+
+  function markEdited() {
+    var banner = byId('config-source-banner');
+    if (banner) banner.hidden = true;
+    saveConfig();
   }
 
   function updateDerivedOnly() {
@@ -404,6 +400,7 @@ export const UI_CLIENT_JS = `(function () {
     var unknownLang = byId('includeUnknownSubtitleLang');
     if (unknownLang) unknownLang.disabled = state.config.subtitleMode !== 'languages' || state.config.subtitleLangs.length === 0;
     renderDerived();
+    markEdited();
   }
 
   function closeTips() {
@@ -436,7 +433,8 @@ export const UI_CLIENT_JS = `(function () {
 
   function tabFromLocation() {
     var hash = window.location.hash.replace(/^#/, '');
-    return TABS.indexOf(hash) !== -1 ? hash : 'overview';
+    if (TABS.indexOf(hash) !== -1) return hash;
+    return TABS.indexOf(boot.initialTab) !== -1 ? boot.initialTab : 'overview';
   }
 
   function closeDrawer() {
@@ -552,8 +550,13 @@ export const UI_CLIENT_JS = `(function () {
     setBadge('health-pill', word);
     setBadge('overall-status', word);
     setBadge('status-overall', word);
-    setText('overview-checked', data && data.checkedAt ? 'Checked ' + formatTime(data.checkedAt) : 'Live status unavailable. Your install link still works.');
-    setText('status-checked', data && data.checkedAt ? 'Checked ' + formatTime(data.checkedAt) + ' · Auto-refresh every 15s' : 'Live status unavailable. Retry to load health data.');
+    var stale = state.health.status === 'error';
+    setText('overview-checked', stale
+      ? (data && data.checkedAt ? 'Live status unavailable. Last check ' + formatTime(data.checkedAt) : 'Live status unavailable. Your install link still works.')
+      : (data && data.checkedAt ? 'Checked ' + formatTime(data.checkedAt) : 'Checking health...'));
+    setText('status-checked', stale
+      ? (data && data.checkedAt ? 'Live status unavailable. Last check ' + formatTime(data.checkedAt) : 'Live status unavailable. Retry to load health data.')
+      : (data && data.checkedAt ? 'Checked ' + formatTime(data.checkedAt) + ' · Auto-refresh every 15s' : 'Checking health...'));
     setText('overview-version', data ? (data.version || '') + (data.policyVersion ? ' · policy ' + data.policyVersion : '') : '');
 
     var online = 0;
@@ -621,6 +624,7 @@ export const UI_CLIENT_JS = `(function () {
           quick.appendChild(chip);
         });
       }
+      quick.removeAttribute('aria-busy');
     }
     renderStatusView();
   }
@@ -636,22 +640,39 @@ export const UI_CLIENT_JS = `(function () {
   }
 
   function pct(value) {
-    var number = Number(value || 0);
-    return number.toFixed(1) + '%';
+    if (value === null || value === undefined || value === '') return '-';
+    var number = Number(value);
+    if (!Number.isFinite(number)) return '-';
+    return (number <= 1 ? number * 100 : number).toFixed(1) + '%';
   }
 
   function renderStatusView() {
     var data = state.health.data;
-    if (!data) return;
     var summary = byId('status-summary');
+    if (!data) {
+      if (summary) {
+        summary.replaceChildren();
+        summary.removeAttribute('aria-busy');
+        var unavailable = document.createElement('div');
+        unavailable.className = 'alert';
+        unavailable.setAttribute('role', 'alert');
+        unavailable.textContent = 'Health data unavailable. Retry to load status.';
+        summary.appendChild(unavailable);
+      }
+      setText('status-count', '');
+      var emptyBody = byId('status-rows');
+      if (emptyBody) emptyBody.replaceChildren();
+      return;
+    }
     if (summary) {
       summary.replaceChildren();
+      summary.removeAttribute('aria-busy');
       var cards = [
         ['Overall', STATUS_LABELS[overall(data)]],
         ['Fleets working', 'x/3'],
         ['Providers reporting', String(data.providers ? data.providers.total || 0 : 0)],
         ['Requests', String((data.metrics && data.metrics.requests) || 0)],
-        ['Cache hit rate', pct((data.metrics && data.metrics.requests) ? (data.metrics.cacheHits || 0) / data.metrics.requests * 100 : 0)]
+        ['Cache hit rate', pct((data.metrics && data.metrics.requests) ? (data.metrics.cacheHits || 0) / data.metrics.requests : null)]
       ];
       cards.forEach(function (card, index) {
         var node = document.createElement('div');
@@ -803,6 +824,7 @@ export const UI_CLIENT_JS = `(function () {
     host.replaceChildren();
     var catalog = state.catalog;
     if (catalog.status === 'loading') {
+      setText('catalog-count', '');
       for (var i = 0; i < 3; i += 1) {
         var line = document.createElement('div');
         line.className = 'skeleton skeleton-row';
@@ -814,6 +836,7 @@ export const UI_CLIENT_JS = `(function () {
     }
     host.removeAttribute('aria-busy');
     if (catalog.status === 'error') {
+      setText('catalog-count', '');
       var alert = document.createElement('div');
       alert.className = 'alert';
       alert.setAttribute('role', 'alert');
@@ -1110,10 +1133,16 @@ export const UI_CLIENT_JS = `(function () {
       node.addEventListener('change', readForm);
     });
     var langInput = byId('subtitleLangs');
-    if (langInput) langInput.addEventListener('input', readForm);
+    if (langInput) langInput.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        addLanguage(langInput.value);
+      }
+    });
     all('[name="subtitle-mode"]').forEach(function (radio) {
       radio.addEventListener('change', function () {
         state.config.subtitleMode = radio.value;
+        if (radio.value === 'all') state.config.subtitleLangs = [];
         var editor = byId('language-editor');
         if (editor) editor.hidden = radio.value !== 'languages';
         updateDerivedOnly();

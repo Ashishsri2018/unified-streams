@@ -271,3 +271,23 @@ Chronological summary of sessions and outcomes. Full technical detail lives in t
 ## Filter unknown-value switches fix (Nov 30 2026)
 - Symptom: "Include unknown resolution/size" switches stayed disabled after choosing a resolution or size. Cause: `readForm()` called `renderDerived()` directly, which never refreshed switch disabled state. Changed it to call `updateDerivedOnly()` (which updates disabled state and then renders).
 - Added a DOM-stub regression test that toggles minRes/maxSizeGB and asserts the unknown switches become enabled. `npm run typecheck`, `npm run lint`, and `npm run test:feature` (356/356) pass. Not committed or pushed.
+
+## UI verification fixes (Nov 30 2026)
+- **Status tab:** `/status` bootstraps `initialTab: "status"`, but `tabFromLocation()` only read the hash and fell back to Overview, hiding the status panel on the standalone page. It now falls back to `boot.initialTab`; added a DOM regression test.
+- **Provider rates:** the shared client formatted `responseRate`/`yieldRate` ratios (0.95) as `0.9%` instead of `95.0%`. `pct()` now mirrors the legacy status page (`<=1` means ratio, null -> `-`), and the status cache-hit card passes a ratio.
+- **Config prefill persistence:** initial render called `saveConfig()`, so opening a config-bearing URL overwrote the previous localStorage config while the banner claimed it was still saved. Persistence now happens only after a user edit; the banner is dismissed on edit. Added a regression test.
+- **Language chips:** typing in the language input replaced previously selected languages on every keystroke and allowed >20-character codes. Removed the input-to-config parse, added Enter-to-add, and kept the explicit Add button/suggestions; added languages still cap at 20 chars.
+- **Mobile CSS:** coarse-pointer `font-size:16px` was overridden by later `input { font:inherit }` and `.url-field input { font-size:var(--text-sm) }`, risking iOS zoom. Added the coarse-pointer overrides; also hid the drawer hamburger on desktop.
+- **Health error states:** status summary/quick stats no longer stay `aria-busy` forever; a failed initial health fetch shows an inline retry message instead of a permanent skeleton.
+- **Catalog errors:** per-fleet public catalog failures now always report `unavailable` instead of echoing arbitrary worker rejection messages.
+- Documented the compactors' string/regex limitations in `known-issues.md`.
+- Verified `npm run typecheck`, `npm run lint`, 12 unit tests, 357 feature tests (7 in `uiAssets.test.ts`). No build, deploy, commit, or push.
+
+## UI verification follow-up (Nov 30 2026)
+- Removed the legacy `.grid` rule that loaded after `.grid-2/3/4` and silently overrode the new responsive grids used by Overview and Status.
+- `dialog-readiness` now switches between `tint-ok` and `tint-bad` when validation problems appear, instead of staying green.
+- Selecting the "All tracks" subtitle mode now clears the stored language list, so the manifest actually stops language filtering (the backend derives language mode from a non-empty list).
+- Health refresh failures with stale data now show "Live status unavailable" instead of "Checked ..."; catalog counts clear while loading or failed.
+- Status sort-header buttons are compact so sticky table headers keep their dense height.
+- Verified `npm run typecheck`, `npm run lint`, 12 unit tests, and 358 feature tests. No build, deploy, commit, or push.
+- Confirmed the deferred per-user provider-selection filter remains out of scope; the catalog stays read-only.

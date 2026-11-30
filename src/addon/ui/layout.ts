@@ -151,6 +151,7 @@ export const UI_LAYOUT_CSS = `.skip-link {
 .topbar-copy { flex: 1; min-width: 0; }
 .topbar-sub { margin-top: 2px; color: var(--muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+.topbar [data-action="open-drawer"] { display: none; }
 
 .content {
   width: 100%;
@@ -195,6 +196,7 @@ export const UI_LAYOUT_CSS = `.skip-link {
   .app-layout, .app-layout[data-sidebar="collapsed"] { display: block; }
   .sidebar { display: none; }
   .topbar-inner { min-height: 56px; padding: var(--space-3) var(--space-4); }
+  .topbar [data-action="open-drawer"] { display: inline-flex; }
   .content { padding: var(--space-4) var(--space-4) 112px; }
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -142,7 +142,7 @@ function overviewPanel(): string {
           <span class="card-meta" id="overview-version"></span>
         </div>
       </div>
-      <div class="grid grid-4">
+      <div class="grid-4">
         <a class="card kpi kpi-link" href="#sources" data-action="nav" data-tab="sources"><span class="kpi-label">Fleets online</span><strong class="kpi-value" id="kpi-fleets" aria-label="Fleets selected">3/3</strong><span class="kpi-hint" id="kpi-fleets-hint">SA7, Nuvio, Vega</span></a>
         <a class="card kpi kpi-link" href="#sources" data-action="nav" data-tab="sources"><span class="kpi-label">Providers reporting</span><strong class="kpi-value" id="kpi-providers">Unavailable</strong><span class="kpi-hint" id="kpi-providers-hint">Loading health data</span></a>
         <a class="card kpi kpi-link" href="#filters" data-action="nav" data-tab="filters"><span class="kpi-label">Active filters</span><strong class="kpi-value" id="kpi-filters">0 active</strong><span class="kpi-hint">Resolution, size, subtitles</span></a>
@@ -185,7 +185,7 @@ function sourcesPanel(adminEnabled: boolean): string {
   return `<section class="panel" id="panel-sources" data-panel="sources" aria-labelledby="sources-heading" hidden>
     ${panelHead('sources-heading', 'Sources', 'Choose which provider fleets answer stream requests.', '<span class="panel-meta" data-source-count>3/3</span>')}
     <div class="panel-stack">
-      <div class="grid grid-3">
+      <div class="grid-3">
         ${fleetCard('sa7', 'Native scraper fleet with fast catalog refreshes.')}
         ${fleetCard('nuvio', 'Community provider fleet with broad coverage.')}
         ${fleetCard('vega', 'Secondary fleet for additional sources.')}
@@ -337,7 +337,7 @@ export function renderStatusPanel(): string {
     )}
     <div class="panel-stack">
       <div class="card"><span class="badge" id="status-overall"><span class="badge-dot" aria-hidden="true"></span><span>Unknown</span></span></div>
-      <div class="grid grid-4" id="status-summary" aria-busy="true">
+      <div class="grid-4" id="status-summary" aria-busy="true">
         <div class="card kpi"><span class="kpi-label">Loading</span><span class="skeleton skeleton-row" aria-hidden="true"></span></div>
       </div>
       <div class="card"><h3>Fleets</h3><div class="components" id="status-fleets"></div></div>

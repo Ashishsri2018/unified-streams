@@ -432,3 +432,9 @@ Status: accepted; apply the migration and use one writer.
 - **Assets are immutable.** After changing `src/addon/ui/*`, the content hash in
   `/ui/app.css?v=...` and `/ui/app.js?v=...` changes; browsers with a cached old
   asset keep it until the new HTML is loaded. Never edit a served asset in place.
+- **Asset minifiers are intentionally small.** `compactCss` strips comments and
+  collapses whitespace without tracking quoted strings; `compactJs` preserves
+  quoted strings but not regex literals. Current bundles contain no
+  whitespace/comment-sensitive CSS strings or client regexes, so keep new
+  content strings, data URIs, and regexes free of internal whitespace/comment
+  markers or extend the compactors.

@@ -13,7 +13,8 @@ export const UI_CRITICAL_CSS = `:root{color-scheme:dark;--bg:#101114;--surface:#
 body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);font-family:ui-sans-serif,system-ui,sans-serif}`;
 
 
-/** Removes comments and redundant whitespace without touching string contents. */
+/** Removes comments and redundant whitespace. The current CSS has no strings
+ * that depend on internal whitespace or comment-like text. */
 function compactCss(source: string): string {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -22,7 +23,8 @@ function compactCss(source: string): string {
     .replace(/;}/g, '}');
 }
 
-/** Token-aware whitespace compactor; preserves quoted strings and regex literals. */
+/** Collapses whitespace outside quoted strings. Regex literals are not tracked,
+ * so keep client regexes free of internal whitespace and comment markers. */
 function compactJs(source: string): string {
   let output = '';
   let quote: string | null = null;

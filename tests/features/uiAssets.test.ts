@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import { handleUiCss, handleUiJs, UI_CSS, UI_JS, UI_CSS_VERSION, UI_JS_VERSION } from '../../src/addon/ui/assets.js';
@@ -17,6 +17,10 @@ describe('shared UI assets', () => {
     expect(UI_CSS).toMatch(/\.switch\{[^}]*min-height:0/);
     expect(UI_CSS).toMatch(/\.help\{[^}]*min-height:0/);
     expect(UI_CSS).toMatch(/\.chip button\{min-height:0/);
+    expect(UI_CSS).toMatch(/@media \(pointer:coarse\)\{input,select,textarea\{min-height:44px;font-size:16px\}/);
+    expect(UI_CSS).toMatch(/@media \(pointer:coarse\)\{\.url-field input\{font-size:16px\}\}/);
+    expect(UI_CSS).not.toMatch(/\.grid\{/);
+    expect(UI_CSS).toMatch(/\.grid-4\{[^}]*repeat\(4/);
     expect(UI_JS).toContain('[data-action]');
     expect(UI_JS_VERSION).toMatch(/^[0-9a-f]{8}$/);
     expect(UI_JS).not.toContain('import ');
@@ -210,6 +214,235 @@ describe('shared UI assets', () => {
     maxSize.value = '5';
     for (const listener of maxSize.listeners.input ?? []) listener({ target: maxSize });
     expect(unknownSize.disabled).toBe(false);
+  });
+
+  it('keeps saved settings when a config-bearing URL is prefilled', () => {
+    const setItem = vi.fn();
+    const element = {
+      setAttribute() {},
+      removeAttribute() {},
+      getAttribute: () => null,
+      addEventListener() {},
+      appendChild() {},
+      replaceChildren() {},
+      classList: { add() {}, remove() {}, toggle() {} },
+      style: {},
+      value: '',
+      textContent: '',
+      hidden: false,
+      options: [],
+    };
+    const bootstrap = {
+      ...element,
+      textContent: JSON.stringify({
+        baseUrl: 'https://example.test',
+        configSource: 'url',
+        theme: 'dark',
+        sidebar: 'expanded',
+        initialTab: 'overview',
+        config: {
+          v: 2, minRes: 1080, maxRes: null, maxSizeGB: null,
+          subtitleMode: 'all', subtitleLangs: [], backends: ['sa7', 'nuvio', 'vega'],
+        },
+      }),
+    };
+    const doc = {
+      title: '',
+      documentElement: { ...element },
+      body: { ...element },
+      getElementById: (id: string) => (id === 'us-bootstrap' ? bootstrap : null),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ ...element }),
+      createTextNode: (text: string) => ({ textContent: text }),
+      addEventListener() {},
+      cookie: '',
+      visibilityState: 'visible',
+      execCommand: () => true,
+    };
+    const win = {
+      location: { hash: '', protocol: 'https:' },
+      localStorage: {
+        getItem: () => JSON.stringify({
+          v: 2, minRes: null, maxRes: 720, maxSizeGB: null,
+          subtitleMode: 'all', subtitleLangs: [], backends: ['vega'],
+        }),
+        setItem,
+      },
+      addEventListener() {},
+      setTimeout: (callback: () => void) => {
+        callback();
+        return 1;
+      },
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      isSecureContext: true,
+    };
+    class AbortControllerStub {
+      signal = {};
+      abort() {}
+    }
+    new Function(
+      'window', 'document', 'history', 'navigator', 'fetch', 'AbortController', 'TextEncoder', 'btoa', UI_JS,
+    )(
+      win,
+      doc,
+      { replaceState() {}, pushState() {} },
+      { clipboard: null },
+      () => Promise.resolve({ json: () => Promise.resolve({}) }),
+      AbortControllerStub,
+      TextEncoder,
+      (value: string) => value,
+    );
+
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('opens the bootstrap tab and renders provider rates as percentages', async () => {
+    interface NodeStub {
+      tag: string;
+      className: string;
+      textContent: string;
+      hidden: boolean;
+      value: string;
+      children: NodeStub[];
+      attributes: Record<string, string>;
+      setAttribute(name: string, value: string): void;
+      getAttribute(name: string): string | null;
+      removeAttribute(name: string): void;
+      appendChild(child: NodeStub): void;
+      replaceChildren(...children: NodeStub[]): void;
+      addEventListener(): void;
+      classList: { add(): void; remove(): void; toggle(): void };
+      closest(): null;
+      querySelector(): null;
+      style: Record<string, string>;
+      options: Array<{ value: string }>;
+    }
+    const makeNode = (tag = 'div'): NodeStub => ({
+      tag,
+      className: '',
+      textContent: '',
+      hidden: false,
+      value: '',
+      children: [],
+      attributes: {},
+      setAttribute(name, value) {
+        this.attributes[name] = value;
+      },
+      getAttribute(name) {
+        return this.attributes[name] ?? null;
+      },
+      removeAttribute(name) {
+        delete this.attributes[name];
+      },
+      appendChild(child) {
+        this.children.push(child);
+      },
+      replaceChildren(...children) {
+        this.children = children;
+      },
+      addEventListener() {},
+      classList: { add() {}, remove() {}, toggle() {} },
+      closest: () => null,
+      querySelector: () => null,
+      style: {},
+      options: [],
+    });
+    const overviewPanel = makeNode('section');
+    overviewPanel.setAttribute('data-panel', 'overview');
+    const statusPanel = makeNode('section');
+    statusPanel.setAttribute('data-panel', 'status');
+    statusPanel.hidden = true;
+    const statusRows = makeNode('tbody');
+    const bootstrap = makeNode('script');
+    bootstrap.textContent = JSON.stringify({
+      baseUrl: 'https://example.test',
+      configSource: 'default',
+      theme: 'dark',
+      sidebar: 'expanded',
+      initialTab: 'status',
+      config: {
+        v: 2, minRes: null, maxRes: null, maxSizeGB: null,
+        subtitleMode: 'all', subtitleLangs: [], backends: ['sa7', 'nuvio', 'vega'],
+      },
+    });
+    const elements = new Map<string, NodeStub>([
+      ['us-bootstrap', bootstrap],
+      ['status-rows', statusRows],
+    ]);
+    const doc = {
+      title: '',
+      documentElement: makeNode(),
+      body: makeNode(),
+      getElementById: (id: string) => elements.get(id) ?? null,
+      querySelector: () => null,
+      querySelectorAll: (selector: string) =>
+        selector === '[data-panel]' ? [overviewPanel, statusPanel] : [],
+      createElement: (tag: string) => makeNode(tag),
+      createTextNode: (text: string) => ({ textContent: text }),
+      addEventListener() {},
+      cookie: '',
+      visibilityState: 'visible',
+      execCommand: () => true,
+    };
+    const win = {
+      location: { hash: '', protocol: 'https:' },
+      localStorage: { getItem: () => null, setItem: () => undefined },
+      addEventListener() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      isSecureContext: true,
+    };
+    class AbortControllerStub {
+      signal = {};
+      abort() {}
+    }
+    const report = {
+      status: 'ok',
+      checkedAt: new Date().toISOString(),
+      metrics: { requests: 100, cacheHits: 50 },
+      providers: {
+        total: 1,
+        stats: [{
+          component: 'sa7',
+          id: 'p1',
+          state: 'closed',
+          calls: 2,
+          ok: 2,
+          empty: 0,
+          errors: 0,
+          timeouts: 0,
+          responseRate: 0.95,
+          yieldRate: 0.5,
+          avgMs: 12,
+          lastError: null,
+        }],
+      },
+      components: [],
+    };
+    new Function(
+      'window', 'document', 'history', 'navigator', 'fetch', 'AbortController', 'TextEncoder', 'btoa', UI_JS,
+    )(
+      win,
+      doc,
+      { replaceState() {}, pushState() {} },
+      { clipboard: null },
+      () => Promise.resolve({ json: () => Promise.resolve(report) }),
+      AbortControllerStub,
+      TextEncoder,
+      (value: string) => value,
+    );
+    for (let index = 0; index < 6; index += 1) await Promise.resolve();
+
+    expect(statusPanel.hidden).toBe(false);
+    expect(overviewPanel.hidden).toBe(true);
+    const row = statusRows.children[0]!;
+    expect(row.children[8]!.textContent).toBe('95.0%');
+    expect(row.children[9]!.textContent).toBe('50.0%');
   });
 
   it('supports HEAD and conditional GET', async () => {

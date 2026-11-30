@@ -203,7 +203,7 @@ input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 input[type="number"]::-webkit-outer-spin-button,
 input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
 input::placeholder { color: var(--subtle); }
-@media (pointer: coarse) { input, select, textarea { min-height: 44px; } }
+@media (pointer: coarse) { input, select, textarea { min-height: 44px; font-size: 16px; } }
 
 .group-header {
   display: flex;
@@ -259,6 +259,7 @@ input::placeholder { color: var(--subtle); }
   word-break: break-all;
 }
 .url-field input:focus { outline: none; }
+@media (pointer: coarse) { .url-field input { font-size: 16px; } }
 
 .inline-status { min-height: 18px; margin-top: var(--space-2); color: var(--ok); font-size: var(--text-sm); }
 .inline-status.is-error { color: var(--bad); }
@@ -321,6 +322,9 @@ caption { text-align: left; }
 th, td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 th { position: sticky; top: 0; z-index: 1; background: var(--surface-2); color: var(--muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 th[aria-sort] { cursor: pointer; }
+.table-wrap th .btn { width: 100%; min-height: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; justify-content: flex-start; }
+.table-wrap th.num .btn { justify-content: flex-end; }
+.table-wrap th .btn:hover { background: transparent; color: var(--text); }
 tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: var(--surface-2); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -350,7 +354,6 @@ body:not(.app) header { display: flex; gap: var(--space-4); align-items: center;
 .subtitle { margin-top: var(--space-1); color: var(--muted); font-size: var(--text-sm); }
 .table-wrap { max-height: 560px; }
 
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--space-3); }
 .section {
   margin-top: var(--space-4);
   padding: var(--space-5);
