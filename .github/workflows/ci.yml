@@ -140,19 +140,22 @@ jobs:
             CONFIG_PAIRS+=("LOG_SINK=cloudflare")
           fi
           if [ ${#CONFIG_PAIRS[@]} -gt 0 ]; then
-            set +e
-            # --no-restart: the git push below deploys and restarts once.
-            output=$(ssh "dokku@$BEAMUP_HOST" "config:set --no-restart $APP ${CONFIG_PAIRS[*]}" 2>&1)
-            status=$?
-            set -e
-            printf '%s\n' "$output"
-            if [ "$status" -ne 0 ]; then
-              if printf '%s' "$output" | grep -q "Setting config vars" || printf '%s' "$output" | grep -q "Deploying web" || printf '%s' "$output" | grep -q "All checks successful"; then
-                echo "::warning::Dokku config set succeeded; cluster sync hook completed with non-fatal status."
-              else
-                exit "$status"
+            # Beamup's SSH wrapper forwards only one KEY=VALUE to Dokku per
+            # call and rejects --no-restart, so sync one variable at a time.
+            for pair in "${CONFIG_PAIRS[@]}"; do
+              set +e
+              output=$(ssh "dokku@$BEAMUP_HOST" "config:set $APP $pair" 2>&1)
+              status=$?
+              set -e
+              printf '%s\n' "$output"
+              if [ "$status" -ne 0 ]; then
+                if printf '%s' "$output" | grep -q "command finished succesfully"; then
+                  echo "::warning::Dokku config set succeeded; cluster sync hook completed with non-fatal status."
+                else
+                  exit "$status"
+                fi
               fi
-            fi
+            done
           fi
 
       - name: Push to Beamup
