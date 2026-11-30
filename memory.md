@@ -267,3 +267,7 @@ Chronological summary of sessions and outcomes. Full technical detail lives in t
 ## Switch button CSS fix (Nov 29 2026)
 - Symptom: filter/fleet toggles looked like circles and appeared unresponsive. Cause: shared `button` base rule forces `min-height:40px`, overriding the 22px `.switch` height. Fixed with `min-height:0`/`min-width:0` overrides on `.switch`, `.help`, `.chip button`, and admin `td.row-actions button`; added regression assertions in `uiAssets.test.ts`.
 - Note: "Include unknown …" switches stay disabled until their bound filter is set; the hint text next to them explains why. All lint/typecheck/unit/feature checks pass (355 tests). Server stopped as requested.
+
+## Filter unknown-value switches fix (Nov 30 2026)
+- Symptom: "Include unknown resolution/size" switches stayed disabled after choosing a resolution or size. Cause: `readForm()` called `renderDerived()` directly, which never refreshed switch disabled state. Changed it to call `updateDerivedOnly()` (which updates disabled state and then renders).
+- Added a DOM-stub regression test that toggles minRes/maxSizeGB and asserts the unknown switches become enabled. `npm run typecheck`, `npm run lint`, and `npm run test:feature` (356/356) pass. Not committed or pushed.

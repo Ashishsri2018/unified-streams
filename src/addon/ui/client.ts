@@ -393,7 +393,7 @@ export const UI_CLIENT_JS = `(function () {
       }
       config.subtitleLangs = langs;
     }
-    renderDerived();
+    updateDerivedOnly();
   }
 
   function updateDerivedOnly() {
