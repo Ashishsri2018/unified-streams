@@ -116,11 +116,16 @@ per-process random secret (old proxy URLs stop working after a restart).
 
 Caveats:
 
-- **Sun2 cross-host Referer is unverified.** Nuvio honors
-  `behaviorHints.proxyHeaders` for same-host segments, but after the stream URL
-  is rewritten to the gateway the segment host is still `sun2.warmsquare.top`.
-  If segments 403 in Nuvio, disable the sun2 entry (moon still works) or add the
-  future full media proxy.
+- **Sun2 cross-host Referer fails in Nuvio (validated 2026-11-30).** Nuvio
+  honors `behaviorHints.proxyHeaders` for same-host requests, but after the
+  stream URL is rewritten to the gateway the segment host is still
+  `sun2.warmsquare.top`, so segment requests arrive without the Vidy headers
+  and 403. The split-proxy `full` mode now implemented locally addresses this
+  by routing segments through the Cloudflare Worker; it is inactive until the
+  Worker is deployed and `SEGMENT_PROXY_BASE_URL` + an explicit
+  `MANIFEST_PROXY_SECRET` are set on every gateway replica. Until then, disabling
+  the sun2 entry (moon still works) remains the only mitigation; see the
+  dedicated entry below.
 - The proxy cannot refresh an expired upstream signature; the player must request
   streams again.
 - Railway egress IP rotation could still cause intermittent manifest 403s.
@@ -130,7 +135,83 @@ Caveats:
 - Multiple replicas reload remote proxy config only at startup, same as provider
   overrides.
 
-Status: manifest-only proxy implemented; live sun2 validation pending.
+Status: manifest proxy implemented; live sun2 validation failed in Nuvio on
+2026-11-30 (see below). Moon remains unaffected because its segments are public.
+The split `full` mode (signed segment URLs on a Cloudflare Worker) is implemented
+locally but not deployed; see the Vidy/Reno entry below.
+
+### Vidy/Reno links fail in Nuvio without per-request headers (2026-11-30)
+
+User report: The 100 S4E5 (`tt2661044:4:5`) in Nuvio. Three Rynara/Vidy links
+failed:
+
+1. `https://white-tooth-8z23.wellsrobertsonkmlt.workers.dev/video.m3u8?q=…&type=hls`
+   (Reno) — Nuvio showed `443: http connection terminated`.
+2. `https://unified-streams-production.up.railway.app/proxy/manifest?t=…` for
+   `https://sun2.warmsquare.top/r6/…m3u8` — same message.
+3. `https://unified-streams-production.up.railway.app/proxy/manifest?t=…` for
+   `https://sun2.warmsquare.top/res/…m3u8` — shows Buffering indefinitely.
+
+Reproduced from a normal IP at 2026-11-30 03:26 UTC. Both proxy tokens were
+valid (`e` = 09:17 UTC) and both proxy URLs returned `200` with correct HLS,
+`Cache-Control: no-store`, and CORS headers. Origin behavior for the same URLs
+and headers:
+
+| Request | Bare | Browser UA only | Browser UA + `Referer: https://www.vidy.st/` |
+| --- | --- | --- | --- |
+| Reno master/child/segments | `403 error code: 1010` | `404 未找到` | `200` |
+| sun2 segments | `403 error code: 1010` | `403` (openresty) | `200` |
+
+Root cause: every request — not just the signed playlist — is gated on a
+browser-style `User-Agent` plus the Vidy `Referer`. The manifest proxy fixes
+only the IP-bound playlist leg (fetched from the Railway egress with
+server-side headers) and deliberately leaves media segments as absolute
+upstream URLs. Nuvio applies `behaviorHints.proxyHeaders` to same-host
+requests, but after the URL is rewritten to the gateway the segments are
+cross-host, so they arrive without headers and are rejected. The player then
+reports a terminated connection on the first two links (master/child fetch)
+and stalls while buffering on the third (segment fetch); the `443` text is
+Nuvio's transport-level summary, not the origin status. The direct Reno link
+fails the same way whenever the client omits the full header set.
+
+Status: split segment proxy implemented locally (2026-11-30), not deployed. A
+new stateless Cloudflare Worker (`cloudflare/segment-proxy`) verifies an HMAC
+token carrying the entry prefix and non-secret headers, forwards a validated
+client `Range`, follows in-prefix redirects, and streams media bytes back with
+`no-store` CORS headers. `mode: 'full'` entries (the `vidy-sun2` default and a
+disabled Reno default) rewrite segments, init maps, and LL-HLS parts to that
+Worker; the IP-bound manifest leg stays on Railway. Segment rewriting activates
+only when `SEGMENT_PROXY_BASE_URL` and an explicit `MANIFEST_PROXY_SECRET` are
+set; otherwise behavior is unchanged. Live Nuvio playback remains unverified
+until a manual Worker deploy and rollout (see `split-proxy-plan.md`). Until then,
+disabling the sun2/Reno entries leaves only sources that work without client
+headers.
+
+Caveats:
+
+- Segment tokens are signed, not encrypted; any holder of the URL can read the
+  upstream URL and headers until expiry. Only put non-secret headers in a `full`
+  entry.
+- Revocation lag is bounded by `SEGMENT_PROXY_TOKEN_TTL_MS` (1h default): already
+  issued segment URLs keep working after an entry is disabled. A media playlist
+  is signed when fetched, so VOD longer than the TTL can fail unless the player
+  refreshes the playlist.
+- The Worker shares `MANIFEST_PROXY_SECRET` with the gateway, so a leaked Worker
+  secret can also mint no-`k` manifest tokens for allowlisted entries. Use a
+  separate secret/HKDF key if that blast radius matters.
+- Cloudflare's free tier has no published egress charge or body-size limit, but
+  a 100,000 requests/day account-wide cap (Error 1027) stops segment serving for
+  the rest of the day; the $5/mo Paid plan removes the cap.
+- Only in-prefix redirects are followed; a segment redirected to a CDN outside
+  the entry prefix returns 502. `#EXT-X-KEY`/`#EXT-X-SESSION-KEY` URIs stay
+  direct, so encrypted HLS whose key needs the entry headers is not covered.
+- Segment hosts must be reachable from Cloudflare: CF egress is not Railway's
+  IP, so future IP-bound segment providers must stay on Railway. Worker-to-
+  `*.workers.dev` fetches fail with error 1042 if Reno moves into the same CF
+  account; a custom domain or service binding would then be required.
+- The Worker trusts the signed `m` prefix and does no DNS/private-IP check per
+  request. Keep entries admin-only and reviewed; Cloudflare's private-IP fetch
+  blocking is defense in depth, not a guarantee.
 
 ### GramCinema/LinkerX CDN links expire quickly (2026-11-26)
 

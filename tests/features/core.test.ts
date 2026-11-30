@@ -164,6 +164,21 @@ describe('provider policy and concurrency', () => {
     expect(nuvioCustomEnv.SCRAPER_CONCURRENCY).toBe('15');
   });
 
+  it('validates the segment proxy origin and token TTL', () => {
+    expect(loadAppEnv({}).SEGMENT_PROXY_BASE_URL).toBeUndefined();
+    expect(loadAppEnv({}).SEGMENT_PROXY_TOKEN_TTL_MS).toBe(3_600_000);
+    expect(loadAppEnv({ SEGMENT_PROXY_BASE_URL: 'https://segments.example/' }).SEGMENT_PROXY_BASE_URL).toBe(
+      'https://segments.example',
+    );
+    expect(
+      loadAppEnv({ SEGMENT_PROXY_TOKEN_TTL_MS: '120000' }).SEGMENT_PROXY_TOKEN_TTL_MS,
+    ).toBe(120000);
+    expect(() => loadAppEnv({ SEGMENT_PROXY_BASE_URL: 'http://segments.example' })).toThrow();
+    expect(() => loadAppEnv({ SEGMENT_PROXY_BASE_URL: 'https://segments.example/path' })).toThrow();
+    expect(() => loadAppEnv({ SEGMENT_PROXY_BASE_URL: 'https://segments.example/?a=1' })).toThrow();
+    expect(() => loadAppEnv({ SEGMENT_PROXY_TOKEN_TTL_MS: '1000' })).toThrow();
+  });
+
   it('keeps worker deadlines below the gateway backend timeout', () => {
     const env = loadAppEnv({ BACKEND_TIMEOUT_MS: '10000', GLOBAL_DEADLINE_MS: '12000' });
 

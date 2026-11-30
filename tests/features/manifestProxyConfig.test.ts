@@ -29,7 +29,12 @@ describe('manifest proxy config', () => {
       expect(entries.map((entry) => entry.id)).toEqual(
         DEFAULT_MANIFEST_PROXY_ENTRIES.map((entry) => entry.id),
       );
-      expect(entries.every((entry) => entry.enabled)).toBe(true);
+      expect(entries.filter((entry) => entry.id !== 'vidy-reno').every((entry) => entry.enabled)).toBe(true);
+      expect(entries.find((entry) => entry.id === 'vidy-sun2')).toMatchObject({ mode: 'full' });
+      expect(entries.find((entry) => entry.id === 'vidy-reno')).toMatchObject({
+        mode: 'full',
+        enabled: false,
+      });
       expect(entries[0].headers.Referer).toBe('https://www.vidy.st/');
       expect(
         findManifestProxyEntry('https://MOON.goldenkite.top/master.m3u8', entries),
@@ -158,6 +163,43 @@ describe('manifest proxy config', () => {
       expect(
         findManifestProxyEntry('https://cdn.example.com/private/a.m3u8', store.getEntries())?.id,
       ).toBe(broad.id);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('accepts mode on add and switches modes on existing entries', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const added = store.add({ match: 'https://cdn.example.com/', mode: 'full' });
+      expect(added.mode).toBe('full');
+      expect(() => store.add({ match: 'https://other.example.com/', mode: 'everything' })).toThrow(
+        /invalid proxy mode/,
+      );
+      expect(() => store.setMode(added.id, 'everything' as never)).toThrow(/invalid proxy mode/);
+      expect(store.setMode(added.id, 'manifest')).toMatchObject({ mode: 'manifest' });
+      expect(store.getVersion()).toBe(2);
+      expect(
+        findManifestProxyEntry('https://cdn.example.com/a.m3u8', store.getEntries(), {
+          mode: 'manifest',
+        }),
+      ).toMatchObject({ id: added.id });
+      expect(
+        findManifestProxyEntry('https://cdn.example.com/a.m3u8', store.getEntries(), { mode: 'full' }),
+      ).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('blocks headers that would override the segment Worker request', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      for (const name of ['Range', 'Accept-Encoding', 'Content-Encoding']) {
+        expect(() =>
+          store.add({ match: 'https://cdn.example.com/', headers: { [name]: 'identity' } }),
+        ).toThrow(/not allowed/);
+      }
     } finally {
       cleanup();
     }

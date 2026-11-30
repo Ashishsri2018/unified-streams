@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 
-export const MANIFEST_PROXY_MODES = ['manifest'] as const;
+export const MANIFEST_PROXY_MODES = ['manifest', 'full'] as const;
 export type ManifestProxyMode = (typeof MANIFEST_PROXY_MODES)[number];
 
 export interface ManifestProxyEntry {
@@ -38,6 +38,9 @@ const BLOCKED_HEADERS = new Set([
   'transfer-encoding',
   'cookie',
   'set-cookie',
+  'range',
+  'accept-encoding',
+  'content-encoding',
 ]);
 
 const SAFE_HEADER_NAME = /^[A-Za-z0-9-]+$/;
@@ -185,11 +188,22 @@ export const DEFAULT_MANIFEST_PROXY_ENTRIES: readonly ManifestProxyEntry[] = [
   {
     id: 'vidy-sun2',
     match: 'https://sun2.warmsquare.top/',
-    mode: 'manifest',
+    mode: 'full',
     enabled: true,
     headers: { ...VIDY_HEADERS },
     createdAt: '2026-11-24T00:00:00.000Z',
-    updatedAt: '2026-11-24T00:00:00.000Z',
+    updatedAt: '2026-11-30T00:00:00.000Z',
+  },
+  // Reno worker hostnames may churn; keep this disabled until the host is
+  // confirmed stable. Admin can enable it without a Worker redeploy.
+  {
+    id: 'vidy-reno',
+    match: 'https://white-tooth-8z23.wellsrobertsonkmlt.workers.dev/',
+    mode: 'full',
+    enabled: false,
+    headers: { ...VIDY_HEADERS },
+    createdAt: '2026-11-30T00:00:00.000Z',
+    updatedAt: '2026-11-30T00:00:00.000Z',
   },
 ];
 
@@ -222,9 +236,17 @@ function mergeEntries(persisted: readonly ManifestProxyEntry[]): ManifestProxyEn
   return Array.from(byId.values());
 }
 
+export interface FindManifestProxyEntryOptions {
+  /** Signed upstream URLs can be longer than admin entry URLs. */
+  maxUrlLength?: number;
+  /** Restrict the lookup to one mode; the default accepts manifest and full. */
+  mode?: ManifestProxyMode;
+}
+
 export function findManifestProxyEntry(
   rawUrl: string,
   entries: readonly ManifestProxyEntry[],
+  options: FindManifestProxyEntryOptions = {},
 ): ManifestProxyEntry | null {
   let url: URL;
   try {
@@ -233,7 +255,7 @@ export function findManifestProxyEntry(
     return null;
   }
   if (url.protocol !== 'https:') return null;
-  if (rawUrl.length > MAX_URL_LENGTH) return null;
+  if (rawUrl.length > (options.maxUrlLength ?? MAX_URL_LENGTH)) return null;
   if (url.username || url.password) return null;
   if (url.port && url.port !== '443') return null;
   if (isPrivateHostname(url.hostname)) return null;
@@ -241,7 +263,8 @@ export function findManifestProxyEntry(
   let best: ManifestProxyEntry | null = null;
   const normalizedUrl = url.href;
   for (const entry of entries) {
-    if (!entry.enabled || entry.mode !== 'manifest') continue;
+    if (!entry.enabled) continue;
+    if (options.mode && entry.mode !== options.mode) continue;
     if (!normalizedUrl.startsWith(entry.match)) continue;
     if (!best || entry.match.length > best.match.length) best = entry;
   }
@@ -298,9 +321,11 @@ export class ManifestProxyStore {
     return this.persist(parseManifestProxyConfig(next));
   }
 
-  add(input: { match: string; headers?: unknown }): ManifestProxyEntry {
+  add(input: { match: string; headers?: unknown; mode?: unknown }): ManifestProxyEntry {
     const match = normalizeManifestProxyMatch(input.match);
     const headers = validateHeaders(input.headers);
+    const mode = z.enum(MANIFEST_PROXY_MODES).safeParse(input.mode ?? 'manifest');
+    if (!mode.success) throw new Error('invalid proxy mode');
     const entries = this.getEntries();
     if (entries.length >= MAX_ENTRIES) throw new Error(`at most ${MAX_ENTRIES} entries are allowed`);
     if (entries.some((entry) => entry.match === match)) {
@@ -310,7 +335,7 @@ export class ManifestProxyStore {
     const entry: ManifestProxyEntry = {
       id: uniqueId(),
       match,
-      mode: 'manifest',
+      mode: mode.data,
       enabled: true,
       headers,
       createdAt: now,
@@ -326,13 +351,26 @@ export class ManifestProxyStore {
   }
 
   toggle(id: string, enabled: boolean): ManifestProxyEntry {
+    return this.update(id, { enabled });
+  }
+
+  setMode(id: string, mode: ManifestProxyMode): ManifestProxyEntry {
+    const parsed = z.enum(MANIFEST_PROXY_MODES).safeParse(mode);
+    if (!parsed.success) throw new Error('invalid proxy mode');
+    return this.update(id, { mode: parsed.data });
+  }
+
+  private update(
+    id: string,
+    changes: Partial<Pick<ManifestProxyEntry, 'enabled' | 'mode'>>,
+  ): ManifestProxyEntry {
     const current = this.getEntries().find((entry) => entry.id === id);
     if (!current) throw new Error('entry not found');
     const now = new Date().toISOString();
     const existing = this.state.entries.find((entry) => entry.id === id);
     const next: ManifestProxyEntry = {
       ...(existing ?? current),
-      enabled,
+      ...changes,
       updatedAt: now,
     };
     const entries = existing

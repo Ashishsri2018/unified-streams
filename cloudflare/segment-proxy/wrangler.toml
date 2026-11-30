@@ -1,0 +1,6 @@
+name = "unified-streams-segments"
+main = "src/index.js"
+compatibility_date = "2024-11-12"
+
+# Set MANIFEST_PROXY_SECRET with `wrangler secret put` or the deploy workflow.
+# It must match the gateway's explicit MANIFEST_PROXY_SECRET; never add it to vars.

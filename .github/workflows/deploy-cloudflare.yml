@@ -1,18 +1,43 @@
-name: Deploy Cloudflare Ingest Worker
+name: Deploy Cloudflare Workers
 
 on:
   workflow_dispatch:
 
 jobs:
-  deploy:
+  deploy-ingest:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Deploy to Cloudflare Workers
+      - name: Deploy ingest Worker
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: 'cloudflare/ingest-worker'
+
+  deploy-segment-proxy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify segment proxy secret
+        env:
+          SEGMENT_SECRET: ${{ secrets.MANIFEST_PROXY_SECRET }}
+        run: |
+          if [ -z "$SEGMENT_SECRET" ]; then
+            echo "::error::MANIFEST_PROXY_SECRET must be set before deploying the segment proxy"
+            exit 1
+          fi
+      - name: Deploy segment proxy Worker
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          workingDirectory: 'cloudflare/segment-proxy'
+          secrets: |
+            MANIFEST_PROXY_SECRET
+        env:
+          MANIFEST_PROXY_SECRET: ${{ secrets.MANIFEST_PROXY_SECRET }}

@@ -291,3 +291,29 @@ Chronological summary of sessions and outcomes. Full technical detail lives in t
 - Status sort-header buttons are compact so sticky table headers keep their dense height.
 - Verified `npm run typecheck`, `npm run lint`, 12 unit tests, and 358 feature tests. No build, deploy, commit, or push.
 - Confirmed the deferred per-user provider-selection filter remains out of scope; the catalog stays read-only.
+
+## Vidy/Reno Nuvio playback diagnosis (Nov 30 2026)
+- User played The 100 S4E5 (`tt2661044:4:5`) in Nuvio with three Rynara/Vidy links: the Reno `white-tooth-8z23.wellsrobertsonkmlt.workers.dev/video.m3u8?…&type=hls` URL and two Railway `/proxy/manifest?t=…` URLs for sun2 `/r6/` and `/res/` playlists. Nuvio showed `443: http connection terminated` for the first two and endless Buffering for the third.
+- Verified from a normal IP at 03:26 UTC: both proxy tokens were still valid (`e` = 09:17 UTC) and both proxy URLs returned 200 with HLS, `no-store`, and CORS headers. Reno master/child/segments and sun2 segments all require a browser `User-Agent` plus `Referer: https://www.vidy.st/`; bare requests return Cloudflare 1010/404 or openresty 403, hydrated requests return 200.
+- Conclusion: the header binding applies to every request; the manifest-only proxy covers just the IP-bound playlist leg, and Nuvio does not forward `proxyHeaders` to cross-host segments after the stream URL is rewritten to the gateway. The direct Reno link fails identically when the client omits headers.
+- No code changes per user request. Documented the finding in `known-issues.md` (including the confirmed sun2 caveat). No build, deploy, commit, or push.
+
+## Split proxy plan (Nov 30 2026)
+- Created `split-proxy-plan.md`: manifest leg stays on Railway (IP-bound), media segments go to a new dedicated Cloudflare Worker (`cloudflare/segment-proxy`) that adds signed server-side headers. Covers token format (`k:'s'` domain separation, `u/e/m/h` payload, 1h TTL), `mode: 'full'` config changes (including the `findManifestProxyEntry` mode filter that must be relaxed), gateway file-by-file wiring, Worker logic (Range passthrough, streaming body, redirect allowlisting), tests, rollout, and rollback.
+- Key decisions: new Worker instead of extending the token-gated ingest worker; stateless tokens carry entry headers/match so the Worker needs no D1/KV; Cloudflare free tier has no egress charge but 100k requests/day account-wide. No code was implemented; no deploy, commit, or push.
+
+## Split proxy implementation (Nov 30 2026)
+- Implemented `split-proxy-plan.md` locally: `mode: 'full'` entries keep manifests on Railway but rewrite media segments (including extensionless, init maps, and LL-HLS parts) to a new stateless Cloudflare Worker at `GET/HEAD /proxy/segment?t=…`. The Worker verifies the `k:'s'` HMAC token (Web Crypto), applies the signed headers plus a validated `Range`, follows <=2 in-prefix redirects, and streams the body with `no-store` CORS; no config store or caching.
+- Config/store: `MANIFEST_PROXY_MODES` now includes `full`; `findManifestProxyEntry` accepts both modes and supports a segment-aware 4096-char URL cap; `ManifestProxyStore.add` accepts `mode` and gains `setMode`; sun2 default is now `full` and a disabled Reno `full` entry was added; `range`/`accept-encoding`/`content-encoding` are blocked header names.
+- Wiring: `SEGMENT_PROXY_BASE_URL` (https origin only, trailing slash stripped) and `SEGMENT_PROXY_TOKEN_TTL_MS` (1h default, 60s min) added via Zod; segment rewriting activates only with an explicit `MANIFEST_PROXY_SECRET` so the internal/admin fallback secret never reaches Cloudflare. `/admin` can add full entries and switch modes.
+- Deploy: added a second manual `deploy-segment-proxy` job to `deploy-cloudflare.yml` that fails when `MANIFEST_PROXY_SECRET` is unset; Worker directory is `cloudflare/segment-proxy` (plain JS, no bindings) with `wrangler.toml` naming `unified-streams-segments`.
+- Tests: new `tests/features/segmentProxyWorker.test.ts` (9 cases: Range/206 streaming, header leakage, tamper/expiry/kind/prefix/header caps, redirects, 502/504, HEAD/OPTIONS), extended manifest proxy/config/core tests. `npm run lint`, `npm run typecheck`, and `npm run test:feature` (60 files / 377 tests) pass.
+- Docs updated: `architecture.md`, `known-issues.md`, `manifest-proxy-plan.md`, `split-proxy-plan.md`, env examples/defaults. No build, deploy, commit, or push.
+
+## Split proxy verification (Nov 30 2026)
+- Re-ran `npm run lint`, `npm run typecheck`, and `npm run test:feature`: 60 files / 377 tests pass.
+- Fixed `deploy-cloudflare.yml`: `cloudflare/wrangler-action`'s `secrets` input expects environment variable names, not `KEY=VALUE`; the segment Worker secret now comes from step-level `env: MANIFEST_PROXY_SECRET`.
+- Normalized absolute segment URLs inside `rewriteSegmentUri` so uppercase hostnames and dot segments can still match the entry prefix; added a regression test.
+- Manifest redirects now rewrite relative URIs against the final URL and sign segments with the final entry, instead of the original token URL; extended the redirect test.
+- Corrected `split-proxy-plan.md` caveats: cross-host segments are not proxied via a separate `full` entry, and an off-prefix redirect cannot be fixed by adding an entry (the token carries the initial prefix).
+- No build, deploy, commit, or push.

@@ -16,6 +16,7 @@ import { ensureFleetDirs } from './core/fleetBootstrap.js';
 import { GatewayStreamCache } from './core/cache.js';
 import { createProviderOverridesStore, parseProviderOverrides } from './core/providerOverrides.js';
 import { createManifestProxyStore } from './core/manifestProxyConfig.js';
+import type { SegmentProxyRuntime } from './addon/manifestProxy.js';
 import { RemoteSettingsClient } from './core/remoteSettings.js';
 import { WorkerClient } from './core/workerClient.js';
 import { MetadataResolver } from './core/metadata.js';
@@ -181,6 +182,23 @@ async function main(): Promise<void> {
     });
   }
 
+  // Segment tokens travel to a public Cloudflare Worker, so never reuse the
+  // INTERNAL_TOKEN / ADMIN_TOKEN fallback or the per-process random secret.
+  let segmentProxy: SegmentProxyRuntime | undefined;
+  if (env.SEGMENT_PROXY_BASE_URL) {
+    if (env.MANIFEST_PROXY_SECRET) {
+      segmentProxy = {
+        baseUrl: env.SEGMENT_PROXY_BASE_URL,
+        ttlMs: env.SEGMENT_PROXY_TOKEN_TTL_MS,
+      };
+    } else {
+      logger.warn('segment_proxy.disabled_missing_secret', {
+        message:
+          'SEGMENT_PROXY_BASE_URL is set but MANIFEST_PROXY_SECRET is not; segment rewriting is disabled',
+      });
+    }
+  }
+
   const gramCinemaToken = resolveGramCinemaToken(env);
   const gramCinemaRefresh = gramCinemaToken
     ? {
@@ -244,6 +262,7 @@ async function main(): Promise<void> {
       secret: manifestProxySecret,
       ttlMs: env.MANIFEST_PROXY_TOKEN_TTL_MS,
       store: manifestProxyStore,
+      ...(segmentProxy ? { segmentProxy } : {}),
     },
     gramCinemaRefresh,
     adminSettings: {

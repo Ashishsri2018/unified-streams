@@ -421,6 +421,7 @@ const proxyMatch = document.getElementById("proxy-match");
 const proxyReferer = document.getElementById("proxy-referer");
 const proxyOrigin = document.getElementById("proxy-origin");
 const proxyUserAgent = document.getElementById("proxy-ua");
+const proxyMode = document.getElementById("proxy-mode");
 
 function renderProxy(data) {
   if (!proxyRows) return;
@@ -433,12 +434,14 @@ function renderProxy(data) {
   proxyRows.innerHTML = entries.map((entry) => {
     const headers = Object.entries(entry.headers || {}).map(([key, value]) => key + ": " + value).join(" · ");
     const state = entry.enabled ? pill("on", "on") : pill("off", "off");
+    const full = entry.mode === "full";
     return '<tr>'
       + '<td class="mono">' + esc(entry.match) + '</td>'
-      + '<td>' + esc(entry.mode) + '</td>'
+      + '<td>' + pill(full ? "on" : "off", full ? "full (segments)" : "manifest") + '</td>'
       + '<td class="muted">' + esc(headers || "—") + '</td>'
       + '<td>' + state + '</td>'
       + '<td class="row-actions">'
+      + '<button type="button" data-proxy-mode="' + esc(entry.id) + '" data-mode="' + (full ? "manifest" : "full") + '">' + (full ? "Manifest only" : "Proxy segments") + '</button>'
       + '<button type="button" data-proxy-toggle="' + esc(entry.id) + '" data-enabled="' + (entry.enabled ? "false" : "true") + '">' + (entry.enabled ? "Disable" : "Enable") + '</button>'
       + '<button type="button" data-proxy-remove="' + esc(entry.id) + '">Remove</button>'
       + '</td></tr>';
@@ -477,6 +480,14 @@ async function proxyAction(path, body) {
 
 if (proxyRows) {
   proxyRows.addEventListener("click", (event) => {
+    const modeButton = event.target.closest("button[data-proxy-mode]");
+    if (modeButton) {
+      void proxyAction("/admin/api/manifest-proxy/mode", {
+        id: modeButton.dataset.proxyMode,
+        mode: modeButton.dataset.mode
+      });
+      return;
+    }
     const toggleButton = event.target.closest("button[data-proxy-toggle]");
     if (toggleButton) {
       void proxyAction("/admin/api/manifest-proxy/toggle", {
@@ -504,7 +515,11 @@ if (proxyAddButton) {
     if (referer) headers.Referer = referer;
     if (origin) headers.Origin = origin;
     if (userAgent) headers["User-Agent"] = userAgent;
-    void proxyAction("/admin/api/manifest-proxy/add", { match, headers });
+    void proxyAction("/admin/api/manifest-proxy/add", {
+      match,
+      mode: proxyMode ? proxyMode.value : "manifest",
+      headers
+    });
     proxyMatch.value = "";
     proxyReferer.value = "";
     proxyOrigin.value = "";
@@ -560,7 +575,7 @@ setInterval(load, 30000);`;
 </section>
 ${options.manifestProxyEnabled ? `<section class="section">
   <div class="section-head"><h2>Manifest proxy</h2><span class="muted" id="proxy-version"></span></div>
-  <p class="muted">Manifest mode proxies only .m3u8 playlists. Media segments load directly from the upstream CDN.</p>
+  <p class="muted">Manifest mode proxies only playlists. Full mode also routes media segments through the configured Cloudflare segment Worker (requires SEGMENT_PROXY_BASE_URL).</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>URL prefix</th><th>Mode</th><th>Headers</th><th>State</th><th>Actions</th></tr></thead>
@@ -569,6 +584,10 @@ ${options.manifestProxyEnabled ? `<section class="section">
   </div>
   <div class="search-bar">
     <input id="proxy-match" class="search-input" type="url" placeholder="https://moon.goldenkite.top/" aria-label="Manifest proxy URL prefix" />
+    <select id="proxy-mode" class="search-input" aria-label="Proxy mode">
+      <option value="manifest">Manifest only</option>
+      <option value="full">Manifest + segments</option>
+    </select>
     <input id="proxy-referer" class="search-input" type="text" placeholder="Referer (optional)" aria-label="Referer header" />
     <input id="proxy-origin" class="search-input" type="text" placeholder="Origin (optional)" aria-label="Origin header" />
     <input id="proxy-ua" class="search-input" type="text" placeholder="User-Agent (optional)" aria-label="User-Agent header" />

@@ -90,7 +90,8 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
   app.get(['/configure', '/:config/configure'], configureRoute);
   app.head(['/configure', '/:config/configure'], configureRoute);
 
-  // Manifest-only HLS proxy. Media segments stay on the upstream CDN.
+  // HLS proxy: playlists stay on the gateway; full-mode entries send media
+  // segments to the configured Cloudflare Worker.
   const manifestProxy = ctx.manifestProxy;
   if (manifestProxy) {
     const proxyRoute = asyncRoute((req, res) =>

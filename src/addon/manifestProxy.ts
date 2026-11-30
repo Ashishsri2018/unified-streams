@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import {
   findManifestProxyEntry,
   isPrivateHostname,
+  type ManifestProxyEntry,
   type ManifestProxyStore,
 } from '../core/manifestProxyConfig.js';
 import { logger } from '../core/logger.js';
@@ -13,6 +14,29 @@ const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_REDIRECTS = 3;
 const MAX_UPSTREAM_URL_LENGTH = 4096;
+const MAX_SEGMENT_HEADERS_LENGTH = 4096;
+const MAX_SEGMENT_TOKEN_LENGTH = 8192;
+const MIN_SEGMENT_TOKEN_TTL_MS = 60_000;
+const SEGMENT_TOKEN_KIND = 's';
+
+const SENSITIVE_SEGMENT_HEADERS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+]);
+
+const PLAYLIST_URI_TAGS = new Set([
+  'EXT-X-MEDIA',
+  'EXT-X-I-FRAME-STREAM-INF',
+  'EXT-X-RENDITION-REPORT',
+]);
+
+const SEGMENT_URI_TAGS = new Set([
+  'EXT-X-MAP',
+  'EXT-X-PART',
+  'EXT-X-PRELOAD-HINT',
+]);
 
 const HLS_CONTENT_TYPES = new Set([
   'application/vnd.apple.mpegurl',
@@ -24,6 +48,15 @@ const HLS_CONTENT_TYPES = new Set([
 interface TokenPayload {
   u: string;
   e: number;
+  k?: string;
+}
+
+interface SegmentTokenPayload {
+  u: string;
+  e: number;
+  m: string;
+  h: Record<string, string>;
+  k: 's';
 }
 
 export interface VerifiedManifestToken {
@@ -31,10 +64,25 @@ export interface VerifiedManifestToken {
   exp: number;
 }
 
+export interface SegmentProxyRuntime {
+  baseUrl: string;
+  ttlMs: number;
+}
+
+export interface SegmentRewriteOptions {
+  entry: ManifestProxyEntry;
+  baseUrl: string;
+  secret: string;
+  ttlMs: number;
+  now?: number;
+}
+
 export interface ManifestProxyRuntime {
   secret: string;
   ttlMs: number;
   store: ManifestProxyStore;
+  /** Present only when an explicit MANIFEST_PROXY_SECRET is configured. */
+  segmentProxy?: SegmentProxyRuntime;
   lookupHost?: (hostname: string) => Promise<string[]>;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -74,6 +122,65 @@ export function signManifestProxyToken(
   return `${body}.${hmac(body, secret)}`;
 }
 
+/**
+ * Signed URL for the Cloudflare segment leg. The payload carries the entry's
+ * match and headers so the Worker stays stateless, and `k` separates these
+ * tokens from gateway manifest tokens that share the same HMAC secret.
+ */
+export function signSegmentProxyToken(
+  upstreamUrl: string,
+  entry: ManifestProxyEntry,
+  baseUrl: string,
+  secret: string,
+  ttlMs: number,
+  now = Date.now(),
+): string {
+  if (!entry.enabled || entry.mode !== 'full') {
+    throw new Error('segment proxying is not enabled for this entry');
+  }
+  let url: URL;
+  try {
+    url = new URL(upstreamUrl);
+  } catch {
+    throw new Error('segment proxy URL is invalid');
+  }
+  const normalized = url.href;
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    (url.port && url.port !== '443')
+  ) {
+    throw new Error('segment proxy URL must use https with a standard port and no credentials');
+  }
+  if (normalized.length > MAX_UPSTREAM_URL_LENGTH) throw new Error('segment proxy URL is too long');
+  if (!normalized.startsWith(entry.match)) {
+    throw new Error('segment proxy URL is outside the entry prefix');
+  }
+  const serializedHeaders = JSON.stringify(entry.headers);
+  if (serializedHeaders.length > MAX_SEGMENT_HEADERS_LENGTH) {
+    throw new Error('segment proxy headers are too large');
+  }
+  if (
+    Object.keys(entry.headers).some((name) =>
+      SENSITIVE_SEGMENT_HEADERS.has(name.toLowerCase()),
+    )
+  ) {
+    throw new Error('segment proxy headers must not contain credentials');
+  }
+  const payload: SegmentTokenPayload = {
+    u: normalized,
+    e: now + Math.max(MIN_SEGMENT_TOKEN_TTL_MS, Math.trunc(ttlMs)),
+    m: entry.match,
+    h: entry.headers,
+    k: SEGMENT_TOKEN_KIND,
+  };
+  const body = base64url(JSON.stringify(payload));
+  const token = `${body}.${hmac(body, secret)}`;
+  if (token.length > MAX_SEGMENT_TOKEN_LENGTH) throw new Error('segment proxy token is too long');
+  return `${baseUrl.replace(/\/+$/, '')}/proxy/segment?t=${encodeURIComponent(token)}`;
+}
+
 export function verifyManifestProxyToken(
   token: string,
   secret: string,
@@ -98,6 +205,7 @@ export function verifyManifestProxyToken(
   }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const record = payload as Record<string, unknown>;
+  if (record.k === SEGMENT_TOKEN_KIND) return null;
   if (typeof record.u !== 'string' || typeof record.e !== 'number') return null;
   if (record.u.length === 0 || record.u.length > MAX_UPSTREAM_URL_LENGTH) return null;
   if (!Number.isFinite(record.e) || record.e <= now) return null;
@@ -142,23 +250,76 @@ function resolveUri(value: string, baseUrl: string): string {
   }
 }
 
-function rewriteUriValue(
+function rewritePlaylistUri(
   value: string,
   upstreamUrl: string,
   baseUrl: string,
   secret: string,
   ttlMs: number,
-  now?: number,
+  now: number | undefined,
+  forceProxy: boolean,
 ): string {
   const absolute = resolveUri(value, upstreamUrl);
   if (!absolute.startsWith('https:')) return absolute;
-  if (!isHlsPlaylistUrl(absolute)) return absolute;
+  if (!forceProxy && !isHlsPlaylistUrl(absolute)) return absolute;
   return proxyUrlFor(absolute, baseUrl, secret, ttlMs, now);
 }
 
+function rewriteSegmentUri(
+  value: string,
+  upstreamUrl: string,
+  segmentProxy: SegmentRewriteOptions,
+): string {
+  const absolute = resolveUri(value, upstreamUrl);
+  try {
+    return signSegmentProxyToken(
+      absolute,
+      segmentProxy.entry,
+      segmentProxy.baseUrl,
+      segmentProxy.secret,
+      segmentProxy.ttlMs,
+      segmentProxy.now,
+    );
+  } catch {
+    // Entries with oversized headers or tokens cannot be signed; leave their
+    // segments direct instead of emitting unusable URLs.
+    return absolute;
+  }
+}
+
+function rewriteInlineUris(
+  line: string,
+  upstreamUrl: string,
+  baseUrl: string,
+  secret: string,
+  ttlMs: number,
+  now: number | undefined,
+  segmentProxy: SegmentRewriteOptions | undefined,
+): string {
+  const tag = line.slice(1).split(/[:\s]/, 1)[0];
+  return line.replace(/URI="([^"]*)"/g, (_match, value: string) => {
+    if (PLAYLIST_URI_TAGS.has(tag)) {
+      return `URI="${rewritePlaylistUri(
+        value,
+        upstreamUrl,
+        baseUrl,
+        secret,
+        ttlMs,
+        now,
+        Boolean(segmentProxy),
+      )}"`;
+    }
+    if (segmentProxy && SEGMENT_URI_TAGS.has(tag)) {
+      return `URI="${rewriteSegmentUri(value, upstreamUrl, segmentProxy)}"`;
+    }
+    return `URI="${resolveUri(value, upstreamUrl)}"`;
+  });
+}
+
 /**
- * Rewrites only HLS playlist URIs. Media segments, init maps, and keys are
- * resolved against the upstream playlist but stay on their upstream host.
+ * Manifest mode proxies HLS playlist URIs only; full mode also sends media
+ * URIs (including extensionless segments and init/part bytes) through the
+ * segment Worker. Tags, comments, and line order are always preserved.
  */
 export function rewriteManifest(
   text: string,
@@ -167,6 +328,7 @@ export function rewriteManifest(
   secret: string,
   ttlMs: number,
   now?: number,
+  segmentProxy?: SegmentRewriteOptions,
 ): string {
   const normalized = text.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
@@ -177,19 +339,7 @@ export function rewriteManifest(
     if (line.startsWith('#')) {
       if (line.startsWith('#EXT-X-STREAM-INF')) expectStreamUri = true;
       if (line.includes('URI="')) {
-        output.push(
-          line.replace(/URI="([^"]*)"/g, (_match, value: string) => {
-            const rewritten = rewriteUriValue(
-              value,
-              upstreamUrl,
-              baseUrl,
-              secret,
-              ttlMs,
-              now,
-            );
-            return `URI="${rewritten}"`;
-          }),
-        );
+        output.push(rewriteInlineUris(line, upstreamUrl, baseUrl, secret, ttlMs, now, segmentProxy));
       } else {
         output.push(line);
       }
@@ -212,7 +362,11 @@ export function rewriteManifest(
       continue;
     }
 
-    output.push(rewriteUriValue(line, upstreamUrl, baseUrl, secret, ttlMs, now));
+    output.push(
+      segmentProxy
+        ? rewriteSegmentUri(line, upstreamUrl, segmentProxy)
+        : rewritePlaylistUri(line, upstreamUrl, baseUrl, secret, ttlMs, now, false),
+    );
   }
 
   return output.join('\n');
@@ -267,7 +421,7 @@ async function assertPublicUrl(
 }
 
 type FetchResult =
-  | { ok: true; body: string; contentType: string }
+  | { ok: true; body: string; contentType: string; finalUrl: string }
   | { ok: false; reason: 'upstream' | 'timeout' };
 
 async function fetchManifest(
@@ -324,7 +478,12 @@ async function fetchManifest(
       if (!HLS_CONTENT_TYPES.has(contentType) && !text.trimStart().startsWith('#EXTM3U')) {
         return { ok: false, reason: 'upstream' };
       }
-      return { ok: true, body: text, contentType: contentType || 'application/vnd.apple.mpegurl' };
+      return {
+        ok: true,
+        body: text,
+        contentType: contentType || 'application/vnd.apple.mpegurl',
+        finalUrl: currentUrl,
+      };
     }
     return { ok: false, reason: 'upstream' };
   } catch (error) {
@@ -403,7 +562,27 @@ export async function handleManifestProxyRoute(
   const baseUrl =
     publicBaseUrl?.replace(/\/+$/, '') ||
     `${req.protocol}://${req.get('host') ?? 'localhost'}`;
+  const finalEntry =
+    findManifestProxyEntry(result.finalUrl, runtime.store.getEntries()) ?? entry;
+  const segmentProxy: SegmentRewriteOptions | undefined =
+    finalEntry.mode === 'full' && runtime.segmentProxy
+      ? {
+          entry: finalEntry,
+          baseUrl: runtime.segmentProxy.baseUrl,
+          secret: runtime.secret,
+          ttlMs: runtime.segmentProxy.ttlMs,
+          now,
+        }
+      : undefined;
   res.status(200).send(
-    rewriteManifest(result.body, verified.url, baseUrl, runtime.secret, runtime.ttlMs, now),
+    rewriteManifest(
+      result.body,
+      result.finalUrl,
+      baseUrl,
+      runtime.secret,
+      runtime.ttlMs,
+      now,
+      segmentProxy,
+    ),
   );
 }

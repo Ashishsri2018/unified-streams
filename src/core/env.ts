@@ -19,6 +19,35 @@ const OptionalUrl = z.preprocess(
   z.string().url().optional(),
 );
 
+const OptionalHttpsOrigin = z.preprocess(
+  (value) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed ? trimmed.replace(/\/+$/, '') : undefined;
+  },
+  z
+    .string()
+    .url()
+    .refine((raw) => {
+      let url: URL;
+      try {
+        url = new URL(raw);
+      } catch {
+        return false;
+      }
+      return (
+        url.protocol === 'https:' &&
+        !url.username &&
+        !url.password &&
+        !url.port &&
+        url.pathname === '/' &&
+        !url.search &&
+        !url.hash
+      );
+    }, 'must be an https origin without path, query, fragment, or non-standard port')
+    .optional(),
+);
+
 export const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(7000),
   DATA_DIR: z.string().default('/data'),
@@ -80,6 +109,8 @@ export const EnvSchema = z.object({
   CLOUDFLARE_SETTINGS_TOKEN: z.string().optional(),
   MANIFEST_PROXY_SECRET: z.string().optional(),
   MANIFEST_PROXY_TOKEN_TTL_MS: z.coerce.number().int().min(60000).default(21600000),
+  SEGMENT_PROXY_BASE_URL: OptionalHttpsOrigin,
+  SEGMENT_PROXY_TOKEN_TTL_MS: z.coerce.number().int().min(60000).default(3600000),
   ADDON_VERSION: z.string().default('1.0.0'),
   GIT_COMMIT: z.string().default('development'),
 });

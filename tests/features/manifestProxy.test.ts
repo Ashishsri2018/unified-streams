@@ -10,12 +10,15 @@ import type { WorkerClient } from '../../src/core/workerClient.js';
 import { createProviderOverridesStore } from '../../src/core/providerOverrides.js';
 import {
   createManifestProxyStore,
+  findManifestProxyEntry,
+  type ManifestProxyEntry,
   type ManifestProxyStore,
 } from '../../src/core/manifestProxyConfig.js';
 import {
   rewriteManifest,
   rewriteManifestStreamUrl,
   signManifestProxyToken,
+  signSegmentProxyToken,
   verifyManifestProxyToken,
   type ManifestProxyRuntime,
 } from '../../src/addon/manifestProxy.js';
@@ -31,6 +34,20 @@ function tempStore(): { dir: string; store: ManifestProxyStore; cleanup: () => v
   const store = createManifestProxyStore({ dataDir: dir });
   store.load();
   return { dir, store, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+function sun2Entry(store: ManifestProxyStore): ManifestProxyEntry {
+  const entry = store.getEntries().find((item) => item.id === 'vidy-sun2');
+  if (!entry) throw new Error('vidy-sun2 default entry is missing');
+  return entry;
+}
+
+function decodeToken(url: string): Record<string, unknown> {
+  const token = new URL(url).searchParams.get('t') ?? '';
+  return JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString('utf-8')) as Record<
+    string,
+    unknown
+  >;
 }
 
 function runtime(store: ManifestProxyStore, overrides: Partial<ManifestProxyRuntime> = {}): ManifestProxyRuntime {
@@ -174,6 +191,177 @@ describe('manifest proxy tokens and rewrite', () => {
     );
   });
 
+  it('domain-separates segment tokens and carries the signed entry match and headers', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const now = 1_700_000_000_000;
+      const entry = sun2Entry(store);
+      expect(entry.mode).toBe('full');
+      const url = signSegmentProxyToken(
+        'https://sun2.warmsquare.top/seg/1.ts',
+        entry,
+        BASE,
+        SECRET,
+        TTL,
+        now,
+      );
+      expect(url).toMatch(/^https:\/\/gateway\.example\/proxy\/segment\?t=/);
+      const payload = decodeToken(url);
+      expect(payload).toMatchObject({
+        u: 'https://sun2.warmsquare.top/seg/1.ts',
+        m: entry.match,
+        h: entry.headers,
+        k: 's',
+        e: now + TTL,
+      });
+      expect(verifyManifestProxyToken(new URL(url).searchParams.get('t') ?? '', SECRET, now)).toBeNull();
+      expect(() =>
+        signSegmentProxyToken('https://sun2.warmsquare.top/seg/1.ts', entry, BASE, SECRET, TTL, now),
+      ).not.toThrow();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('rewrites full-mode media segments and init/part bytes but keeps child playlists on the gateway', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const entry = sun2Entry(store);
+      const source = [
+        '#EXTM3U',
+        '#EXT-X-MEDIA:TYPE=AUDIO,URI="audio/child.m3u8"',
+        '#EXT-X-STREAM-INF:BANDWIDTH=1000',
+        'video/child',
+        '#EXT-X-MAP:URI="init/init.mp4"',
+        '#EXT-X-KEY:METHOD=AES-128,URI="keys/key.bin"',
+        '#EXTINF:6.0,',
+        'seg/1.ts',
+        '#EXTINF:6.0,',
+        'seg/extensionless',
+        '#EXTINF:6.0,',
+        'https://other.example/seg.ts',
+        '#EXT-X-PART:URI="parts/p1.mp4"',
+        '#EXT-X-PRELOAD-HINT:TYPE=PART,URI="parts/p2.mp4"',
+        '#EXT-X-ENDLIST',
+        '',
+      ].join('\r\n');
+      const now = 1_700_000_000_000;
+      const output = rewriteManifest(
+        source,
+        'https://sun2.warmsquare.top/r6/master.m3u8',
+        BASE,
+        SECRET,
+        TTL,
+        now,
+        { entry, baseUrl: BASE, secret: SECRET, ttlMs: TTL, now },
+      );
+      const lines = output.split('\n');
+      expect(lines[1]).toContain('URI="https://gateway.example/proxy/manifest?t=');
+      expect(lines[3]).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+      expect(lines[4]).toContain('URI="https://gateway.example/proxy/segment?t=');
+      expect(lines[5]).toBe('#EXT-X-KEY:METHOD=AES-128,URI="https://sun2.warmsquare.top/r6/keys/key.bin"');
+      expect(lines[7]).toMatch(/^https:\/\/gateway\.example\/proxy\/segment\?t=/);
+      expect(lines[9]).toMatch(/^https:\/\/gateway\.example\/proxy\/segment\?t=/);
+      expect(lines[11]).toBe('https://other.example/seg.ts');
+      expect(lines[12]).toContain('URI="https://gateway.example/proxy/segment?t=');
+      expect(lines[13]).toContain('URI="https://gateway.example/proxy/segment?t=');
+      expect(decodeToken(lines[7])).toMatchObject({
+        u: 'https://sun2.warmsquare.top/r6/seg/1.ts',
+        k: 's',
+        m: entry.match,
+      });
+      expect(output).not.toContain('\r');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('normalizes absolute segment URLs before the prefix check', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const entry = sun2Entry(store);
+      const output = rewriteManifest(
+        '#EXTM3U\n#EXTINF:6,\nHTTPS://SUN2.WARMSQUARE.TOP/r6/./seg/1.ts\n',
+        'https://sun2.warmsquare.top/r6/master.m3u8',
+        BASE,
+        SECRET,
+        TTL,
+        undefined,
+        { entry, baseUrl: BASE, secret: SECRET, ttlMs: TTL },
+      );
+      const lines = output.split('\n');
+      expect(lines[2]).toMatch(/^https:\/\/gateway\.example\/proxy\/segment\?t=/);
+      expect(decodeToken(lines[2])).toMatchObject({
+        u: 'https://sun2.warmsquare.top/r6/seg/1.ts',
+        k: 's',
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('leaves segments direct in manifest mode and rejects entries with oversized tokens', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const manifestEntry = store.getEntries().find((item) => item.id === 'vidy-moon');
+      if (!manifestEntry) throw new Error('vidy-moon default entry is missing');
+      const source = '#EXTM3U\n#EXTINF:6,\nseg/1.ts\n';
+      const manifestOutput = rewriteManifest(
+        source,
+        'https://moon.goldenkite.top/master.m3u8',
+        BASE,
+        SECRET,
+        TTL,
+        undefined,
+        { entry: manifestEntry, baseUrl: BASE, secret: SECRET, ttlMs: TTL },
+      );
+      expect(manifestOutput).toContain('https://moon.goldenkite.top/seg/1.ts');
+      expect(manifestOutput).not.toContain('/proxy/segment');
+
+      const oversized: ManifestProxyEntry = {
+        ...sun2Entry(store),
+        headers: {
+          'X-Big-1': 'x'.repeat(990),
+          'X-Big-2': 'x'.repeat(990),
+          'X-Big-3': 'x'.repeat(990),
+          'X-Big-4': 'x'.repeat(990),
+        },
+      };
+      const longSegment = `${oversized.match}${'a'.repeat(3950)}.ts`;
+      expect(() =>
+        signSegmentProxyToken(longSegment, oversized, BASE, SECRET, TTL),
+      ).toThrow(/too long/);
+      expect(
+        rewriteManifest(
+          `#EXTM3U\n#EXTINF:6,\n${longSegment}\n`,
+          'https://sun2.warmsquare.top/master.m3u8',
+          BASE,
+          SECRET,
+          TTL,
+          undefined,
+          { entry: oversized, baseUrl: BASE, secret: SECRET, ttlMs: TTL },
+        ),
+      ).toContain(longSegment);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('finds full entries for signed segment URLs longer than the config URL limit', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const entries = store.getEntries();
+      const longUrl = `https://sun2.warmsquare.top/${'a'.repeat(2100)}.ts`;
+      expect(findManifestProxyEntry(longUrl, entries)).toBeNull();
+      expect(findManifestProxyEntry(longUrl, entries, { mode: 'full', maxUrlLength: 4096 })).toMatchObject(
+        { id: 'vidy-sun2' },
+      );
+      expect(findManifestProxyEntry(longUrl, entries, { mode: 'manifest', maxUrlLength: 4096 })).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
   it('rewrites only matching stream URLs after merge and preserves hints', () => {
     const { store, cleanup } = tempStore();
     try {
@@ -255,6 +443,49 @@ describe('manifest proxy route', () => {
           redirect: 'manual',
         }),
       );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('rewrites full-mode segments only when a segment proxy is configured', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const playlistToken = signManifestProxyToken(
+        'https://sun2.warmsquare.top/r6/master.m3u8',
+        SECRET,
+        TTL,
+      );
+      const path = `/proxy/manifest?t=${encodeURIComponent(playlistToken)}`;
+      const fetchImpl = vi.fn(async () =>
+        new Response('#EXTM3U\n#EXTINF:6,\nseg/1.ts\n', {
+          status: 200,
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        }),
+      );
+
+      const proxied = makeApp(
+        store,
+        runtime(store, {
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+          segmentProxy: { baseUrl: 'https://segments.example', ttlMs: 3_600_000 },
+        }),
+      );
+      const withProxy = await request(proxied).get(path);
+      expect(withProxy.status).toBe(200);
+      expect(withProxy.text).toContain('https://segments.example/proxy/segment?t=');
+      expect(fetchImpl).toHaveBeenCalledWith(
+        'https://sun2.warmsquare.top/r6/master.m3u8',
+        expect.objectContaining({
+          headers: expect.objectContaining({ Referer: 'https://www.vidy.st/' }),
+        }),
+      );
+
+      const direct = makeApp(store, runtime(store, { fetchImpl: fetchImpl as unknown as typeof fetch }));
+      const withoutProxy = await request(direct).get(path);
+      expect(withoutProxy.status).toBe(200);
+      expect(withoutProxy.text).toContain('https://sun2.warmsquare.top/r6/seg/1.ts');
+      expect(withoutProxy.text).not.toContain('/proxy/segment');
     } finally {
       cleanup();
     }
@@ -424,7 +655,7 @@ describe('manifest proxy route', () => {
         .mockResolvedValueOnce(
           new Response(null, {
             status: 302,
-            headers: { location: 'https://moon.goldenkite.top/final.m3u8' },
+            headers: { location: 'https://moon.goldenkite.top/nested/final.m3u8' },
           }),
         )
         .mockResolvedValueOnce(
@@ -436,6 +667,7 @@ describe('manifest proxy route', () => {
       const allowed = makeApp(store, runtime(store, { fetchImpl: allowedFetch as unknown as typeof fetch }));
       const ok = await request(allowed).get(path);
       expect(ok.status).toBe(200);
+      expect(ok.text).toContain('https://moon.goldenkite.top/nested/seg.ts');
       expect(allowedFetch).toHaveBeenCalledTimes(2);
 
       const offListFetch = vi.fn(async () =>
@@ -453,6 +685,40 @@ describe('manifest proxy route', () => {
 });
 
 describe('manifest proxy admin endpoints', () => {
+  it('adds full-mode entries and switches existing entries between modes', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const app = makeApp(store, runtime(store, { fetchImpl: vi.fn() as unknown as typeof fetch }), 'admin');
+      const cookie = await login(app);
+
+      const added = await request(app)
+        .post('/admin/api/manifest-proxy/add')
+        .set('Cookie', cookie)
+        .send({ match: 'https://cdn.example.com/', mode: 'full', headers: { Referer: 'https://example.com/' } });
+      expect(added.status).toBe(200);
+      expect(added.body.entry.mode).toBe('full');
+
+      const id = added.body.entry.id as string;
+      const switched = await request(app)
+        .post('/admin/api/manifest-proxy/mode')
+        .set('Cookie', cookie)
+        .send({ id, mode: 'manifest' });
+      expect(switched.status).toBe(200);
+      expect(switched.body.entries.find((entry: { id: string }) => entry.id === id).mode).toBe('manifest');
+
+      const invalid = await request(app)
+        .post('/admin/api/manifest-proxy/mode')
+        .set('Cookie', cookie)
+        .send({ id, mode: 'everything' });
+      expect(invalid.status).toBe(400);
+
+      const persisted = JSON.parse(fs.readFileSync(path.join(path.dirname(store.getFilePath()), 'manifest-proxy.json'), 'utf8'));
+      expect(persisted.entries.find((entry: { id: string }) => entry.id === id).mode).toBe('manifest');
+    } finally {
+      cleanup();
+    }
+  });
+
   it('adds, toggles, removes, and backs up entries', async () => {
     const { dir, store, cleanup } = tempStore();
     try {

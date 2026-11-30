@@ -7,6 +7,7 @@ import {
   loadProviderPolicy,
 } from '../core/providerPolicy.js';
 import { FLEETS, type FleetName } from '../core/providerOverrides.js';
+import { MANIFEST_PROXY_MODES } from '../core/manifestProxyConfig.js';
 import type { ProviderCatalogResponse } from '../core/contract.js';
 import type { StreamHandlerContext } from './stream.js';
 import { getPublicBaseUrl } from './configure.js';
@@ -33,7 +34,13 @@ const ToggleSchema = z.object({
 
 const ProxyAddSchema = z.object({
   match: z.string().trim().min(1).max(2048),
+  mode: z.enum(MANIFEST_PROXY_MODES).default('manifest'),
   headers: z.record(z.string(), z.string()).optional(),
+});
+
+const ProxyModeSchema = z.object({
+  id: z.string().trim().min(1).max(128),
+  mode: z.enum(MANIFEST_PROXY_MODES),
 });
 
 const ProxyToggleSchema = z.object({
@@ -394,6 +401,53 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
           logger.info('admin.manifest_proxy_toggled', {
             id: entry.id,
             enabled: entry.enabled,
+            version: proxyStore.getVersion(),
+          });
+          res.status(200).json({
+            ok: true,
+            version: proxyStore.getVersion(),
+            entries: proxyStore.getEntries(),
+          });
+        } catch (error) {
+          res.status(404).json({
+            error: error instanceof Error ? error.message : 'Manifest proxy entry not found',
+          });
+        }
+      });
+    },
+  );
+
+  router.post(
+    '/api/manifest-proxy/mode',
+    express.json({ limit: '8kb' }),
+    async (req, res) => {
+      if (!sameOrigin(req)) {
+        logger.warn('admin.origin_rejected', {
+          origin: req.header('origin')?.slice(0, 200),
+          host: req.header('host'),
+          forwardedHost: req.header('x-forwarded-host'),
+          route: 'manifest_proxy_mode',
+        });
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+      const proxyStore = ctx.manifestProxy?.store;
+      if (!proxyStore) {
+        res.status(503).json({ error: 'manifest proxy is not configured' });
+        return;
+      }
+      const parsed = ProxyModeSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid manifest proxy mode' });
+        return;
+      }
+      await serialize(async () => {
+        try {
+          const entry = proxyStore.setMode(parsed.data.id, parsed.data.mode);
+          ctx.cache.clear();
+          logger.info('admin.manifest_proxy_mode_changed', {
+            id: entry.id,
+            mode: entry.mode,
             version: proxyStore.getVersion(),
           });
           res.status(200).json({
