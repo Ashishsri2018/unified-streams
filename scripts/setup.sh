@@ -106,32 +106,27 @@ detect_repo() {
 }
 
 # Secret metadata, index-aligned. KIND is one of: value | file | generate-blank
-# The Worker URLs are not prompted: they are read back from the deploy log and
-# saved automatically after a Cloudflare deploy.
+# Only user-supplied values are prompted. APP_SECRET, CLOUDFLARE_TOKEN, and
+# MANIFEST_PROXY_SECRET are generated silently, and the Worker URLs are read
+# back from the deploy log after a Cloudflare deploy.
 SECRET_NAMES=(
-  APP_SECRET
   TMDB_API_KEY
   BEAMUP_SSH_PRIVATE_KEY
   BEAMUP_REMOTE
   RAILWAY_TOKEN
   RAILWAY_SERVICE
   CLOUDFLARE_API_TOKEN
-  MANIFEST_PROXY_SECRET
   FEBBOX_UI_COOKIE
   GRAMCINEMA_TOKEN
   KARTOONS_TOKEN
   GITHUB_TOKEN
-  CLOUDFLARE_TOKEN
 )
 SECRET_KINDS=(
-  generate-blank
   value
   file
   value
   value
   value
-  value
-  generate-blank
   value
   value
   value
@@ -139,20 +134,19 @@ SECRET_KINDS=(
   value
 )
 SECRET_DESCS=(
-  "Root secret used by CI to derive admin/internal/manifest tokens (32+ random chars)"
   "TMDB v3 API key for metadata (optional)"
   "Beamup/Dokku deploy private key (path to a key file)"
   "Beamup/Dokku git remote, e.g. dokku@host:app"
   "Railway account/CLI token"
   "Railway service name (optional; defaults to unified-streams)"
   "Cloudflare API token for the manual deploy-cloudflare workflow (optional)"
-  "Segment-proxy manifest signing secret (optional; can be generated)"
   "Febbox UI cookie from febbox.com (optional)"
   "GramCinema session token from bollywood.eu.org (optional)"
   "Kartoons device token (optional)"
   "GitHub PAT for updater rate-limit headroom (optional)"
-  "Cloudflare ingest/dashboard token; must match Worker AUTH_TOKEN (optional)"
 )
+
+GENERATED_SECRETS=(APP_SECRET CLOUDFLARE_TOKEN MANIFEST_PROXY_SECRET)
 
 existing_secrets() {
   gh secret list --repo "$REPO" --json name -q '.[].name' 2>/dev/null || true
@@ -173,6 +167,24 @@ set_secret() {
   if [ "$name" = "APP_SECRET" ]; then
     APP_SECRET_VALUE="$value"
   fi
+}
+
+# Generate the values that should not bother the user. An explicit env value
+# wins; otherwise an existing secret is kept and a missing one is generated.
+ensure_generated_secrets() {
+  local name value
+  for name in "${GENERATED_SECRETS[@]}"; do
+    value="${!name:-}"
+    if [ -z "$value" ] && secret_is_set "$name"; then
+      say "- $name: already set"
+      continue
+    fi
+    if [ -z "$value" ]; then
+      value="$(generate_secret)"
+      say "- $name: generated"
+    fi
+    set_secret "$name" "$value"
+  done
 }
 
 print_admin_token() {
@@ -264,10 +276,6 @@ run_secrets() {
     set_secret "$name" "$value"
   done
 
-  say ""
-  say "Done. Current secrets:"
-  gh secret list --repo "$REPO" 2>/dev/null || true
-  print_admin_token
 }
 
 secret_is_set() {
@@ -402,6 +410,11 @@ main() {
   ensure_auth
   detect_repo
   run_secrets
+  ensure_generated_secrets
+  say ""
+  say "Done. Current secrets:"
+  gh secret list --repo "$REPO" 2>/dev/null || true
+  print_admin_token
 
   local do_deploy=0 answer=""
   if [ "$DEPLOY_CLOUDFLARE" -eq 1 ]; then

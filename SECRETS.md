@@ -26,7 +26,9 @@ The command does the hard parts for you:
 
 - installs the GitHub helper program (`gh`) if it is missing;
 - asks you to sign in to GitHub (a browser window opens);
-- asks for each value below, one at a time;
+- asks only for values it cannot create (accounts, keys, deployment details);
+- generates `APP_SECRET`, `CLOUDFLARE_TOKEN`, and `MANIFEST_PROXY_SECRET` for
+  you without asking;
 - saves each value in GitHub for you;
 - prints your `/admin` login code at the end;
 - if you agree, deploys the Cloudflare pieces, reads their addresses back from
@@ -52,7 +54,7 @@ gh secret set NAME --repo OWNER/REPO
 
 | Name | In plain words | Needed? | Where to get it |
 |---|---|---|---|
-| `APP_SECRET` | The master password. Login codes are made from it. | Yes | Generate one (see below) |
+| `APP_SECRET` | The master password. Login codes are made from it. | Automatic | Generated for you |
 | `TMDB_API_KEY` | Key for movie and TV information | Recommended | themoviedb.org |
 | `BEAMUP_SSH_PRIVATE_KEY` | A key that lets GitHub put the app on Beamup | For Beamup | You create it (see below) |
 | `BEAMUP_REMOTE` | The Beamup address of your app | For Beamup | Your Beamup app settings |
