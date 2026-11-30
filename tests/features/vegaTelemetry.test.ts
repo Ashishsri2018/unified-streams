@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { loadConfig } from '../../src/fleets/vega/config.js';
 import { StreamPipeline } from '../../src/fleets/vega/pipeline/streamHandler.js';
 import type {
@@ -23,6 +23,7 @@ function logger(): LoggerLike {
 
 describe('vega provider telemetry', () => {
   it('records deadline-truncated providers as skipped, not empty', async () => {
+    vi.useFakeTimers();
     const config = loadConfig({
       PORT: '7003',
       DATA_DIR: '/tmp/vega-telemetry-test',
@@ -88,23 +89,23 @@ describe('vega provider telemetry', () => {
       cinemeta,
     });
 
-    await pipeline.handle({ type: 'movie', imdbId: 'tt1234567' });
+    try {
+      const pending = pipeline.handle({ type: 'movie', imdbId: 'tt1234567' });
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(2000);
+      await pending;
 
-    const startWait = Date.now();
-    let stat = pipeline.getMetrics().providerStats.find((entry) => entry.id === 'slow');
-    while ((!stat || stat.skipped !== 1) && Date.now() - startWait < 2000) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      stat = pipeline.getMetrics().providerStats.find((entry) => entry.id === 'slow');
+      const stat = pipeline.getMetrics().providerStats.find((entry) => entry.id === 'slow');
+      expect(stat).toBeDefined();
+      expect(stat?.skipped).toBe(1);
+      expect(stat?.calls).toBe(0);
+      expect(stat?.empty).toBe(0);
+      expect(stat?.errors).toBe(0);
+      expect(stat?.timeouts).toBe(0);
+    } finally {
+      pipeline.dispose();
+      vi.useRealTimers();
     }
-
-    expect(stat).toBeDefined();
-    expect(stat?.skipped).toBe(1);
-    expect(stat?.calls).toBe(0);
-    expect(stat?.empty).toBe(0);
-    expect(stat?.errors).toBe(0);
-    expect(stat?.timeouts).toBe(0);
-
-    pipeline.dispose();
   }, 10000);
 
   it('treats providers that resolve no streams as empty, not errors', async () => {

@@ -192,20 +192,21 @@ describe('segment proxy Worker', () => {
     expect(upstream.headers.get('access-control-allow-origin')).toBe('*');
 
     vi.useFakeTimers();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        (_url: string, init?: RequestInit) =>
-          new Promise((_resolve, reject) => {
-            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
-          }),
-      ),
+    const hangingFetch = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
     );
+    vi.stubGlobal('fetch', hangingFetch);
     const pending = invoke(signedToken());
-    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 50 && hangingFetch.mock.calls.length === 0; i += 1) {
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(hangingFetch).toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(20_000);
     expect((await pending).status).toBe(504);
-  });
+  }, 20_000);
 
   it('does not send a body for HEAD requests', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('bytes', { status: 200 })));

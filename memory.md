@@ -21,6 +21,7 @@ provider audit notes are local-only.
 - **Proxies:** IP-bound Vidy playlists proxied from Railway (6h `{u,e}` tokens, live allowlist); cross-host segments need browser UA + Referer, so split `full` mode signs segments to a Cloudflare Worker (1h tokens) — implemented, not deployed; GramCinema links expire in <1h with a 100/day genLink quota, so `/proxy/gramcinema` re-signs on playback and Nuvio returns lazy placeholders.
 - **UI:** server-rendered `/configure` dashboard with five hash panels, shared hashed assets and cookie theming; read-only provider catalog; `/status`/`/providers` share tokens and runtime; verification fixes (CSS, switches, tooltips, prefill, rates, mobile, error states); compacted bundles ~24KB/39KB raw, gzip within ~6% of target.
 - **Docs (Nov 30 2026):** merged the changelog, notice, ADRs, duplication audit, policy doc and runbook here, deleted `docs/`, condensed remaining docs; `AGENTS.md` unchanged.
+- **Flaky tests (Nov 30 2026):** segment-proxy timeout test now waits for the hanging fetch before advancing fake timers; Vega telemetry deadline test uses fake timers so "skipped" is deterministic under CPU load.
 
 ## Release history
 - **1.0.0 (2026-11-12):** single gateway + three fleets, 180s/30s cache, config v2 with v1 fallback, filters, IMDb/TMDB/MAL IDs.
