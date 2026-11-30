@@ -1,12 +1,7 @@
 # Scratchpad — Railway vs Beamup Provider Allocation Mapping
 
 ## Overview
-- Railway is the primary instance running 1 active copy of each multi-copy provider, plus primary single-copy providers.
-- Beamup is the backup instance running backup copies:
-  - For providers with 3 copies: 1 copy runs on Railway, remaining 2 copies run on Beamup as backup.
-  - For providers with 2 copies: 1 copy runs on Railway, remaining 1 copy runs on Beamup as backup.
-  - Slower / zero-yield single-copy providers deactivated on Railway to preserve timeouts/load are active on Beamup.
-  - Policy hard-disabled classes remain disabled everywhere (`torrentio`, `internetarchive`, `youtube`, `brellor`, `durbinlive`, `livetgtv`, `bdix-cf`, `bdix-df`, `bdix-fh`, `jyniq`, `mxplayer`).
+Railway (primary) runs one active copy of each multi-copy provider; Beamup (backup) runs the remaining copies (2 for three-copy groups, 1 for two-copy groups), plus slower/zero-yield single-copy providers deactivated on Railway. Hard-disabled everywhere: `torrentio`, `internetarchive`, `youtube`, `brellor`, `durbinlive`, `livetgtv`, `bdix-cf`, `bdix-df`, `bdix-fh`, `jyniq`, `mxplayer`.
 
 ## 3-Copy Provider Matrix (Tri-Fleet)
 

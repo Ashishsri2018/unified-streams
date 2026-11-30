@@ -36,25 +36,19 @@ Focus ring: `2px solid var(--focus)` with `2px` offset.
 ## 3. Typography
 - Sans: `ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`.
 - Mono: `ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace`.
-- Scale: 11 / 12 / 14 / 15 / 17 / 20 / 24px (`--text-xs` … `--text-2xl`).
-- Weights: 400 body, 500 secondary, 600 labels, 700 headings, 800 page title.
+- Scale: 11 / 12 / 14 / 15 / 17 / 20 / 24px (`--text-xs` … `--text-2xl`); weights 400/500/600/700/800 (body → page title).
 
 ## 4. Spacing, radii, motion
-- Spacing tokens: 4, 8, 12, 16, 20, 24, 32, 40px; prefer `gap` over margins.
-- Radii: 6 (chips), 8 (controls), 10 (cards), 14 (dialogs), 999px (pills).
-- Easing `cubic-bezier(0.2, 0.7, 0.2, 1)`; hover 120ms, panel 160ms, sidebar 280ms.
-- All animation and smooth scrolling stop under `prefers-reduced-motion`.
+- Spacing: 4, 8, 12, 16, 20, 24, 32, 40px (prefer `gap`); radii: 6 chips, 8 controls, 10 cards, 14 dialogs, 999px pills.
+- Easing `cubic-bezier(0.2, 0.7, 0.2, 1)`; hover 120ms, panel 160ms, sidebar 280ms. All motion stops under `prefers-reduced-motion`.
 
 ## 5. Layout and components
 - Sidebar 272px expanded / 72px collapsed; topbar 64px; content max 1100px.
 - Below 980px the sidebar becomes a native `<dialog>` drawer with a mobile install bar.
 - Cards use `--surface`, a 1px `--line` border, and no heavy shadow. KPI cards link to their section.
-- Controls: native radios for subtitle mode, `role="switch"` buttons for toggles, native selects/inputs.
-- Dialogs use `showModal()` for focus trapping, Escape, and focus restore.
-- Dynamic strings are written with `textContent`; never inject raw provider/error HTML.
-- Icons are inline SVG symbols (`#i-*`) defined once, 18px in navigation, `aria-hidden`.
+- Controls: native radios for subtitle mode, `role="switch"` toggles, native selects/inputs; dialogs use `showModal()` for focus trap/Escape/restore.
+- Dynamic strings use `textContent` (never raw provider/error HTML); icons are single-defined inline SVG symbols (`#i-*`, 18px in nav, `aria-hidden`).
 
 ## 6. Assets and CSP
-- Critical tokens inline with nonce; full CSS from `/ui/app.css?v=<hash>` and JS from `/ui/app.js?v=<hash>`.
-- Assets are immutable with ETags and HEAD/304 support. No `'unsafe-inline'` in CSP.
-- Theme (`us_theme`) and sidebar (`us_sidebar`) cookies are for no-flash rendering only; core config lives in `localStorage` and the install URL.
+- Critical tokens inline with nonce; full CSS/JS from hashed `/ui/app.css?v=…` and `/ui/app.js?v=…`, immutable with ETags and HEAD/304. No `'unsafe-inline'` in CSP.
+- `us_theme` / `us_sidebar` cookies are for no-flash rendering only; config lives in `localStorage` and the install URL.
