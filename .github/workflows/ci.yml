@@ -93,6 +93,14 @@ jobs:
         env:
           BEAMUP_REMOTE: ${{ secrets.BEAMUP_REMOTE }}
           APP_SECRET: ${{ secrets.APP_SECRET }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          FEBBOX_UI_COOKIE: ${{ secrets.FEBBOX_UI_COOKIE }}
+          GRAMCINEMA_TOKEN: ${{ secrets.GRAMCINEMA_TOKEN }}
+          KARTOONS_TOKEN: ${{ secrets.KARTOONS_TOKEN }}
+          CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
+          CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
+          SEGMENT_PROXY_BASE_URL: ${{ secrets.SEGMENT_PROXY_BASE_URL }}
+          MANIFEST_PROXY_SECRET: ${{ secrets.MANIFEST_PROXY_SECRET }}
         run: |
           set -e
           BEAMUP_HOST="${BEAMUP_REMOTE#*@}"
@@ -102,14 +110,28 @@ jobs:
           APP="${BEAMUP_REMOTE#*:}"
           APP="${APP//\//-}"
           CONFIG_PAIRS=()
-          # Selects config/instances/beamup.env. CI only sets the profile and
-          # APP_SECRET; provider credentials and other per-instance settings are
-          # managed on the platform and are not overwritten here.
+          # Selects config/instances/beamup.env. Secrets set in GitHub are
+          # pushed here so a fresh deployment is configured from one place.
+          # These values seed the stores only when DATA_DIR has no store file;
+          # after that, rotate through /admin (stored values win).
           CONFIG_PAIRS+=("INSTANCE_PROFILE=beamup")
-          [ -n "$APP_SECRET" ] && CONFIG_PAIRS+=("APP_SECRET=$(printf '%q' "$APP_SECRET")")
+          if [ -n "$APP_SECRET" ]; then
+            CONFIG_PAIRS+=("APP_SECRET=$(printf '%q' "$APP_SECRET")")
+          fi
+          SEED_VARS=(TMDB_API_KEY FEBBOX_UI_COOKIE GRAMCINEMA_TOKEN KARTOONS_TOKEN CLOUDFLARE_WORKER_URL CLOUDFLARE_TOKEN SEGMENT_PROXY_BASE_URL MANIFEST_PROXY_SECRET)
+          for name in "${SEED_VARS[@]}"; do
+            value="${!name:-}"
+            if [ -n "$value" ]; then
+              CONFIG_PAIRS+=("$name=$(printf '%q' "$value")")
+            fi
+          done
+          if [ -n "${CLOUDFLARE_WORKER_URL:-}" ] && [ -n "${CLOUDFLARE_TOKEN:-}" ]; then
+            CONFIG_PAIRS+=("LOG_SINK=cloudflare")
+          fi
           if [ ${#CONFIG_PAIRS[@]} -gt 0 ]; then
             set +e
-            output=$(ssh "dokku@$BEAMUP_HOST" "config:set $APP ${CONFIG_PAIRS[*]}" 2>&1)
+            # --no-restart: the git push below deploys and restarts once.
+            output=$(ssh "dokku@$BEAMUP_HOST" "config:set --no-restart $APP ${CONFIG_PAIRS[*]}" 2>&1)
             status=$?
             set -e
             printf '%s\n' "$output"
@@ -163,6 +185,14 @@ jobs:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RAILWAY_SERVICE: ${{ secrets.RAILWAY_SERVICE || 'unified-streams' }}
           APP_SECRET: ${{ secrets.APP_SECRET }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          FEBBOX_UI_COOKIE: ${{ secrets.FEBBOX_UI_COOKIE }}
+          GRAMCINEMA_TOKEN: ${{ secrets.GRAMCINEMA_TOKEN }}
+          KARTOONS_TOKEN: ${{ secrets.KARTOONS_TOKEN }}
+          CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
+          CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
+          SEGMENT_PROXY_BASE_URL: ${{ secrets.SEGMENT_PROXY_BASE_URL }}
+          MANIFEST_PROXY_SECRET: ${{ secrets.MANIFEST_PROXY_SECRET }}
         run: |
           set -e
           if [ -z "$RAILWAY_TOKEN" ]; then
@@ -170,13 +200,23 @@ jobs:
             exit 1
           fi
 
-          # Selects config/instances/railway.env. CI only sets the profile and
-          # APP_SECRET; provider credentials and other per-instance settings are
-          # managed on the platform and are not overwritten here.
+          # Selects config/instances/railway.env. Secrets set in GitHub are
+          # pushed here so a fresh deployment is configured from one place.
+          # These values seed the stores only when DATA_DIR has no store file;
+          # after that, rotate through /admin (stored values win).
           railway variable set "INSTANCE_PROFILE=railway" --service "$RAILWAY_SERVICE" --skip-deploys || true
 
           if [ -n "$APP_SECRET" ]; then
             railway variable set "APP_SECRET=$APP_SECRET" --service "$RAILWAY_SERVICE" --skip-deploys || true
+          fi
+
+          SEED_VARS=(TMDB_API_KEY FEBBOX_UI_COOKIE GRAMCINEMA_TOKEN KARTOONS_TOKEN CLOUDFLARE_WORKER_URL CLOUDFLARE_TOKEN SEGMENT_PROXY_BASE_URL MANIFEST_PROXY_SECRET)
+          for name in "${SEED_VARS[@]}"; do
+            value="${!name:-}"
+            [ -n "$value" ] && railway variable set "$name=$value" --service "$RAILWAY_SERVICE" --skip-deploys || true
+          done
+          if [ -n "${CLOUDFLARE_WORKER_URL:-}" ] && [ -n "${CLOUDFLARE_TOKEN:-}" ]; then
+            railway variable set "LOG_SINK=cloudflare" --service "$RAILWAY_SERVICE" --skip-deploys || true
           fi
 
       - name: Deploy to Railway

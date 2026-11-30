@@ -1,161 +1,255 @@
-# Secrets and Admin-Managed Configuration
+# Keys, Passwords, and Settings — A Plain-Language Guide
 
-## Where settings live
+This guide is for anyone setting the project up for the first time. You do not
+need to be a programmer. Read the next section first; most people only need
+that. Everything else explains what each value is, where to get it, and where
+to put it.
 
-- **GitHub Actions secrets:** repository → Settings → Secrets and variables → Actions → New repository secret. Used by CI for deploys.
-- **Runtime environment:** set directly on Beamup/Dokku, Railway Variables, Docker (`-e`), or your shell. There is **no `.env` auto-loading**; `.env.example` is reference only.
-- **`/admin`:** open the gateway's `/admin` page and sign in with the admin token. Admin-saved values go to `DATA_DIR/provider-credentials.json` or `DATA_DIR/runtime-config.json` and require a gateway restart.
+## The easiest way: one command
 
-Generate a root secret with:
+1. Install Node.js version 22 from <https://nodejs.org> (needed to run the
+   command).
+2. Open a terminal in the project folder.
+3. Run:
+
+   ```bash
+   npm run setup
+   ```
+
+4. Answer the questions. Your typing is hidden, and you can press Enter to skip
+   anything marked optional.
+
+The command does the hard parts for you:
+
+- installs the GitHub helper program (`gh`) if it is missing;
+- asks you to sign in to GitHub (a browser window opens);
+- asks for each value below, one at a time;
+- saves each value in GitHub for you;
+- prints your `/admin` login code at the end.
+
+Tips:
+
+- If a value is already saved, the command skips it. Add `--force` to change it.
+- Nothing you type is written to a file on your computer.
+- To also publish the optional Cloudflare pieces: `npm run setup -- --deploy-cloudflare`.
+- You can safely stop and run it again later.
+
+If you ever want to save just one value yourself, use this and paste the value
+when asked:
 
 ```bash
-openssl rand -hex 32
+gh secret set NAME --repo OWNER/REPO
 ```
 
-## Required or strongly recommended
+## What you will need
 
-### `APP_SECRET`
+| Name | In plain words | Needed? | Where to get it |
+|---|---|---|---|
+| `APP_SECRET` | The master password. Login codes are made from it. | Yes | Generate one (see below) |
+| `TMDB_API_KEY` | Key for movie and TV information | Recommended | themoviedb.org |
+| `BEAMUP_SSH_PRIVATE_KEY` | A key that lets GitHub put the app on Beamup | For Beamup | You create it (see below) |
+| `BEAMUP_REMOTE` | The Beamup address of your app | For Beamup | Your Beamup app settings |
+| `RAILWAY_TOKEN` | A key that lets GitHub put the app on Railway | For Railway | Railway account settings |
+| `RAILWAY_SERVICE` | The name of your Railway app | Optional | Defaults to `unified-streams` |
+| `FEBBOX_UI_COOKIE` | Your Febbox login | Optional | febbox.com |
+| `GRAMCINEMA_TOKEN` | Your GramCinema login | Optional | bollywood.eu.org |
+| `KARTOONS_TOKEN` | Your Kartoons login | Optional | Kartoons app |
+| `GITHUB_TOKEN` | Lets the app ask GitHub for updates more often | Optional | GitHub settings |
+| Cloudflare values | Extra logging and video helpers | Optional | Cloudflare (see below) |
 
-- **Get it:** generate 32+ random characters (the command above).
-- **Set it:** GitHub Actions secret `APP_SECRET` for CI deploys, or the platform runtime environment directly.
-- **Use it:** `/admin` login is the derived token, not `APP_SECRET` itself:
+## The master password: `APP_SECRET`
 
-```bash
-APP_SECRET=... npm run secret:derive -- admin
-```
+- **What it is:** one long random password. The app uses it to create your
+  `/admin` login code and other internal codes. You never type it into the
+  website directly.
+- **How to get it:** let the setup command generate it, or make your own by
+  running:
 
-- **Admin page:** cannot set it.
-- CI syncs `APP_SECRET` to Beamup and Railway. It derives the admin and internal-worker tokens and, when no segment proxy is configured, the manifest-signing secret. `ADMIN_TOKEN` and `INTERNAL_TOKEN` environment overrides were removed.
+  ```bash
+  openssl rand -hex 32
+  ```
 
-### `TMDB_API_KEY`
+- **Where to put it:** the GitHub secret `APP_SECRET` (the setup command does
+  this), or the server's own settings.
+- **Your `/admin` login code:** after `APP_SECRET` is saved, print the login
+  code with:
 
-- **Get it:** themoviedb.org account → Settings → API → API Key (v3 auth).
-- **Set it:** platform env `TMDB_API_KEY`, or `/admin` → Provider credentials.
-- Needed for full metadata resolution; without it metadata features degrade.
+  ```bash
+  APP_SECRET=your-value npm run secret:derive -- admin
+  ```
 
-### Deployment secrets
+  Use that code to sign in at `/admin`. Do not type `APP_SECRET` itself.
+- You cannot set `APP_SECRET` from the `/admin` page.
 
-| Secret | Get it | Set it |
-|---|---|---|
-| `BEAMUP_SSH_PRIVATE_KEY` | Private key of a keypair authorized for the Beamup/Dokku host. Generate with `ssh-keygen -t ed25519 -f beamup_deploy`, then add `beamup_deploy.pub` to the server's authorized keys. | GitHub Actions secret |
-| `BEAMUP_REMOTE` | Beamup/Dokku git remote in `<user>@<host>:<deployment>/<app>` form | GitHub Actions secret |
-| `RAILWAY_TOKEN` | Railway dashboard/account settings tokens (or an existing CLI token) | GitHub Actions secret |
-| `RAILWAY_SERVICE` | Optional Railway service name; defaults to `unified-streams` | GitHub Actions secret |
+## Movie and TV information: `TMDB_API_KEY`
 
-## Provider credentials
+- **What it is:** a key from The Movie Database so the app can show titles,
+  posters, and details.
+- **How to get it:** create a free account at <https://www.themoviedb.org>,
+  then open Settings → API and copy the "API Key (v3 auth)".
+- **Where to put it:** the GitHub secret `TMDB_API_KEY` (setup command), or the
+  `/admin` page → Provider credentials.
+- Without it, some movie details are missing.
 
-These can be environment values or saved from `/admin` → Provider credentials. Admin-saved values win and are persisted on `DATA_DIR`.
+## Putting the app online: deployment keys
+
+These are only needed if you want GitHub to publish the app automatically.
+
+### `BEAMUP_SSH_PRIVATE_KEY` and `BEAMUP_REMOTE`
+- **`BEAMUP_REMOTE`** is your Beamup app's address, written like
+  `user@host:deployment/app`. Copy it from your Beamup app.
+- **`BEAMUP_SSH_PRIVATE_KEY`** is a key file that proves GitHub is allowed to
+  update that app. Create a pair with:
+
+  ```bash
+  ssh-keygen -t ed25519 -f beamup_deploy
+  ```
+
+  Add the public file (`beamup_deploy.pub`) to your Beamup server's allowed
+  keys, and paste the private file (`beamup_deploy`) when the setup command asks
+  for the "path to file".
+- Put both values in GitHub secrets.
+
+### `RAILWAY_TOKEN` and `RAILWAY_SERVICE`
+- **`RAILWAY_TOKEN`** is a key from your Railway account settings (or an
+  existing Railway command-line login).
+- **`RAILWAY_SERVICE`** is your Railway app name. If you leave it out,
+  `unified-streams` is used.
+- Put both values in GitHub secrets.
+
+## Provider logins (optional)
+
+These let the app use your accounts for extra sources. They can be saved in
+GitHub secrets (setup command) or later on the `/admin` page.
 
 ### `FEBBOX_UI_COOKIE`
-
-- **Get it:** log in at febbox.com, open browser DevTools → Application/Storage → Cookies, copy the `ui` cookie value (or the full cookie string).
-- **Set it:** env `FEBBOX_UI_COOKIE`, or `/admin` → Febbox UI cookie.
-- Raw `ui=…` and full cookie strings are accepted.
+- **What it is:** proof that you are logged in to Febbox.
+- **How to get it:** sign in at <https://febbox.com>, open your browser's
+  developer tools → Application/Storage → Cookies, and copy the `ui` cookie.
+  A plain value or the full cookie text both work.
+- **Where to put it:** GitHub secret `FEBBOX_UI_COOKIE`, or `/admin` → Febbox UI
+  cookie.
 
 ### `GRAMCINEMA_TOKEN`
-
-- **Get it:** log in at bollywood.eu.org (GramCinema) and copy the session cookie/token used by the provider. The retired settings key `cinemaTvToken` is stripped and ignored.
-- **Set it:** env `GRAMCINEMA_TOKEN`, or `/admin` → GramCinema token.
-- Raw values plus `gc_session=…` and `Bearer …` prefixes are accepted.
-- Used by the Nuvio GramCinema provider and `/proxy/gramcinema` link refresh.
+- **What it is:** proof that you are logged in to GramCinema.
+- **How to get it:** sign in at <https://bollywood.eu.org> and copy the session
+  cookie or token the site uses.
+- **Where to put it:** GitHub secret `GRAMCINEMA_TOKEN`, or `/admin` →
+  GramCinema token.
 
 ### `KARTOONS_TOKEN`
+- **What it is:** proof that your Kartoons account is linked.
+- **How to get it:** link your account through the Kartoons app; the token is
+  stored for you. If you already linked it, find it on the server in
+  `DATA_DIR/vega/kv.json` under `kartoons_device_session`.
+- **Where to put it:** GitHub secret `KARTOONS_TOKEN`, or `/admin` → Kartoons
+  token.
 
-- **Get it:** link your Kartoons account through the provider's device-code flow. The issued token is stored as `kartoons_device_session.token`; if already linked, it is in `DATA_DIR/vega/kv.json` under the `kartoons_device_session` entry.
-- **Set it:** env `KARTOONS_TOKEN`, or `/admin` → Kartoons token.
-- Raw values plus `token=` and `Bearer ` prefixes are accepted.
+## Optional: update checks with `GITHUB_TOKEN`
 
-### `GITHUB_TOKEN`
+- **What it is:** a GitHub personal access token. It only raises the limit on
+  how often the app can check GitHub for updates. No special permissions are
+  needed for public projects.
+- **How to get it:** GitHub → Settings → Developer settings → Personal access
+  tokens.
+- **Where to put it:** the server's own settings only (not `/admin`, not the
+  setup command). If you skip it, update checks still work, just less often.
 
-- **Get it:** GitHub → Settings → Developer settings → Personal access tokens. A token with public-repository read access is sufficient; no scopes are needed for public GitHub API rate-limit headroom.
-- **Set it:** platform runtime environment only; not `/admin`.
-- Optional. Without it, both updaters use unauthenticated GitHub API requests.
+## Optional: Cloudflare extras
 
-## Cloudflare logging and D1 backup (optional)
+Cloudflare is only needed for extra features: saving logs, backing up settings,
+and helping some video players load. If you do not use it, leave these blank.
 
-### `CLOUDFLARE_WORKER_URL`
-
-- **Get it:** deploy `cloudflare/ingest-worker`, then copy the Worker URL from Cloudflare dashboard → Workers & Pages → `unified-streams-ingest`.
-- **Set it:** env `CLOUDFLARE_WORKER_URL`, or `/admin` → Cloudflare Worker URL.
-- Must be an HTTPS origin with no path/query/fragment. Used to derive `/v1/logs` and the D1 settings endpoint.
-
-### `CLOUDFLARE_TOKEN` / ingest Worker `AUTH_TOKEN`
-
-- **Get it:** generate a value with `openssl rand -hex 32`.
-- **Set the Worker secret:**
-
-```bash
-cd cloudflare/ingest-worker
-npx wrangler secret put AUTH_TOKEN
-```
-
-- **Set the gateway value:** env `CLOUDFLARE_TOKEN`, or `/admin` → Cloudflare token.
-- The two values must match.
+First, deploy the two Cloudflare pieces by running
+`npm run setup -- --deploy-cloudflare` (or use GitHub → Actions → **Deploy
+Cloudflare Workers**). Then fill in the addresses.
 
 ### `CLOUDFLARE_API_TOKEN`
+- **What it is:** a key that lets GitHub publish the Cloudflare pieces for you.
+- **How to get it:** Cloudflare dashboard → My Profile → API Tokens → Create
+  Token. Use the "Edit Cloudflare Workers" template, and add D1 Edit if you want
+  the setup to create database tables.
+- **Where to put it:** GitHub secret only. It is used only when deploying
+  Cloudflare.
 
-- **Get it:** Cloudflare dashboard → My Profile → API Tokens → Create Token. Use the “Edit Cloudflare Workers” template, or grant Workers Scripts:Edit (add D1 Edit if you run D1 migrations with it).
-- **Set it:** GitHub Actions secret; used only by the manual `deploy-cloudflare` workflow.
+### `CLOUDFLARE_WORKER_URL`
+- **What it is:** the web address of the logging piece.
+- **How to get it:** after deploying, open Cloudflare dashboard → Workers &
+  Pages → `unified-streams-ingest` and copy its address, for example
+  `https://unified-streams-ingest.your-name.workers.dev`.
+- **Where to put it:** GitHub secret `CLOUDFLARE_WORKER_URL` (setup command),
+  the server's own settings, or `/admin` → Cloudflare Worker URL.
+- **Format:** an `https://` address only, with nothing after it. Leave blank to
+  turn logging and settings backup off.
 
-### `LOG_SINK`
-
-- Set `LOG_SINK=cloudflare` in the runtime environment or `/admin` → Log sink to ship logs. Not a secret.
-
-## Segment proxy (optional)
-
-Only needed for `mode: 'full'` segment rewriting.
+### `CLOUDFLARE_TOKEN`
+- **What it is:** a shared password between the app and the logging piece. It is
+  not a Cloudflare account key.
+- **How to get it:** let the setup command generate one, or make your own with
+  `openssl rand -hex 32`.
+- **Where to put it:** GitHub secret `CLOUDFLARE_TOKEN` (setup command). The
+  deploy step copies it to the logging piece as `AUTH_TOKEN`. You can also set
+  the server's own `CLOUDFLARE_TOKEN`, or use `/admin` → Cloudflare token.
+- **Important:** the app's token and the logging piece's `AUTH_TOKEN` must be
+  exactly the same. If they are not, logs are rejected.
 
 ### `SEGMENT_PROXY_BASE_URL`
-
-- **Get it:** deploy `cloudflare/segment-proxy`, then copy the Worker origin from Cloudflare dashboard → Workers & Pages.
-- **Set it:** env `SEGMENT_PROXY_BASE_URL`, or `/admin` → Segment proxy URL.
-- Must be an HTTPS origin with no path/query/fragment.
+- **What it is:** the web address of the video-segment helper.
+- **How to get it:** after deploying, open Cloudflare dashboard → Workers &
+  Pages → `unified-streams-segments` and copy its address.
+- **Where to put it:** GitHub secret `SEGMENT_PROXY_BASE_URL` (setup command),
+  the server's own settings, or `/admin` → Segment proxy URL.
+- **Format:** an `https://` address only. Leave blank to keep this feature off
+  (it also needs the secret below).
 
 ### `MANIFEST_PROXY_SECRET`
-
-- **Get it:** generate with `openssl rand -hex 32`.
-- **Set the Worker secret:**
-
-```bash
-cd cloudflare/segment-proxy
-npx wrangler secret put MANIFEST_PROXY_SECRET
-```
-
-- Or set GitHub Actions secret `MANIFEST_PROXY_SECRET` and let the manual `deploy-cloudflare` workflow push it.
-- **Set the gateway value:** env `MANIFEST_PROXY_SECRET`, or `/admin` → Manifest proxy secret.
-- The Worker and gateway values must match. Segment rewriting stays disabled unless both this and `SEGMENT_PROXY_BASE_URL` are set.
-- With `APP_SECRET` and no segment proxy, omit this and let the gateway derive the manifest secret.
+- **What it is:** a shared password between the app and the segment helper.
+- **How to get it:** let the setup command generate one, or make your own with
+  `openssl rand -hex 32`.
+- **Where to put it:** GitHub secret `MANIFEST_PROXY_SECRET` (setup command),
+  the server's own settings, or `/admin` → Manifest proxy secret.
+- **Important:** both sides must match. This feature stays off unless both this
+  and `SEGMENT_PROXY_BASE_URL` are set.
+- If you do not use the segment helper, you can leave this blank; the app makes
+  its own internal value from `APP_SECRET`.
 
 ### `SEGMENT_PROXY_TOKEN_TTL_MS`
+- **What it is:** how long a segment link stays valid, in milliseconds. Default
+  is `3600000` (one hour). The shortest allowed is `60000` (one minute).
+- **Where to put it:** the server's own settings, or `/admin` → Segment token
+  TTL. Not a secret.
 
-- **Get it:** choose a lifetime; default `3600000` (1h), minimum `60000`. Raise it for VOD longer than 1h if the player does not refresh playlists.
-- **Set it:** env `SEGMENT_PROXY_TOKEN_TTL_MS`, or `/admin` → Segment token TTL.
-- Not a secret.
+### `LOG_SINK`
+- **What it is:** where logs go. Set it to `cloudflare` to send logs to
+  Cloudflare; otherwise they stay on the server.
+- **Where to put it:** the server's own settings, or `/admin` → Log sink. Not a
+  secret. The setup command turns it on automatically when both the Cloudflare
+  Worker address and token are set.
 
-## `/admin` fields
+## Changing values later
 
-Sign in with the output of `APP_SECRET=... npm run secret:derive -- admin`.
+- The easiest place is the `/admin` page. Sign in with the login code from the
+  `APP_SECRET` step.
+- After saving a change, restart the app so it takes effect.
+- **Important:** once the app has saved a value on the server, that saved value
+  wins over the one in GitHub on later deploys. To change it after that, use
+  `/admin` (or clear the saved copy).
 
-| Admin field | Environment fallback | Persists to |
-|---|---|---|
-| TMDB API key | `TMDB_API_KEY` | `DATA_DIR/provider-credentials.json` |
-| Febbox UI cookie | `FEBBOX_UI_COOKIE` | `DATA_DIR/provider-credentials.json` |
-| GramCinema token | `GRAMCINEMA_TOKEN` | `DATA_DIR/provider-credentials.json` |
-| Kartoons token | `KARTOONS_TOKEN` | `DATA_DIR/provider-credentials.json` |
-| Cloudflare Worker URL | `CLOUDFLARE_WORKER_URL` | `DATA_DIR/runtime-config.json` |
-| Cloudflare token | `CLOUDFLARE_TOKEN` | `DATA_DIR/runtime-config.json` |
-| Segment proxy URL | `SEGMENT_PROXY_BASE_URL` | `DATA_DIR/runtime-config.json` |
-| Segment token TTL | `SEGMENT_PROXY_TOKEN_TTL_MS` | `DATA_DIR/runtime-config.json` |
-| Manifest token TTL | `MANIFEST_PROXY_TOKEN_TTL_MS` | `DATA_DIR/runtime-config.json` |
-| Manifest proxy secret | `MANIFEST_PROXY_SECRET` | `DATA_DIR/runtime-config.json` |
-| Log sink | `LOG_SINK` | `DATA_DIR/runtime-config.json` |
+Things you can change from `/admin`:
+TMDB API key, Febbox UI cookie, GramCinema token, Kartoons token, Cloudflare
+Worker URL, Cloudflare token, segment proxy URL, segment token lifetime,
+manifest token lifetime, manifest proxy secret, and log sink.
 
-The page also manages provider enable/disable overrides and the Cloudflare D1 settings backup.
+You cannot set `APP_SECRET`, `GITHUB_TOKEN`, the deployment keys, or
+`CLOUDFLARE_API_TOKEN` from `/admin`.
 
-## Rules and caveats
+## Good to know
 
-- `ADMIN_TOKEN` and `INTERNAL_TOKEN` are no longer read; remove stale platform values. The only token overrides are the explicit `MANIFEST_PROXY_SECRET` and Cloudflare Worker token.
-- Admin-saved values override environment fallbacks. Clearing a field suppresses the fallback; restart the gateway to apply changes.
-- Environment values seed the stores only when the files are absent. After that, change values through `/admin` or delete the store file to re-seed.
-- Keep `DATA_DIR` on a persistent volume; otherwise admin-saved values are lost on restart.
-- `APP_SECRET`, `GITHUB_TOKEN`, deployment secrets, `CLOUDFLARE_API_TOKEN`, and infra settings cannot be set from `/admin`.
+- Keep the server's data folder (`DATA_DIR`, usually `/data`) permanent.
+  Otherwise values saved from `/admin` are lost when the app restarts.
+- Optional values can be left blank; the related feature simply stays off.
+- Never share these keys or paste them publicly.
+- `ADMIN_TOKEN` and `INTERNAL_TOKEN` are old names. They are ignored now; you can
+  delete them from your server settings.
+- When the app starts for the first time, it copies values from GitHub/server
+  settings into its own saved copies. After that, it uses its own copies.

@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:feature": "vitest run tests/features",
+    "setup": "bash scripts/setup.sh",
     "policy:check": "node scripts/check-provider-policy.mjs",
     "secret:derive": "node scripts/derive-secret.mjs",
     "check:icon": "node scripts/check-icon.mjs",

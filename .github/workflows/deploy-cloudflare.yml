@@ -11,11 +11,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Verify ingest token
+        env:
+          INGEST_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
+        run: |
+          if [ -z "$INGEST_TOKEN" ]; then
+            echo "::error::CLOUDFLARE_TOKEN must be set; it becomes the ingest Worker AUTH_TOKEN"
+            exit 1
+          fi
       - name: Deploy ingest Worker
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: 'cloudflare/ingest-worker'
+          secrets: AUTH_TOKEN
+        env:
+          AUTH_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
+      - name: Apply D1 migrations
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          workingDirectory: 'cloudflare/ingest-worker'
+          command: d1 migrations apply unified_streams_logs --remote
 
   deploy-segment-proxy:
     runs-on: ubuntu-latest
