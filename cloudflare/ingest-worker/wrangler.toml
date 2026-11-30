@@ -8,6 +8,10 @@ database_name = "unified_streams_logs"
 database_id = "96c176f8-a8c2-48fe-9b20-2982138f2de8"
 migrations_dir = "../migrations"
 
-[[r2_buckets]]
-binding = "LOG_BUCKET"
-bucket_name = "unified-streams-logs"
+# Optional log archive. R2 is not provisioned by default; the Worker writes logs
+# to D1 and only archives to R2 when this binding exists. To enable it, create
+# the bucket first (`npx wrangler r2 bucket create unified-streams-logs`) and
+# then uncomment:
+# [[r2_buckets]]
+# binding = "LOG_BUCKET"
+# bucket_name = "unified-streams-logs"
