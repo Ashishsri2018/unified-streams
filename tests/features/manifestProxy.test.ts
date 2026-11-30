@@ -739,7 +739,15 @@ describe('manifest proxy admin endpoints', () => {
         .send({ match: 'https://cdn.example.com/', headers: { Referer: 'https://example.com/' } });
       expect(added.status).toBe(200);
       expect(added.body.version).toBe(1);
+      expect(added.body.remoteSaved).toBe(true);
       const addedId = added.body.entry.id;
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          manifestProxy: expect.objectContaining({
+            entries: expect.arrayContaining([expect.objectContaining({ id: addedId })]),
+          }),
+        }),
+      );
 
       const toggled = await request(app)
         .post('/admin/api/manifest-proxy/toggle')

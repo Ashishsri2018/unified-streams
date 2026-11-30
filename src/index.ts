@@ -24,7 +24,7 @@ import {
   createRuntimeConfigStore,
 } from './core/runtimeConfig.js';
 import type { SegmentProxyRuntime } from './addon/manifestProxy.js';
-import { RemoteSettingsClient } from './core/remoteSettings.js';
+import { RemoteSettingsClient, type RemoteSettingsBlob } from './core/remoteSettings.js';
 import { WorkerClient } from './core/workerClient.js';
 import { MetadataResolver } from './core/metadata.js';
 import { createGatewayApp } from './addon/app.js';
@@ -238,28 +238,56 @@ async function main(): Promise<void> {
       }
     : undefined;
 
+  // Each deploy profile keeps its own D1 row. The sharing of one row made
+  // Beamup and Railway overwrite each other's provider/proxy settings.
+  const settingsKey = `provider_overrides:${env.INSTANCE_PROFILE}`;
   const remoteSettings = new RemoteSettingsClient({
     endpoint: env.CLOUDFLARE_WORKER_URL,
     token: env.CLOUDFLARE_TOKEN,
+    key: settingsKey,
   });
   if (remoteSettings.isConfigured()) {
     try {
-      const remote = await remoteSettings.load();
+      let remote = await remoteSettings.load();
+      let migratedFromLegacy = false;
+      if (!remote) {
+        const legacyRemote = new RemoteSettingsClient({
+          endpoint: env.CLOUDFLARE_WORKER_URL,
+          token: env.CLOUDFLARE_TOKEN,
+        });
+        remote = await legacyRemote.load();
+        migratedFromLegacy = Boolean(remote);
+      }
       if (remote) {
         const remoteOverrides = parseProviderOverrides(remote);
         overridesStore.replace(remoteOverrides);
-        logger.info('provider_overrides.remote_loaded', { version: remoteOverrides.version });
+        logger.info('provider_overrides.remote_loaded', {
+          key: settingsKey,
+          version: remoteOverrides.version,
+        });
         const proxySection =
-          remote && typeof remote === 'object' && !Array.isArray(remote)
+          typeof remote === 'object' && !Array.isArray(remote)
             ? (remote as Record<string, unknown>).manifestProxy
             : undefined;
         if (proxySection) {
           const proxyConfig = manifestProxyStore.replace(proxySection);
           logger.info('manifest_proxy_config.remote_loaded', { version: proxyConfig.version });
         }
+        if (migratedFromLegacy) {
+          try {
+            await remoteSettings.save(remote as RemoteSettingsBlob);
+            logger.info('provider_overrides.remote_migrated', { key: settingsKey });
+          } catch (error) {
+            logger.warn('provider_overrides.remote_migrate_failed', {
+              key: settingsKey,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
       }
     } catch (error) {
       logger.warn('provider_overrides.remote_load_failed', {
+        key: settingsKey,
         error: error instanceof Error ? error.message : String(error),
       });
     }

@@ -4,8 +4,16 @@ interface Env {
   AUTH_TOKEN?: string;
 }
 
-const SETTINGS_KEY = 'provider_overrides';
+const DEFAULT_SETTINGS_KEY = 'provider_overrides';
+const SETTINGS_KEY_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 const MAX_SETTINGS_BYTES = 64 * 1024;
+
+function resolveSettingsKey(url: URL): string | null {
+  const raw = url.searchParams.get('key');
+  if (raw === null) return DEFAULT_SETTINGS_KEY;
+  const key = raw.trim();
+  return SETTINGS_KEY_PATTERN.test(key) ? key : null;
+}
 
 interface SettingsRow {
   value_json: string;
@@ -45,11 +53,14 @@ export default {
       return new Response('Unauthorized', { status: 401 });
     }
 
+    const settingsKey = resolveSettingsKey(url);
+
     if (url.pathname === '/v1/settings' && req.method === 'GET') {
+      if (!settingsKey) return new Response('Invalid settings key', { status: 400 });
       try {
         const row = await env.DB
           .prepare('SELECT value_json, version, updated_at FROM app_settings WHERE key = ?')
-          .bind(SETTINGS_KEY)
+          .bind(settingsKey)
           .first<SettingsRow>();
         if (!row) return Response.json({ settings: null });
         return Response.json({
@@ -63,6 +74,7 @@ export default {
     }
 
     if (url.pathname === '/v1/settings' && req.method === 'PUT') {
+      if (!settingsKey) return new Response('Invalid settings key', { status: 400 });
       try {
         const rawBody = await req.text();
         if (rawBody.length > MAX_SETTINGS_BYTES) {
@@ -84,10 +96,10 @@ export default {
              value_json = excluded.value_json,
              version = app_settings.version + 1,
              updated_at = excluded.updated_at`
-        ).bind(SETTINGS_KEY, valueJson, now).run();
+        ).bind(settingsKey, valueJson, now).run();
         const row = await env.DB
           .prepare('SELECT version, updated_at FROM app_settings WHERE key = ?')
-          .bind(SETTINGS_KEY)
+          .bind(settingsKey)
           .first<{ version: number; updated_at: string }>();
         return Response.json({
           ok: true,

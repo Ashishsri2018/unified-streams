@@ -22,6 +22,8 @@ export interface RemoteSettingsClientOptions {
   endpoint?: string;
   token?: string;
   timeoutMs?: number;
+  /** D1 row selector. Omit for the legacy shared `provider_overrides` row. */
+  key?: string;
 }
 
 export interface RemoteSaveResult {
@@ -33,11 +35,13 @@ export class RemoteSettingsClient {
   private readonly endpoint?: string;
   private readonly token?: string;
   private readonly timeoutMs: number;
+  private readonly key?: string;
 
   constructor(options: RemoteSettingsClientOptions) {
     this.endpoint = options.endpoint?.replace(/\/+$/, '') || undefined;
     this.token = options.token;
     this.timeoutMs = options.timeoutMs ?? 5000;
+    this.key = options.key?.trim() || undefined;
   }
 
   isConfigured(): boolean {
@@ -70,7 +74,8 @@ export class RemoteSettingsClient {
     if (!this.endpoint) {
       throw new Error('Cloudflare settings endpoint is not configured');
     }
-    return `${this.endpoint}/v1/settings`;
+    const base = `${this.endpoint}/v1/settings`;
+    return this.key ? `${base}?key=${encodeURIComponent(this.key)}` : base;
   }
 
   private async requestJson<T>(

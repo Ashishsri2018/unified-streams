@@ -21,6 +21,7 @@ import {
 } from '../core/runtimeConfig.js';
 import type { ProviderCatalogResponse } from '../core/contract.js';
 import type { StreamHandlerContext } from './stream.js';
+import type { RemoteSettingsBlob } from '../core/remoteSettings.js';
 import { getPublicBaseUrl } from './configure.js';
 import { logger } from '../core/logger.js';
 import {
@@ -136,6 +137,37 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       () => undefined,
     );
     return run;
+  }
+
+  function currentRemoteSnapshot(): RemoteSettingsBlob {
+    const proxyStore = ctx.manifestProxy?.store;
+    return {
+      ...overrides.get(),
+      ...(proxyStore ? { manifestProxy: proxyStore.get() } : {}),
+    };
+  }
+
+  async function saveRemoteSnapshot(): Promise<{ version: number; updatedAt?: string }> {
+    const remote = ctx.remoteSettings;
+    if (!remote || !remote.isConfigured()) {
+      throw new Error('Cloudflare settings backup is not configured');
+    }
+    return remote.save(currentRemoteSnapshot());
+  }
+
+  async function saveRemoteSnapshotBestEffort(context: Record<string, unknown>): Promise<boolean> {
+    const remote = ctx.remoteSettings;
+    if (!remote || !remote.isConfigured()) return false;
+    try {
+      await remote.save(currentRemoteSnapshot());
+      return true;
+    } catch (error) {
+      logger.warn('admin.remote_snapshot_save_failed', {
+        ...context,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
   }
 
   async function readCatalog(): Promise<AdminCatalog> {
@@ -508,11 +540,16 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
             host: new URL(entry.match).hostname,
             version: proxyStore.getVersion(),
           });
+          const remoteSaved = await saveRemoteSnapshotBestEffort({
+            route: 'manifest_proxy_add',
+            id: entry.id,
+          });
           res.status(200).json({
             ok: true,
             version: proxyStore.getVersion(),
             entry,
             entries: proxyStore.getEntries(),
+            remoteSaved,
           });
         } catch (error) {
           res.status(400).json({
@@ -556,10 +593,15 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
             enabled: entry.enabled,
             version: proxyStore.getVersion(),
           });
+          const remoteSaved = await saveRemoteSnapshotBestEffort({
+            route: 'manifest_proxy_toggle',
+            id: entry.id,
+          });
           res.status(200).json({
             ok: true,
             version: proxyStore.getVersion(),
             entries: proxyStore.getEntries(),
+            remoteSaved,
           });
         } catch (error) {
           res.status(404).json({
@@ -603,10 +645,15 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
             mode: entry.mode,
             version: proxyStore.getVersion(),
           });
+          const remoteSaved = await saveRemoteSnapshotBestEffort({
+            route: 'manifest_proxy_mode',
+            id: entry.id,
+          });
           res.status(200).json({
             ok: true,
             version: proxyStore.getVersion(),
             entries: proxyStore.getEntries(),
+            remoteSaved,
           });
         } catch (error) {
           res.status(404).json({
@@ -653,10 +700,15 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
           enabled: removed.enabled,
           version: proxyStore.getVersion(),
         });
+        const remoteSaved = await saveRemoteSnapshotBestEffort({
+          route: 'manifest_proxy_remove',
+          id: removed.id,
+        });
         res.status(200).json({
           ok: true,
           version: proxyStore.getVersion(),
           entries: proxyStore.getEntries(),
+          remoteSaved,
         });
       });
     },
@@ -681,14 +733,10 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
 
     await serialize(async () => {
       try {
-        const proxyStore = ctx.manifestProxy?.store;
-        const saved = await remote.save({
-          ...overrides.get(),
-          ...(proxyStore ? { manifestProxy: proxyStore.get() } : {}),
-        });
+        const saved = await saveRemoteSnapshot();
         logger.info('admin.provider_overrides_saved', {
           version: overrides.getVersion(),
-          manifestProxyVersion: proxyStore?.getVersion() ?? 0,
+          manifestProxyVersion: ctx.manifestProxy?.store?.getVersion() ?? 0,
           remoteVersion: saved.version,
         });
         res.status(200).json({

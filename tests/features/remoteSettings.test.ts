@@ -35,6 +35,20 @@ describe('Cloudflare remote settings', () => {
     );
   });
 
+  it('scopes requests to an instance settings key', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ settings: null }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RemoteSettingsClient({
+      endpoint: 'https://ingest.example.com',
+      key: 'provider_overrides:railway',
+    });
+    await client.load();
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://ingest.example.com/v1/settings?key=provider_overrides%3Arailway',
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
+
   it('returns null when no remote settings have been saved', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ settings: null })));
     const client = new RemoteSettingsClient({ endpoint: 'https://ingest.example.com' });

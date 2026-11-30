@@ -229,6 +229,7 @@ describe('provider admin gateway', () => {
     expect(authed.status).toBe(200);
     expect(authed.text).toContain('Provider admin');
     expect(authed.text).toContain('Process memory');
+    expect(authed.text).toContain('.credential .clear input[type="checkbox"]');
   });
 
   it('saves current overrides to Cloudflare when configured', async () => {

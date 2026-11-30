@@ -188,7 +188,9 @@ td.row-actions button:disabled { opacity: .45; cursor: not-allowed; }
 .login input { width: 100%; margin: 12px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: #0a121f; color: var(--text); font: inherit; }
 .login button { width: 100%; }
 .status { min-height: 20px; color: var(--muted); font-size: 12px; }
-.empty { color: var(--muted); }`;
+.empty { color: var(--muted); }
+.credential .clear { display: flex; align-items: center; gap: 8px; width: fit-content; margin-top: 6px; color: var(--muted); font-size: 12px; }
+.credential .clear input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; flex: none; accent-color: var(--accent); }`;
 }
 
 function pageShell(options: {
@@ -604,7 +606,9 @@ async function proxyAction(path, body) {
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
     renderProxy(data);
-    setStatus("Manifest proxy updated.");
+    setStatus(data.remoteSaved === false
+      ? "Manifest proxy updated locally; Cloudflare backup is not configured or failed."
+      : "Manifest proxy updated and saved to Cloudflare.");
   } catch (error) {
     setStatus("Manifest proxy update failed: " + (error && error.message ? error.message : String(error)));
   }
@@ -797,7 +801,7 @@ setInterval(load, 30000);`;
 </section>
 ${options.manifestProxyEnabled ? `<section class="section">
   <div class="section-head"><h2>Manifest proxy</h2><span class="muted" id="proxy-version"></span></div>
-  <p class="muted">Manifest mode proxies only playlists. Full mode also routes media segments through the configured Cloudflare segment Worker (requires SEGMENT_PROXY_BASE_URL).</p>
+  <p class="muted">Changes save to this instance's Cloudflare settings row automatically when backup is configured. Manifest mode proxies only playlists. Full mode also routes media segments through the configured Cloudflare segment Worker (requires SEGMENT_PROXY_BASE_URL).</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>URL prefix</th><th>Mode</th><th>Headers</th><th>State</th><th>Actions</th></tr></thead>
