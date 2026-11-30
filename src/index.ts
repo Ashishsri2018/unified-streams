@@ -15,7 +15,16 @@ import {
 import { ensureFleetDirs } from './core/fleetBootstrap.js';
 import { GatewayStreamCache } from './core/cache.js';
 import { createProviderOverridesStore, parseProviderOverrides } from './core/providerOverrides.js';
+import {
+  applyProviderCredentials,
+  createProviderCredentialsStore,
+  migrateLegacyProviderCredentials,
+} from './core/providerCredentials.js';
 import { createManifestProxyStore } from './core/manifestProxyConfig.js';
+import {
+  applyRuntimeConfigToEnv,
+  createRuntimeConfigStore,
+} from './core/runtimeConfig.js';
 import type { SegmentProxyRuntime } from './addon/manifestProxy.js';
 import { RemoteSettingsClient } from './core/remoteSettings.js';
 import { WorkerClient } from './core/workerClient.js';
@@ -117,9 +126,45 @@ async function startFleets(
 
 async function main(): Promise<void> {
   const env = loadAppEnv();
-  configureLoggerFromEnv(env);
   const startedAt = Date.now();
   ensureFleetDirs(env);
+
+  const credentialsStore = createProviderCredentialsStore({
+    dataDir: env.DATA_DIR,
+    onWarning: (message) => logger.warn('provider_credentials_invalid', { error: message }),
+  });
+  credentialsStore.load();
+  const seededCredentialFields = credentialsStore.seedFromEnv(env);
+  const legacyCredentialMigration = migrateLegacyProviderCredentials(credentialsStore, env);
+  applyProviderCredentials(env, credentialsStore.resolve(env).values);
+
+  const runtimeConfigStore = createRuntimeConfigStore({
+    dataDir: env.DATA_DIR,
+    onWarning: (message) => logger.warn('runtime_config_invalid', { error: message }),
+  });
+  runtimeConfigStore.load();
+  const seededRuntimeConfigFields = runtimeConfigStore.seedFromEnv(env);
+  applyRuntimeConfigToEnv(env, runtimeConfigStore.resolve(env));
+
+  configureLoggerFromEnv(env);
+
+  if (seededCredentialFields.length > 0) {
+    logger.info('provider_credentials.seeded', { fields: seededCredentialFields });
+  }
+  if (legacyCredentialMigration.migrated.length > 0) {
+    logger.info('provider_credentials.migrated_legacy', {
+      fields: legacyCredentialMigration.migrated,
+    });
+  }
+  if (legacyCredentialMigration.stripped.length > 0) {
+    logger.warn('provider_credentials.legacy_json_stripped', {
+      fields: legacyCredentialMigration.stripped,
+      message: 'Credentials in PROVIDER_SETTINGS_JSON/SCRAPER_SETTINGS_JSON are deprecated',
+    });
+  }
+  if (seededRuntimeConfigFields.length > 0) {
+    logger.info('runtime_config.seeded', { fields: seededRuntimeConfigFields });
+  }
 
   const uninstallConsoleGuard = installConsoleGuard({
     onSuppressed: (count) => logger.warn('console.suppressed', { count }),
@@ -131,6 +176,16 @@ async function main(): Promise<void> {
     dataDir: env.DATA_DIR,
     heapLimitMb: Math.round(v8.getHeapStatistics().heap_size_limit / (1024 * 1024)),
   });
+
+  const legacyTokenKeys = (['ADMIN_TOKEN', 'INTERNAL_TOKEN', 'MANIFEST_PROXY_SECRET'] as const).filter(
+    (key) => Boolean(env[key]),
+  );
+  if (!env.APP_SECRET && legacyTokenKeys.length > 0) {
+    logger.warn('config.legacy_tokens_in_use', {
+      keys: legacyTokenKeys,
+      message: 'Set APP_SECRET to derive admin, internal, and manifest tokens',
+    });
+  }
 
   process.on('unhandledRejection', (reason) => {
     logger.error('process.unhandled_rejection', reason);
@@ -257,6 +312,10 @@ async function main(): Promise<void> {
     getPolicyVersion: () => String(overridesStore.getVersion()),
     adminToken: env.ADMIN_TOKEN,
     overridesStore,
+    credentialsStore,
+    getCredentialStatus: () => credentialsStore.resolve(env).status,
+    runtimeConfigStore,
+    getRuntimeConfigStatus: () => runtimeConfigStore.resolve(env).status,
     remoteSettings,
     manifestProxy: {
       secret: manifestProxySecret,
@@ -276,7 +335,6 @@ async function main(): Promise<void> {
       circuitCooldownMs: env.CIRCUIT_COOLDOWN_MS,
     },
     gitCommit: env.GIT_COMMIT,
-    publicBaseUrl: env.PUBLIC_BASE_URL,
     hasTmdb: Boolean(env.TMDB_API_KEY),
     maxStreams: env.MAX_STREAMS,
     globalDeadlineMs: env.GLOBAL_DEADLINE_MS,

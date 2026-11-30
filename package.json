@@ -14,6 +14,7 @@
     "test:watch": "vitest",
     "test:feature": "vitest run tests/features",
     "policy:check": "node scripts/check-provider-policy.mjs",
+    "secret:derive": "node scripts/derive-secret.mjs",
     "check:icon": "node scripts/check-icon.mjs",
     "build": "tsc -p tsconfig.json && node scripts/copy-fleet-assets.mjs",
     "start": "sh docker-entrypoint.sh node dist/index.js",

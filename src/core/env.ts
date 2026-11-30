@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -19,33 +20,34 @@ const OptionalUrl = z.preprocess(
   z.string().url().optional(),
 );
 
+export const HttpsOriginSchema = z
+  .string()
+  .url()
+  .refine((raw) => {
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      return false;
+    }
+    return (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      url.pathname === '/' &&
+      !url.search &&
+      !url.hash
+    );
+  }, 'must be an https origin without path, query, fragment, or non-standard port');
+
 const OptionalHttpsOrigin = z.preprocess(
   (value) => {
     if (typeof value !== 'string') return value;
     const trimmed = value.trim();
     return trimmed ? trimmed.replace(/\/+$/, '') : undefined;
   },
-  z
-    .string()
-    .url()
-    .refine((raw) => {
-      let url: URL;
-      try {
-        url = new URL(raw);
-      } catch {
-        return false;
-      }
-      return (
-        url.protocol === 'https:' &&
-        !url.username &&
-        !url.password &&
-        !url.port &&
-        url.pathname === '/' &&
-        !url.search &&
-        !url.hash
-      );
-    }, 'must be an https origin without path, query, fragment, or non-standard port')
-    .optional(),
+  HttpsOriginSchema.optional(),
 );
 
 export const EnvSchema = z.object({
@@ -92,7 +94,7 @@ export const EnvSchema = z.object({
   SA7_INTERNAL_URL: z.string().default('http://127.0.0.1:7001'),
   NUVIO_INTERNAL_URL: z.string().default('http://127.0.0.1:7002'),
   VEGA_INTERNAL_URL: z.string().default('http://127.0.0.1:7003'),
-  PUBLIC_BASE_URL: z.string().optional(),
+  APP_SECRET: z.string().optional(),
   ADMIN_TOKEN: z.string().optional(),
   TMDB_API_KEY: z.string().optional(),
   PROVIDER_SETTINGS_JSON: z.string().optional(),
@@ -100,9 +102,10 @@ export const EnvSchema = z.object({
   FEBBOX_UI_COOKIE: z.string().optional(),
   GRAMCINEMA_TOKEN: z.string().optional(),
   KARTOONS_TOKEN: z.string().optional(),
-  COOKIES_FILE: z.string().optional(),
   GITHUB_TOKEN: z.string().optional(),
   INTERNAL_TOKEN: z.string().optional(),
+  CLOUDFLARE_WORKER_URL: OptionalHttpsOrigin,
+  CLOUDFLARE_TOKEN: z.string().optional(),
   CLOUDFLARE_LOG_ENDPOINT: z.string().optional(),
   CLOUDFLARE_LOG_TOKEN: z.string().optional(),
   CLOUDFLARE_SETTINGS_ENDPOINT: OptionalUrl,
@@ -116,6 +119,54 @@ export const EnvSchema = z.object({
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;
+export type AppSecretRole = 'admin' | 'internal' | 'manifest';
+
+/** Derive a role-scoped token so one APP_SECRET can replace three secrets. */
+export function deriveAppToken(appSecret: string, role: AppSecretRole): string {
+  return Buffer.from(
+    crypto.hkdfSync(
+      'sha256',
+      Buffer.from(appSecret.trim(), 'utf8'),
+      Buffer.from('unified-streams', 'utf8'),
+      Buffer.from(role, 'utf8'),
+      32,
+    ),
+  ).toString('hex');
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+export function applyDerivedSecrets(env: AppEnv): AppEnv {
+  const appSecret = nonEmpty(env.APP_SECRET);
+  if (appSecret) {
+    env.ADMIN_TOKEN = nonEmpty(env.ADMIN_TOKEN) ?? deriveAppToken(appSecret, 'admin');
+    env.INTERNAL_TOKEN = nonEmpty(env.INTERNAL_TOKEN) ?? deriveAppToken(appSecret, 'internal');
+    // Segment tokens leave the gateway, so require an explicit
+    // MANIFEST_PROXY_SECRET whenever segment rewriting is enabled.
+    if (!env.SEGMENT_PROXY_BASE_URL || nonEmpty(env.MANIFEST_PROXY_SECRET)) {
+      env.MANIFEST_PROXY_SECRET =
+        nonEmpty(env.MANIFEST_PROXY_SECRET) ?? deriveAppToken(appSecret, 'manifest');
+    }
+  }
+
+  const workerUrl = nonEmpty(env.CLOUDFLARE_WORKER_URL);
+  if (workerUrl) {
+    env.CLOUDFLARE_LOG_ENDPOINT =
+      nonEmpty(env.CLOUDFLARE_LOG_ENDPOINT) ?? `${workerUrl}/v1/logs`;
+    env.CLOUDFLARE_SETTINGS_ENDPOINT =
+      nonEmpty(env.CLOUDFLARE_SETTINGS_ENDPOINT) ?? workerUrl;
+  }
+  const cloudflareToken = nonEmpty(env.CLOUDFLARE_TOKEN);
+  if (cloudflareToken) {
+    env.CLOUDFLARE_LOG_TOKEN = nonEmpty(env.CLOUDFLARE_LOG_TOKEN) ?? cloudflareToken;
+    env.CLOUDFLARE_SETTINGS_TOKEN = nonEmpty(env.CLOUDFLARE_SETTINGS_TOKEN) ?? cloudflareToken;
+  }
+
+  return env;
+}
 
 export function parseDefaultsEnv(filePath: string): Record<string, string> {
   if (!fs.existsSync(filePath)) return {};
@@ -156,7 +207,7 @@ export function loadAppEnv(customEnv: NodeJS.ProcessEnv = process.env): AppEnv {
     }
   }
 
-  return EnvSchema.parse(merged);
+  return applyDerivedSecrets(EnvSchema.parse(merged));
 }
 
 export const WORKER_DEADLINE_MARGIN_MS = 1000;
@@ -190,48 +241,22 @@ export function normalizeGramCinemaToken(raw: string | undefined): string {
   return token;
 }
 
-function gramCinemaTokenFromSettings(raw: string | undefined): string {
-  if (!raw) return '';
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
-    const candidates: unknown[] = [];
-    const nuvio = parsed.nuvio;
-    if (nuvio && typeof nuvio === 'object' && !Array.isArray(nuvio)) {
-      const fjoral = (nuvio as Record<string, unknown>).fjoral;
-      if (fjoral && typeof fjoral === 'object' && !Array.isArray(fjoral)) {
-        candidates.push((fjoral as Record<string, unknown>).cinemaTvToken);
-      }
-    }
-    const fjoral = parsed.fjoral;
-    if (fjoral && typeof fjoral === 'object' && !Array.isArray(fjoral)) {
-      candidates.push((fjoral as Record<string, unknown>).cinemaTvToken);
-    }
-    for (const candidate of candidates) {
-      if (typeof candidate === 'string') {
-        const token = normalizeGramCinemaToken(candidate);
-        if (token) return token;
-      }
-    }
-  } catch {
-    // ignore malformed settings; the worker will report its own error
-  }
-  return '';
-}
-
 /**
  * The gateway needs the same GramCinema token as the Nuvio worker to refresh
- * expiring LinkerX CDN links. `GRAMCINEMA_TOKEN` wins over provider settings.
+ * expiring LinkerX CDN links. Legacy credentials inside settings JSON are
+ * migrated at startup and are not read here.
  */
-export function resolveGramCinemaToken(
-  env: Pick<AppEnv, 'GRAMCINEMA_TOKEN' | 'SCRAPER_SETTINGS_JSON' | 'PROVIDER_SETTINGS_JSON'>,
-): string {
-  const direct = normalizeGramCinemaToken(env.GRAMCINEMA_TOKEN);
-  if (direct) return direct;
-  return (
-    gramCinemaTokenFromSettings(env.SCRAPER_SETTINGS_JSON) ||
-    gramCinemaTokenFromSettings(env.PROVIDER_SETTINGS_JSON)
-  );
+export function resolveGramCinemaToken(env: Pick<AppEnv, 'GRAMCINEMA_TOKEN'>): string {
+  return normalizeGramCinemaToken(env.GRAMCINEMA_TOKEN);
+}
+
+function stripLegacyScraperCredentials(
+  settings: Record<string, Record<string, unknown>>,
+): void {
+  const fjoral = settings.fjoral;
+  if (fjoral && typeof fjoral === 'object' && !Array.isArray(fjoral)) {
+    delete (fjoral as Record<string, unknown>).cinemaTvToken;
+  }
 }
 
 export function deriveFleetEnv(
@@ -302,8 +327,7 @@ export function deriveFleetEnv(
     outEnv.TMDB_URL = env.TMDB_URL;
   }
   if (env.GITHUB_TOKEN) {
-    // Vega's in-worker updater fetches upstream heads itself; without the token
-    // it falls back to a content hash that never matches the scheduler's git SHA.
+    // Optional: raises GitHub API rate limits for the gateway and Vega updaters.
     outEnv.GITHUB_TOKEN = env.GITHUB_TOKEN;
   }
 
@@ -352,13 +376,17 @@ export function deriveFleetEnv(
         // ignore
       }
     }
+    stripLegacyScraperCredentials(scraperSettings);
     const gramCinemaToken = resolveGramCinemaToken(env);
     if (gramCinemaToken) {
+      const existingFjoral = scraperSettings.fjoral;
       scraperSettings.fjoral = {
         enable720p: true,
         enable1080p: true,
         enable2160p: true,
-        ...(scraperSettings.fjoral || {}),
+        ...(existingFjoral && typeof existingFjoral === 'object' && !Array.isArray(existingFjoral)
+          ? existingFjoral
+          : {}),
         cinemaTvToken: gramCinemaToken,
       };
     }
@@ -384,6 +412,15 @@ export function deriveFleetEnv(
     }
     if (!vegaSettings.kv || typeof vegaSettings.kv !== 'object' || Array.isArray(vegaSettings.kv)) {
       vegaSettings.kv = {};
+    }
+    delete vegaSettings.kv.febboxCookie;
+    const legacyKartoonsSession = vegaSettings.kv.kartoons_device_session;
+    if (
+      legacyKartoonsSession &&
+      typeof legacyKartoonsSession === 'object' &&
+      !Array.isArray(legacyKartoonsSession)
+    ) {
+      delete (legacyKartoonsSession as Record<string, unknown>).token;
     }
     if (env.FEBBOX_UI_COOKIE) {
       const cookie = env.FEBBOX_UI_COOKIE.trim();

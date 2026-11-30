@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { LoggerLike } from "../types.js";
 import { nativeFetch } from "../util/nativeFetch.js";
 
@@ -241,12 +240,4 @@ export class SourceClient {
       clearTimeout(timer);
     }
   }
-}
-
-export function computeBranchSnapshotSha(manifestBytes: Buffer, urlsBytes: Buffer): string {
-  const hash = createHash("sha256");
-  hash.update(manifestBytes);
-  hash.update(Buffer.from([0]));
-  hash.update(urlsBytes);
-  return `branch-${hash.digest("hex").slice(0, 16)}`;
 }

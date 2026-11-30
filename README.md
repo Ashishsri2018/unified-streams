@@ -61,10 +61,11 @@ Set these in the repository's Actions secrets. The CI pipeline verifies, builds,
 | `BEAMUP_REMOTE` | Yes, for Beamup | Git remote, `<user>@<host>:<deployment>/<app>`; the app name after `:` is converted to the dash-separated Dokku app name |
 | `RAILWAY_TOKEN` | Yes, for Railway | CLI token; the pipeline fails explicitly when it is missing |
 | `RAILWAY_SERVICE` | Optional | Defaults to `unified-streams` |
+| `APP_SECRET` | Yes, for runtime tokens | One root secret synced to both deployments; derives the admin, internal-worker, and manifest-signing tokens |
 | `CLOUDFLARE_API_TOKEN` | Only for the manual `deploy-cloudflare` workflow | Wrangler API token for both Workers |
-| `MANIFEST_PROXY_SECRET` | Only for the manual segment-proxy deploy job | Workflow aborts if empty; must match the gateway value |
+| `MANIFEST_PROXY_SECRET` | Only for the manual segment-proxy deploy job | Workflow aborts if empty; must match the gateway's explicit `MANIFEST_PROXY_SECRET` override |
 
-CI syncs only `INSTANCE_PROFILE`, `TMDB_API_KEY`, `FEBBOX_UI_COOKIE`, `GRAMCINEMA_TOKEN`, `KARTOONS_TOKEN`, `PUBLIC_BASE_URL` and `ADMIN_TOKEN` (Beamup) plus the same set minus `PUBLIC_BASE_URL` (Railway). **All other variables must be set directly on the platform** — CI deliberately does not overwrite per-instance changes.
+CI syncs only `INSTANCE_PROFILE` and `APP_SECRET` to both deployments — it deliberately does not overwrite per-instance changes. Provider credentials and runtime integrations can be set directly on the platform, or saved from `/admin` into their persistent stores.
 
 ### Runtime tokens and secrets (gateway / platform environment)
 
@@ -72,33 +73,37 @@ Nothing here is strictly required for the process to boot, but the first group i
 
 | Variable | Need | Purpose and behavior when unset |
 |---|---|---|
-| `TMDB_API_KEY` | Required for full metadata | TMDB lookups, IMDb→TMDB fallback, TVDB movie resolution and title search; without it these resolutions degrade/fail |
-| `GITHUB_TOKEN` | Strongly recommended | Authenticated upstream head checks for all three fleets; without it Vega's in-worker updater uses a content hash that never matches the scheduler SHA, causing repeated failed updates |
-| `INTERNAL_TOKEN` | Strongly recommended | Authenticates gateway → loopback worker calls (`x-internal-token`) and is the first fallback proxy secret; without it internal calls are unauthenticated |
-| `ADMIN_TOKEN` | Required for `/admin` | Long random value enables `/admin`, login and provider toggles; unset/empty keeps `/admin*` at 404 |
-| `MANIFEST_PROXY_SECRET` | Required for the manifest/proxy routes | 32+ random characters, **identical on every replica**; HMAC-signs manifest, segment and GramCinema tokens. Falls back to `INTERNAL_TOKEN`, then `ADMIN_TOKEN`, then a per-process random secret (proxy URLs stop working after restart) |
-| `PUBLIC_BASE_URL` | Optional (set in production) | Absolute public origin used when generating install/config URLs; read from env by the gateway |
-| `FEBBOX_UI_COOKIE` | Optional | Vega Showbox tier-2 auth; raw value or `ui=…`, forwarded as `PROVIDER_SETTINGS_JSON.kv.febboxCookie` |
-| `GRAMCINEMA_TOKEN` | Optional | Nuvio `fjoral` auth **and** `/proxy/gramcinema` link refresh; accepts raw token or `gc_session=`/`Bearer ` prefixes; falls back to the same token inside `SCRAPER_SETTINGS_JSON`/`PROVIDER_SETTINGS_JSON` |
-| `KARTOONS_TOKEN` | Optional | Vega Kartoons auth; `token=`/`Bearer ` prefixes are stripped, forwarded as `kv.kartoons_device_session.token` |
-| `PROVIDER_SETTINGS_JSON` | Optional | Raw JSON of extra fleet settings (`vega.kv`, `sa7`, etc.); legacy escape hatch, prefer the dedicated variables above |
-| `SCRAPER_SETTINGS_JSON` | Optional | Raw JSON of per-scraper settings for the Nuvio worker, merged with `fjoral` auth from `GRAMCINEMA_TOKEN` |
-| `COOKIES_FILE` | Optional (legacy) | Accepted by the config schema but currently not read by any runtime code; do not rely on it |
-| `CLOUDFLARE_LOG_ENDPOINT` | With Cloudflare logging | Full log endpoint (e.g. `https://<worker>/v1/logs`); only used when `LOG_SINK=cloudflare` |
-| `CLOUDFLARE_LOG_TOKEN` | With Cloudflare logging | Bearer token matching the ingest Worker's `AUTH_TOKEN` |
-| `CLOUDFLARE_SETTINGS_ENDPOINT` | Optional | Ingest Worker **base URL** (no `/v1` path) for D1-backed `/admin` settings; remote settings win at startup, local file is the fallback |
-| `CLOUDFLARE_SETTINGS_TOKEN` | With the settings endpoint | Bearer token matching the same ingest Worker `AUTH_TOKEN`; use a long random token distinct from `ADMIN_TOKEN` |
-| `SEGMENT_PROXY_BASE_URL` | Optional | HTTPS origin (no path, query, fragment, credentials or non-standard port) of the deployed segment Worker. Segment rewriting also requires an explicit `MANIFEST_PROXY_SECRET` |
+| `TMDB_API_KEY` | Required for full metadata | TMDB lookups, IMDb→TMDB fallback, TVDB movie resolution and title search; without it these resolutions degrade/fail. Also editable in `/admin` |
+| `GITHUB_TOKEN` | Optional | Raises GitHub API rate limits for gateway and Vega updater head checks. Without it both use unauthenticated requests and fail/retry together instead of installing mixed SHA/content snapshots |
+| `APP_SECRET` | Recommended | 32+ random characters; enables `/admin` and derives `ADMIN_TOKEN`, `INTERNAL_TOKEN`, and `MANIFEST_PROXY_SECRET` with HKDF. Print the derived admin login token with `APP_SECRET=... npm run secret:derive -- admin`. Rotating it logs out `/admin` and invalidates issued proxy URLs |
+| `ADMIN_TOKEN`, `INTERNAL_TOKEN`, `MANIFEST_PROXY_SECRET` | Legacy overrides | Explicit values still win over the derived tokens. Unset stale platform values when adopting `APP_SECRET`; keep an explicit `MANIFEST_PROXY_SECRET` only when enabling the segment proxy, or save it in `/admin` |
+| `FEBBOX_UI_COOKIE` | Optional | Vega Showbox tier-2 auth; raw value or `ui=…`, forwarded as `PROVIDER_SETTINGS_JSON.kv.febboxCookie`. Also editable in `/admin` |
+| `GRAMCINEMA_TOKEN` | Optional | Nuvio `fjoral` auth **and** `/proxy/gramcinema` link refresh; accepts raw token or `gc_session=`/`Bearer ` prefixes. Legacy `cinemaTvToken` values in settings JSON are migrated once. Also editable in `/admin` |
+| `KARTOONS_TOKEN` | Optional | Vega Kartoons auth; `token=`/`Bearer ` prefixes are stripped, forwarded as `kv.kartoons_device_session.token`. Also editable in `/admin` |
+| `PROVIDER_SETTINGS_JSON` | Optional | Raw JSON of non-credential fleet settings (`vega.kv`, `sa7`, etc.); credentials found here are migrated to the credential store once and stripped |
+| `SCRAPER_SETTINGS_JSON` | Optional | Raw JSON of per-scraper settings for the Nuvio worker, merged with `fjoral` auth from `GRAMCINEMA_TOKEN`; legacy `cinemaTvToken` values are migrated and stripped |
+| `CLOUDFLARE_WORKER_URL` | With Cloudflare logging or D1 settings | Ingest Worker **base URL** (no `/v1` path). Derives the log endpoint (`/v1/logs`) and the D1 settings endpoint; also editable in `/admin` |
+| `CLOUDFLARE_TOKEN` | With `CLOUDFLARE_WORKER_URL` | Single bearer token for both endpoints; must match the ingest Worker's `AUTH_TOKEN`. Also editable in `/admin` |
+| `CLOUDFLARE_LOG_ENDPOINT`, `CLOUDFLARE_LOG_TOKEN`, `CLOUDFLARE_SETTINGS_ENDPOINT`, `CLOUDFLARE_SETTINGS_TOKEN` | Legacy overrides | Explicit per-endpoint values still win unless Cloudflare is managed in `/admin`; the admin store then derives both endpoints from its URL/token |
+| `SEGMENT_PROXY_BASE_URL` | Optional | HTTPS origin (no path, query, fragment, credentials or non-standard port) of the deployed segment Worker. Segment rewriting also requires an explicit `MANIFEST_PROXY_SECRET`. Also editable in `/admin` |
 | `MANIFEST_PROXY_TOKEN_TTL_MS` | Optional | Manifest token lifetime; default `21600000` (6h), minimum `60000` |
-| `SEGMENT_PROXY_TOKEN_TTL_MS` | Optional | Segment token lifetime; default `3600000` (1h), minimum `60000` |
+| `SEGMENT_PROXY_TOKEN_TTL_MS` | Optional | Segment token lifetime; default `3600000` (1h), minimum `60000`. Also editable in `/admin` |
 | `TMDB_URL` | Optional | TMDB API base URL; default `https://api.themoviedb.org/3` |
 | `HTTP_TIMEOUT_MS` | Optional | Nuvio upstream HTTP timeout; default `20000` |
+
+### Provider credential store
+
+`TMDB_API_KEY`, `FEBBOX_UI_COOKIE`, `GRAMCINEMA_TOKEN`, and `KARTOONS_TOKEN` can be seeded from the environment and then edited from `/admin`. Saved values are written atomically to `DATA_DIR/provider-credentials.json` with `0600` permissions. Stored values win over the environment; clearing a field stores an explicit `null` that suppresses the environment fallback. Because seeding happens on first run, later environment changes are ignored while the file exists — rotate credentials through `/admin` or delete the file to re-seed. Workers read credentials at startup, so restart the gateway after saving. Keep `DATA_DIR` on a persistent volume — an ephemeral filesystem loses stored values and re-seeds from the environment on restart. Credentials found in legacy `PROVIDER_SETTINGS_JSON` / `SCRAPER_SETTINGS_JSON` are migrated into the store once at startup and then stripped; those variables are now read as non-credential settings only.
+
+### Admin-managed integrations
+
+`CLOUDFLARE_WORKER_URL`, `CLOUDFLARE_TOKEN`, `SEGMENT_PROXY_BASE_URL`, `SEGMENT_PROXY_TOKEN_TTL_MS`, and the optional `MANIFEST_PROXY_SECRET` override can be saved from `/admin`. Values are written atomically to `DATA_DIR/runtime-config.json` with `0600` permissions; stored values win over environment fallbacks, and clearing a field suppresses the fallback. Changes require a gateway restart because the logger, D1 client, and segment-proxy runtime are built at startup. Keep `DATA_DIR` persistent; once seeded, later environment changes are ignored until the file is deleted or edited in `/admin`. Once Cloudflare is managed here, the legacy per-endpoint environment variables are superseded. Cloudflare logging still requires `LOG_SINK=cloudflare`.
 
 ### Cloudflare Worker secrets
 
 | Worker | Secret | Purpose |
 |---|---|---|
-| `cloudflare/ingest-worker` | `AUTH_TOKEN` | Set with `wrangler secret put AUTH_TOKEN`; required or the Worker returns 503. Must match the gateway's `CLOUDFLARE_LOG_TOKEN` and/or `CLOUDFLARE_SETTINGS_TOKEN`. Bindings: D1 `DB` (`unified_streams_logs`) and optional R2 `LOG_BUCKET` |
+| `cloudflare/ingest-worker` | `AUTH_TOKEN` | Set with `wrangler secret put AUTH_TOKEN`; required or the Worker returns 503. Must match the gateway's `CLOUDFLARE_TOKEN`. Bindings: D1 `DB` (`unified_streams_logs`) and optional R2 `LOG_BUCKET` |
 | `cloudflare/segment-proxy` | `MANIFEST_PROXY_SECRET` | Set with `wrangler secret put` or the `deploy-cloudflare` workflow; must match the gateway's explicit `MANIFEST_PROXY_SECRET`; never put it in `vars` |
 
 Apply the D1 migrations once per environment (`0001_init.sql` for logs, `0002_settings.sql` for `/admin` settings); deploying the Worker alone does not create the tables.

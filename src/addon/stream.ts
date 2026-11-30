@@ -17,6 +17,14 @@ import type { WorkerSnapshot } from '../core/telemetry.js';
 import type { MetadataResolver } from '../core/metadata.js';
 import type { ForwardedMetadata } from '../core/contract.js';
 import type { ProviderOverridesStore } from '../core/providerOverrides.js';
+import type {
+  ProviderCredentialsStatus,
+  ProviderCredentialsStore,
+} from '../core/providerCredentials.js';
+import type {
+  RuntimeConfigStatus,
+  RuntimeConfigStore,
+} from '../core/runtimeConfig.js';
 import type { RemoteSettingsClient } from '../core/remoteSettings.js';
 
 export interface AdminRuntimeSettings {
@@ -48,6 +56,10 @@ export interface StreamHandlerContext {
   };
   adminToken?: string;
   overridesStore?: ProviderOverridesStore;
+  credentialsStore?: ProviderCredentialsStore;
+  getCredentialStatus?: () => ProviderCredentialsStatus;
+  runtimeConfigStore?: RuntimeConfigStore;
+  getRuntimeConfigStatus?: () => RuntimeConfigStatus;
   remoteSettings?: RemoteSettingsClient;
   adminSettings?: AdminRuntimeSettings;
   manifestProxy?: ManifestProxyRuntime;

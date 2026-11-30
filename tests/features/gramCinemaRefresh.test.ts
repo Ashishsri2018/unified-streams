@@ -125,31 +125,12 @@ describe('GramCinema refresh tokens and URLs', () => {
     expect(verifyGramCinemaRefreshToken(token, SECRET, 1_700_000_000_000)?.fileId).toBe(FILE_ID);
   });
 
-  it('normalizes tokens from env and provider settings', () => {
+  it('normalizes the dedicated GramCinema token only', () => {
     expect(normalizeGramCinemaToken('gc_session=abc')).toBe('abc');
     expect(normalizeGramCinemaToken('Bearer abc')).toBe('abc');
     expect(normalizeGramCinemaToken('  bearer   abc  ')).toBe('abc');
-    expect(
-      resolveGramCinemaToken({ GRAMCINEMA_TOKEN: 'gc_session=direct' }),
-    ).toBe('direct');
-    expect(
-      resolveGramCinemaToken({
-        SCRAPER_SETTINGS_JSON: JSON.stringify({ fjoral: { cinemaTvToken: 'gc_session=scraper' } }),
-      }),
-    ).toBe('scraper');
-    expect(
-      resolveGramCinemaToken({
-        PROVIDER_SETTINGS_JSON: JSON.stringify({
-          nuvio: { fjoral: { cinemaTvToken: 'Bearer provider' } },
-        }),
-      }),
-    ).toBe('provider');
-    expect(
-      resolveGramCinemaToken({
-        GRAMCINEMA_TOKEN: 'direct',
-        SCRAPER_SETTINGS_JSON: JSON.stringify({ fjoral: { cinemaTvToken: 'scraper' } }),
-      }),
-    ).toBe('direct');
+    expect(resolveGramCinemaToken({ GRAMCINEMA_TOKEN: 'gc_session=direct' })).toBe('direct');
+    expect(resolveGramCinemaToken({})).toBe('');
   });
 });
 

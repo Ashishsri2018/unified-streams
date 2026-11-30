@@ -37,7 +37,6 @@ import {
 } from "./loader.js";
 import type { ProviderRegistry } from "./registry.js";
 import {
-  computeBranchSnapshotSha,
   SourceClient,
   SourceHttpError,
 } from "./source.js";
@@ -54,9 +53,7 @@ type ModuleName =
 
 interface TargetSnapshot {
   sha: string;
-  fetchSha?: string | null;
   etagUpdate?: string | null;
-  prefetched?: { manifestBytes: Buffer; urlsBytes: Buffer };
 }
 
 interface SnapshotData {
@@ -525,21 +522,7 @@ export class Updater {
       this.logger.warn("provider_update_api_failed", {
         error: errorMessage(apiError),
       });
-      try {
-        const [manifestBytes, urlsBytes] = await Promise.all([
-          this.source.fetchFile(null, "manifest.json"),
-          this.source.fetchFile(null, "urls.json"),
-        ]);
-        return {
-          sha: computeBranchSnapshotSha(manifestBytes, urlsBytes),
-          fetchSha: null,
-          prefetched: { manifestBytes, urlsBytes },
-        };
-      } catch (fallbackError) {
-        throw new Error(
-          `head resolution failed (${errorMessage(apiError)}); branch fallback failed (${errorMessage(fallbackError)})`,
-        );
-      }
+      throw new Error(`head resolution failed (${errorMessage(apiError)})`);
     }
   }
 
@@ -625,12 +608,7 @@ export class Updater {
       this.config.updateConcurrency,
       async (entry) => {
         try {
-          const result = await this.retryProvider(
-            active,
-            entry,
-            target.sha,
-            target.fetchSha,
-          );
+          const result = await this.retryProvider(active, entry, target.sha);
           return {
             entry,
             bundle: result.bundle,
@@ -728,7 +706,6 @@ export class Updater {
     active: ProviderSnapshot,
     entry: UpstreamProviderEntry,
     targetSha: string,
-    fetchSha?: string | null,
   ): Promise<{ bundle: ProviderBundle; bytes: number }> {
     const staging = path.join(
       this.providerRoot,
@@ -737,10 +714,7 @@ export class Updater {
     await ensureDir(staging);
     let moved = false;
     try {
-      const { files, bytes } = await this.downloadProviderModules(
-        entry,
-        fetchSha === undefined ? targetSha : fetchSha,
-      );
+      const { files, bytes } = await this.downloadProviderModules(entry, targetSha);
       await this.writeModules(staging, files);
       await this.syncTree(staging);
 
@@ -818,11 +792,7 @@ export class Updater {
         data.entries,
         this.config.updateConcurrency,
         (entry) =>
-          this.stageProvider(
-            entry,
-            target.fetchSha === undefined ? target.sha : target.fetchSha,
-            staging,
-          ),
+          this.stageProvider(entry, target.sha, staging),
       );
       const successes = results.filter((result) => result.ok);
       const failed = results.filter((result) => !result.ok);
@@ -1043,11 +1013,11 @@ export class Updater {
 
   private async stageProvider(
     entry: UpstreamProviderEntry,
-    fetchSha: string | null,
+    sha: string,
     staging: string,
   ): Promise<ProviderWorkResult> {
     try {
-      const { files, bytes } = await this.downloadProviderModules(entry, fetchSha);
+      const { files, bytes } = await this.downloadProviderModules(entry, sha);
       const dir = path.join(staging, entry.value);
       await this.writeModules(dir, files);
       return { entry, ok: true, bytes };
@@ -1058,21 +1028,21 @@ export class Updater {
 
   private async downloadProviderModules(
     entry: UpstreamProviderEntry,
-    fetchSha: string | null,
+    sha: string,
   ): Promise<{ files: Map<ModuleName, Buffer>; bytes: number }> {
     const sourceDir = providerSourceDir(entry);
     const files = new Map<ModuleName, Buffer>();
     let bytes = 0;
 
     for (const moduleName of PROVIDER_MODULES.required) {
-      const content = await this.fetchModule(entry, fetchSha, sourceDir, moduleName, true);
+      const content = await this.fetchModule(entry, sha, sourceDir, moduleName, true);
       if (content) {
         files.set(moduleName, content);
         bytes += content.length;
       }
     }
     for (const moduleName of PROVIDER_MODULES.optional) {
-      const content = await this.fetchModule(entry, fetchSha, sourceDir, moduleName, false);
+      const content = await this.fetchModule(entry, sha, sourceDir, moduleName, false);
       if (content) {
         files.set(moduleName, content);
         bytes += content.length;
@@ -1083,7 +1053,7 @@ export class Updater {
 
   private async fetchModule(
     entry: UpstreamProviderEntry,
-    fetchSha: string | null,
+    sha: string,
     sourceDir: string,
     moduleName: ModuleName,
     required: boolean,
@@ -1091,7 +1061,7 @@ export class Updater {
     const relative = `dist/${sourceDir}/${moduleName}.js`;
     let content: Buffer;
     try {
-      content = await this.source.fetchFile(fetchSha, relative);
+      content = await this.source.fetchFile(sha, relative);
     } catch (error) {
       if (!required && isNotFound(error)) return null;
       if (required && isNotFound(error)) {
@@ -1122,17 +1092,10 @@ export class Updater {
   }
 
   private async fetchSnapshotData(target: TargetSnapshot): Promise<SnapshotData> {
-    let manifestBytes: Buffer;
-    let urlsBytes: Buffer;
-    if (target.prefetched) {
-      manifestBytes = target.prefetched.manifestBytes;
-      urlsBytes = target.prefetched.urlsBytes;
-    } else {
-      [manifestBytes, urlsBytes] = await Promise.all([
-        this.source.fetchFile(target.sha, "manifest.json"),
-        this.source.fetchFile(target.sha, "urls.json"),
-      ]);
-    }
+    const [manifestBytes, urlsBytes] = await Promise.all([
+      this.source.fetchFile(target.sha, "manifest.json"),
+      this.source.fetchFile(target.sha, "urls.json"),
+    ]);
     return {
       manifestBytes,
       urlsBytes,

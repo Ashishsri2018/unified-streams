@@ -73,6 +73,60 @@ describe('provider policy and concurrency', () => {
     expect(deriveFleetEnv(appEnv, 'vega', 7003).GITHUB_TOKEN).toBe('ghp_test_token_123');
   });
 
+  it('derives distinct role tokens from APP_SECRET', () => {
+    const appEnv = loadAppEnv({ APP_SECRET: 'test_app_secret_value_1234567890' });
+    expect(appEnv.ADMIN_TOKEN).toMatch(/^[0-9a-f]{64}$/);
+    expect(appEnv.INTERNAL_TOKEN).toMatch(/^[0-9a-f]{64}$/);
+    expect(appEnv.MANIFEST_PROXY_SECRET).toMatch(/^[0-9a-f]{64}$/);
+    expect(new Set([appEnv.ADMIN_TOKEN, appEnv.INTERNAL_TOKEN, appEnv.MANIFEST_PROXY_SECRET]).size).toBe(3);
+
+    const repeat = loadAppEnv({ APP_SECRET: 'test_app_secret_value_1234567890' });
+    expect(repeat.ADMIN_TOKEN).toBe(appEnv.ADMIN_TOKEN);
+
+    const sa7Env = deriveFleetEnv(appEnv, 'sa7', 7001);
+    expect(sa7Env.INTERNAL_TOKEN).toBe(appEnv.INTERNAL_TOKEN);
+  });
+
+  it('keeps explicit legacy tokens as APP_SECRET overrides', () => {
+    const appEnv = loadAppEnv({
+      APP_SECRET: 'test_app_secret_value_1234567890',
+      ADMIN_TOKEN: 'legacy-admin-token',
+      INTERNAL_TOKEN: 'legacy-internal-token',
+    });
+    expect(appEnv.ADMIN_TOKEN).toBe('legacy-admin-token');
+    expect(appEnv.INTERNAL_TOKEN).toBe('legacy-internal-token');
+    expect(appEnv.MANIFEST_PROXY_SECRET).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('requires an explicit manifest secret when segment proxying is enabled', () => {
+    const appEnv = loadAppEnv({
+      APP_SECRET: 'test_app_secret_value_1234567890',
+      SEGMENT_PROXY_BASE_URL: 'https://segments.example',
+    });
+    expect(appEnv.MANIFEST_PROXY_SECRET).toBeUndefined();
+  });
+
+  it('derives Cloudflare endpoints and tokens from one URL and token', () => {
+    const appEnv = loadAppEnv({
+      CLOUDFLARE_WORKER_URL: 'https://cf.example',
+      CLOUDFLARE_TOKEN: 'cf_test_token',
+    });
+    expect(appEnv.CLOUDFLARE_LOG_ENDPOINT).toBe('https://cf.example/v1/logs');
+    expect(appEnv.CLOUDFLARE_SETTINGS_ENDPOINT).toBe('https://cf.example');
+    expect(appEnv.CLOUDFLARE_LOG_TOKEN).toBe('cf_test_token');
+    expect(appEnv.CLOUDFLARE_SETTINGS_TOKEN).toBe('cf_test_token');
+
+    const overridden = loadAppEnv({
+      CLOUDFLARE_WORKER_URL: 'https://cf.example',
+      CLOUDFLARE_TOKEN: 'cf_test_token',
+      CLOUDFLARE_LOG_ENDPOINT: 'https://logs.example/custom',
+      CLOUDFLARE_SETTINGS_TOKEN: 'legacy-settings-token',
+    });
+    expect(overridden.CLOUDFLARE_LOG_ENDPOINT).toBe('https://logs.example/custom');
+    expect(overridden.CLOUDFLARE_LOG_TOKEN).toBe('cf_test_token');
+    expect(overridden.CLOUDFLARE_SETTINGS_TOKEN).toBe('legacy-settings-token');
+  });
+
   it('derives vega env with febboxCookie from FEBBOX_UI_COOKIE', () => {
     const appEnv = loadAppEnv({
       FEBBOX_UI_COOKIE: 'ui=test_jwt_cookie_token_123',
@@ -116,6 +170,33 @@ describe('provider policy and concurrency', () => {
     const vegaEnv3 = deriveFleetEnv(appEnv3, 'vega', 7003);
     const parsed3 = JSON.parse(vegaEnv3.PROVIDER_SETTINGS_JSON);
     expect(parsed3.kv.kartoons_device_session.token).toBe('test_kartoons_jwt_prefixed');
+  });
+
+  it('does not forward legacy credentials from provider or scraper settings JSON', () => {
+    const appEnv = loadAppEnv({
+      PROVIDER_SETTINGS_JSON: JSON.stringify({
+        vega: {
+          kv: {
+            febboxCookie: 'ui=legacy',
+            kartoons_device_session: { token: 'legacy', deviceId: 'd1' },
+          },
+        },
+        nuvio: { fjoral: { cinemaTvToken: 'legacy_provider' } },
+      }),
+      SCRAPER_SETTINGS_JSON: JSON.stringify({
+        fjoral: { cinemaTvToken: 'legacy_scraper', enable720p: false },
+      }),
+    });
+
+    const vegaEnv = deriveFleetEnv(appEnv, 'vega', 7003);
+    const vega = JSON.parse(vegaEnv.PROVIDER_SETTINGS_JSON);
+    expect(vega.kv.febboxCookie).toBeUndefined();
+    expect(vega.kv.kartoons_device_session).toEqual({ deviceId: 'd1' });
+
+    const nuvioEnv = deriveFleetEnv(appEnv, 'nuvio', 7002);
+    const nuvio = JSON.parse(nuvioEnv.SCRAPER_SETTINGS_JSON);
+    expect(nuvio.fjoral.cinemaTvToken).toBeUndefined();
+    expect(nuvio.fjoral.enable720p).toBe(false);
   });
 
   it('derives nuvio env with cinemaTvToken from GRAMCINEMA_TOKEN', () => {

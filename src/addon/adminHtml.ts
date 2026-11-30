@@ -1,4 +1,6 @@
 import type { AdminRuntimeSettings } from './stream.js';
+import type { ProviderCredentialsStatus } from '../core/providerCredentials.js';
+import type { RuntimeConfigStatus } from '../core/runtimeConfig.js';
 import { UI_CSS } from './ui/assets.js';
 
 export interface AdminPageOptions {
@@ -10,6 +12,8 @@ export interface AdminPageOptions {
   version: number;
   remoteBackupEnabled: boolean;
   manifestProxyEnabled?: boolean;
+  credentials?: ProviderCredentialsStatus;
+  integrations?: RuntimeConfigStatus;
 }
 
 export interface AdminLoginOptions {
@@ -107,7 +111,7 @@ export function renderAdminLoginPage(options: AdminLoginOptions): string {
     <img class="logo" src="${escapeHtml(options.logoUrl)}" alt="" />
     <div>
       <h1>Provider admin</h1>
-      <p class="subtitle">Enter the configured ADMIN_TOKEN to manage providers.</p>
+      <p class="subtitle">Enter the admin token to manage providers.</p>
     </div>
   </div>
 </header>
@@ -137,6 +141,87 @@ export function renderAdminPage(options: AdminPageOptions): string {
 </div>
 <p class="footer">Timeouts are deploy-time settings. Change and restart to apply.</p>`
     : '<p class="empty">Runtime settings unavailable.</p>';
+
+  const credentialLabels: Array<[string, string]> = [
+    ["tmdbApiKey", "TMDB API key"],
+    ["febboxUiCookie", "Febbox UI cookie"],
+    ["gramCinemaToken", "GramCinema token"],
+    ["kartoonsToken", "Kartoons token"],
+  ];
+  const credentialsHtml = options.credentials
+    ? `<section class="section" id="credentials-section">
+  <div class="section-head"><h2>Provider credentials</h2><span class="muted" id="credentials-version">store v${options.credentials.version}</span></div>
+  <p class="muted">Stored in <code>DATA_DIR/provider-credentials.json</code> with 0600 permissions. Stored values override environment values; clearing a field writes an explicit empty value. Restart the gateway to apply changes to workers.</p>
+  <div class="credentials">
+    ${credentialLabels
+      .map(([field, label]) => {
+        const status = options.credentials?.fields[field as keyof ProviderCredentialsStatus['fields']];
+        const sourceLabel = status?.configured
+          ? status.source === 'file'
+            ? 'stored'
+            : 'from env'
+          : status?.source === 'cleared'
+            ? 'cleared'
+            : 'not set';
+        return `<div class="credential">
+      <div class="credential-head"><span>${escapeHtml(label)}</span><span class="pill ${status?.configured ? 'on' : 'off'}" id="credential-${field}-state">${escapeHtml(sourceLabel)}</span></div>
+      <input id="credential-${field}" type="password" autocomplete="new-password" placeholder="Leave blank to keep current value" />
+      <label class="clear"><input id="credential-${field}-clear" type="checkbox" /> Clear (suppresses env fallback)</label>
+    </div>`;
+      })
+      .join('')}
+  </div>
+  <div class="search-bar">
+    <button type="button" id="credentials-save">Save credentials</button>
+    <span class="status" id="credentials-status"></span>
+  </div>
+</section>`
+    : '';
+
+  const integrationLabels: Array<[string, string, string]> = [
+    ["cloudflareWorkerUrl", "Cloudflare Worker URL", "url"],
+    ["cloudflareToken", "Cloudflare token", "password"],
+    ["segmentProxyBaseUrl", "Segment proxy URL", "url"],
+    ["segmentProxyTokenTtlMs", "Segment token TTL (ms)", "number"],
+    ["manifestProxySecret", "Manifest proxy secret", "password"],
+  ];
+  const integrationsHtml = options.integrations
+    ? `<section class="section" id="integrations-section">
+  <div class="section-head"><h2>Cloudflare &amp; segment proxy</h2><span class="muted" id="integrations-version">config v${options.integrations.version}</span></div>
+  <p class="muted">Stored in <code>DATA_DIR/runtime-config.json</code> with 0600 permissions. Stored values override environment fallbacks. Restart the gateway to apply. Cloudflare logging additionally requires <code>LOG_SINK=cloudflare</code>.</p>
+  <div class="credentials">
+    ${integrationLabels
+      .map(([field, label, inputType]) => {
+        const state = options.integrations?.fields[field as keyof RuntimeConfigStatus['fields']];
+        const sourceLabel = state?.configured
+          ? state.source === 'file'
+            ? inputType === 'number' && state.value !== undefined
+              ? `stored (${state.value} ms)`
+              : 'stored'
+            : inputType === 'number' && state.value !== undefined
+              ? `from env (${state.value} ms)`
+              : 'from env'
+          : state?.source === 'cleared'
+            ? 'cleared'
+            : 'not set';
+        const placeholder =
+          inputType === 'number' && state?.value !== undefined
+            ? `Current: ${state.value}`
+            : 'Leave blank to keep current value';
+        return `<div class="credential">
+      <div class="credential-head"><span>${escapeHtml(label)}</span><span class="pill ${state?.configured ? 'on' : 'off'}" id="integration-${field}-state">${escapeHtml(sourceLabel)}</span></div>
+      <input id="integration-${field}" type="${inputType}" autocomplete="${inputType === 'password' ? 'new-password' : 'off'}" placeholder="${escapeHtml(placeholder)}"${inputType === 'number' ? ' min="60000" step="1000"' : ''} />
+      <label class="clear"><input id="integration-${field}-clear" type="checkbox" /> ${inputType === 'number' ? 'Reset to default' : 'Clear (suppresses env fallback)'}</label>
+    </div>`;
+      })
+      .join('')}
+  </div>
+  <div class="search-bar">
+    <button type="button" id="integrations-save">Save integrations</button>
+    <span class="status" id="integrations-status"></span>
+  </div>
+</section>`
+    : '';
 
   const scripts = `const providerRows = document.getElementById("provider-rows");
 const statusLine = document.getElementById("status");
@@ -363,7 +448,7 @@ async function load() {
     renderMemory(health);
     setStatus("Loaded.");
   } catch (error) {
-    setStatus("Catalog request failed: " + (error && error.message ? error.message : String(error)), true);
+    setStatus("Catalog request failed: " + (error && error.message ? error.message : String(error)));
   }
 }
 
@@ -381,7 +466,7 @@ async function toggle(fleet, id, enabled) {
     setStatus("Updated " + id + ".");
     await load();
   } catch (error) {
-    setStatus("Update failed: " + (error && error.message ? error.message : String(error)), true);
+    setStatus("Update failed: " + (error && error.message ? error.message : String(error)));
   }
 }
 
@@ -403,7 +488,7 @@ async function saveToCloudflare() {
     if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
     setStatus("Saved to Cloudflare (remote v" + data.remoteVersion + ").");
   } catch (error) {
-    setStatus("Cloudflare save failed: " + (error && error.message ? error.message : String(error)), true);
+    setStatus("Cloudflare save failed: " + (error && error.message ? error.message : String(error)));
   } finally {
     if (button) button.disabled = false;
   }
@@ -474,7 +559,7 @@ async function proxyAction(path, body) {
     renderProxy(data);
     setStatus("Manifest proxy updated.");
   } catch (error) {
-    setStatus("Manifest proxy update failed: " + (error && error.message ? error.message : String(error)), true);
+    setStatus("Manifest proxy update failed: " + (error && error.message ? error.message : String(error)));
   }
 }
 
@@ -526,6 +611,164 @@ if (proxyAddButton) {
     proxyUserAgent.value = "";
   });
 }
+
+const credentialFields = ["tmdbApiKey", "febboxUiCookie", "gramCinemaToken", "kartoonsToken"];
+const credentialsSection = document.getElementById("credentials-section");
+const credentialsSave = document.getElementById("credentials-save");
+
+function renderCredentials(data) {
+  if (!data) return;
+  setText("credentials-version", data.version !== undefined ? "store v" + data.version : "");
+  const fields = data.fields || {};
+  for (const field of credentialFields) {
+    const state = fields[field] || { configured: false, source: "unset" };
+    const element = document.getElementById("credential-" + field + "-state");
+    if (!element) continue;
+    element.textContent = state.configured
+      ? (state.source === "file" ? "stored" : "from env")
+      : (state.source === "cleared" ? "cleared" : "not set");
+    element.className = "pill " + (state.configured ? "on" : "off");
+  }
+}
+
+async function loadCredentials() {
+  if (!credentialsSection) return;
+  try {
+    const response = await fetch("/admin/api/credentials", { cache: "no-store" });
+    if (response.status === 401) { window.location.href = "/admin"; return; }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
+    renderCredentials(data);
+  } catch (error) {
+    setText("credentials-status", "Credential status failed: " + (error && error.message ? error.message : String(error)));
+  }
+}
+
+if (credentialsSave) {
+  credentialsSave.addEventListener("click", async () => {
+    const payload = {};
+    for (const field of credentialFields) {
+      const input = document.getElementById("credential-" + field);
+      const clear = document.getElementById("credential-" + field + "-clear");
+      if (clear && clear.checked) { payload[field] = null; continue; }
+      const value = input && input.value ? input.value.trim() : "";
+      if (value) payload[field] = value;
+    }
+    if (Object.keys(payload).length === 0) {
+      setText("credentials-status", "Enter a value or check Clear for at least one field.");
+      return;
+    }
+    credentialsSave.disabled = true;
+    try {
+      const response = await fetch("/admin/api/credentials", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (response.status === 401) { window.location.href = "/admin"; return; }
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
+      renderCredentials({ version: data.version, fields: data.fields });
+      for (const field of credentialFields) {
+        const input = document.getElementById("credential-" + field);
+        const clear = document.getElementById("credential-" + field + "-clear");
+        if (input) input.value = "";
+        if (clear) clear.checked = false;
+      }
+      setText("credentials-status", "Saved. Restart the gateway to apply.");
+    } catch (error) {
+      setText("credentials-status", "Save failed: " + (error && error.message ? error.message : String(error)));
+    } finally {
+      credentialsSave.disabled = false;
+    }
+  });
+}
+
+loadCredentials();
+
+const integrationFields = [
+  "cloudflareWorkerUrl",
+  "cloudflareToken",
+  "segmentProxyBaseUrl",
+  "segmentProxyTokenTtlMs",
+  "manifestProxySecret"
+];
+const integrationsSection = document.getElementById("integrations-section");
+const integrationsSave = document.getElementById("integrations-save");
+
+function renderIntegrations(data) {
+  if (!data) return;
+  setText("integrations-version", data.version !== undefined ? "config v" + data.version : "");
+  const fields = data.fields || {};
+  for (const field of integrationFields) {
+    const state = fields[field] || { configured: false, source: "unset" };
+    const element = document.getElementById("integration-" + field + "-state");
+    if (!element) continue;
+    let label = state.configured
+      ? (state.source === "file" ? "stored" : "from env")
+      : (state.source === "cleared" ? "cleared" : "not set");
+    if (field === "segmentProxyTokenTtlMs" && state.value !== undefined) {
+      label = (state.source === "file" ? "stored" : "from env") + " (" + state.value + " ms)";
+    }
+    element.textContent = label;
+    element.className = "pill " + (state.configured ? "on" : "off");
+  }
+}
+
+async function loadIntegrations() {
+  if (!integrationsSection) return;
+  try {
+    const response = await fetch("/admin/api/integrations", { cache: "no-store" });
+    if (response.status === 401) { window.location.href = "/admin"; return; }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
+    renderIntegrations(data);
+  } catch (error) {
+    setText("integrations-status", "Integration status failed: " + (error && error.message ? error.message : String(error)));
+  }
+}
+
+if (integrationsSave) {
+  integrationsSave.addEventListener("click", async () => {
+    const payload = {};
+    for (const field of integrationFields) {
+      const input = document.getElementById("integration-" + field);
+      const clear = document.getElementById("integration-" + field + "-clear");
+      if (clear && clear.checked) { payload[field] = null; continue; }
+      const value = input && input.value ? input.value.trim() : "";
+      if (value) payload[field] = value;
+    }
+    if (Object.keys(payload).length === 0) {
+      setText("integrations-status", "Enter a value or check Clear for at least one field.");
+      return;
+    }
+    integrationsSave.disabled = true;
+    try {
+      const response = await fetch("/admin/api/integrations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (response.status === 401) { window.location.href = "/admin"; return; }
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
+      renderIntegrations({ version: data.version, fields: data.fields });
+      for (const field of integrationFields) {
+        const input = document.getElementById("integration-" + field);
+        const clear = document.getElementById("integration-" + field + "-clear");
+        if (input) input.value = "";
+        if (clear) clear.checked = false;
+      }
+      setText("integrations-status", "Saved. Restart the gateway to apply.");
+    } catch (error) {
+      setText("integrations-status", "Save failed: " + (error && error.message ? error.message : String(error)));
+    } finally {
+      integrationsSave.disabled = false;
+    }
+  });
+}
+
+loadIntegrations();
 
 loadProxy();
 
@@ -594,6 +837,8 @@ ${options.manifestProxyEnabled ? `<section class="section">
     <button type="button" id="proxy-add">Add</button>
   </div>
 </section>` : ''}
+${credentialsHtml}
+${integrationsHtml}
 <section class="section">
   <div class="section-head"><h2>Runtime settings</h2><span class="muted">read-only</span></div>
   ${settingsHtml}

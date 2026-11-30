@@ -33,7 +33,6 @@ export interface AppConfig {
   includeMagnets: boolean;
   proxyEnabled: boolean;
   proxySecret: string | null;
-  publicBaseUrl: string | null;
   settingsFile: string;
   providerSettingsJson: string | null;
   logLevel: LogLevel;
@@ -119,7 +118,6 @@ const schema = z.object({
   INCLUDE_MAGNETS: envBool(false),
   PROXY_ENABLED: envBool(false),
   PROXY_SECRET: optionalString,
-  PUBLIC_BASE_URL: optionalString,
   SETTINGS_FILE: optionalString,
   PROVIDER_SETTINGS_JSON: optionalString,
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
@@ -157,17 +155,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (value.PROXY_ENABLED && !value.PROXY_SECRET) {
     throw new ConfigError("PROXY_SECRET is required when PROXY_ENABLED=true");
-  }
-  if (value.PUBLIC_BASE_URL) {
-    let url: URL;
-    try {
-      url = new URL(value.PUBLIC_BASE_URL);
-    } catch {
-      throw new ConfigError("PUBLIC_BASE_URL must be a valid absolute URL");
-    }
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      throw new ConfigError("PUBLIC_BASE_URL must use http or https");
-    }
   }
   if (value.SETTLE_MS > value.GLOBAL_DEADLINE_MS) {
     throw new ConfigError("SETTLE_MS must be <= GLOBAL_DEADLINE_MS");
@@ -211,7 +198,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     includeMagnets: value.INCLUDE_MAGNETS,
     proxyEnabled: value.PROXY_ENABLED,
     proxySecret: value.PROXY_SECRET,
-    publicBaseUrl: value.PUBLIC_BASE_URL ? value.PUBLIC_BASE_URL.replace(/\/+$/, "") : null,
     settingsFile: path.resolve(
       value.SETTINGS_FILE ?? path.join(value.DATA_DIR, "provider-settings.json"),
     ),

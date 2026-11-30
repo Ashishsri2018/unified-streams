@@ -13,6 +13,14 @@ import {
   type ProviderOverridesStore,
 } from '../../src/core/providerOverrides.js';
 import {
+  createProviderCredentialsStore,
+  type ProviderCredentialsStore,
+} from '../../src/core/providerCredentials.js';
+import {
+  createRuntimeConfigStore,
+  type RuntimeConfigStore,
+} from '../../src/core/runtimeConfig.js';
+import {
   isProviderEnabledWithOverrides,
   isProviderLocked,
 } from '../../src/core/policy.js';
@@ -138,7 +146,12 @@ describe('provider admin gateway', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  function makeApp(adminToken?: string, remoteSettings?: RemoteSettingsClient) {
+  function makeApp(
+    adminToken?: string,
+    remoteSettings?: RemoteSettingsClient,
+    credentialsStore?: ProviderCredentialsStore,
+    runtimeConfigStore?: RuntimeConfigStore,
+  ) {
     const ctx: StreamHandlerContext = {
       cache: new GatewayStreamCache(),
       workers: workers as unknown as Record<'sa7' | 'nuvio' | 'vega', WorkerClient>,
@@ -150,6 +163,31 @@ describe('provider admin gateway', () => {
       workerTimeoutMs: 10000,
       ...(adminToken ? { adminToken, overridesStore: store } : {}),
       ...(remoteSettings ? { remoteSettings } : {}),
+      ...(credentialsStore
+        ? {
+            credentialsStore,
+            getCredentialStatus: () =>
+              credentialsStore.resolve({
+                TMDB_API_KEY: undefined,
+                FEBBOX_UI_COOKIE: undefined,
+                GRAMCINEMA_TOKEN: undefined,
+                KARTOONS_TOKEN: undefined,
+              }).status,
+          }
+        : {}),
+      ...(runtimeConfigStore
+        ? {
+            runtimeConfigStore,
+            getRuntimeConfigStatus: () =>
+              runtimeConfigStore.resolve({
+                CLOUDFLARE_WORKER_URL: undefined,
+                CLOUDFLARE_TOKEN: undefined,
+                SEGMENT_PROXY_BASE_URL: undefined,
+                SEGMENT_PROXY_TOKEN_TTL_MS: 3_600_000,
+                MANIFEST_PROXY_SECRET: undefined,
+              }).status,
+          }
+        : {}),
       adminSettings: {
         instanceProfile: 'generic',
         backendTimeoutMs: 12000,
@@ -270,6 +308,166 @@ describe('provider admin gateway', () => {
     expect(reset.status).toBe(200);
     expect(store.getFleet('sa7')).toEqual({});
     expect(store.getVersion()).toBe(2);
+  });
+
+  it('stores provider credentials without echoing values', async () => {
+    const credentialDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-credentials-'));
+    try {
+      const credentialsStore = createProviderCredentialsStore({ dataDir: credentialDir });
+      credentialsStore.load();
+      const app = makeApp('secret-token', undefined, credentialsStore);
+      const login = await request(app)
+        .post('/admin/login')
+        .type('form')
+        .send({ token: 'secret-token' });
+      const cookie = login.headers['set-cookie']?.[0] ?? '';
+
+      const page = await request(app).get('/admin').set('Cookie', cookie);
+      expect(page.status).toBe(200);
+      expect(page.text).toContain('Provider credentials');
+      expect(page.text).toContain('credential-tmdbApiKey');
+
+      const loaded = await request(app).get('/admin/api/credentials').set('Cookie', cookie);
+      expect(loaded.status).toBe(200);
+      expect(loaded.body.fields.tmdbApiKey).toEqual({ configured: false, source: 'unset' });
+
+      const saved = await request(app)
+        .post('/admin/api/credentials')
+        .set('Cookie', cookie)
+        .send({ tmdbApiKey: 'tmdb-secret-value', kartoonsToken: null });
+      expect(saved.status).toBe(200);
+      expect(saved.body.ok).toBe(true);
+      expect(saved.body.restartRequired).toBe(true);
+      expect(saved.body.fields.tmdbApiKey).toEqual({ configured: true, source: 'file' });
+      expect(saved.body.fields.kartoonsToken).toEqual({ configured: false, source: 'cleared' });
+      expect(JSON.stringify(saved.body)).not.toContain('tmdb-secret-value');
+
+      const status = await request(app).get('/admin/api/credentials').set('Cookie', cookie);
+      expect(status.status).toBe(200);
+      expect(status.body.version).toBe(1);
+      expect(JSON.stringify(status.body)).not.toContain('tmdb-secret-value');
+
+      const persisted = JSON.parse(
+        fs.readFileSync(path.join(credentialDir, 'provider-credentials.json'), 'utf8'),
+      );
+      expect(persisted.tmdbApiKey).toBe('tmdb-secret-value');
+      expect(persisted.kartoonsToken).toBeNull();
+
+      const invalid = await request(app)
+        .post('/admin/api/credentials')
+        .set('Cookie', cookie)
+        .send({ tmdbApiKey: 'line\nbreak' });
+      expect(invalid.status).toBe(400);
+
+      const empty = await request(app)
+        .post('/admin/api/credentials')
+        .set('Cookie', cookie)
+        .send({});
+      expect(empty.status).toBe(400);
+
+      const crossOrigin = await request(app)
+        .post('/admin/api/credentials')
+        .set('Cookie', cookie)
+        .set('Origin', 'https://evil.example')
+        .send({ febboxUiCookie: 'ui=evil' });
+      expect(crossOrigin.status).toBe(403);
+    } finally {
+      fs.rmSync(credentialDir, { recursive: true, force: true });
+    }
+  });
+
+
+  it('stores Cloudflare and segment config without echoing secrets', async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-runtime-config-'));
+    try {
+      const runtimeConfigStore = createRuntimeConfigStore({ dataDir: configDir });
+      runtimeConfigStore.load();
+      const app = makeApp('secret-token', undefined, undefined, runtimeConfigStore);
+      const login = await request(app)
+        .post('/admin/login')
+        .type('form')
+        .send({ token: 'secret-token' });
+      const cookie = login.headers['set-cookie']?.[0] ?? '';
+
+      const page = await request(app).get('/admin').set('Cookie', cookie);
+      expect(page.status).toBe(200);
+      expect(page.text).toContain('Cloudflare');
+      expect(page.text).toContain('integration-cloudflareWorkerUrl');
+
+      const loaded = await request(app).get('/admin/api/integrations').set('Cookie', cookie);
+      expect(loaded.status).toBe(200);
+      expect(loaded.body.fields.cloudflareToken).toEqual({
+        configured: false,
+        source: 'unset',
+      });
+      expect(loaded.body.fields.segmentProxyTokenTtlMs).toMatchObject({
+        configured: true,
+        source: 'env',
+        value: 3_600_000,
+      });
+
+      const saved = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({
+          cloudflareWorkerUrl: 'https://cf.example',
+          cloudflareToken: 'cf-secret-token',
+          segmentProxyBaseUrl: 'https://segments.example',
+          manifestProxySecret: 'manifest-secret-value',
+          segmentProxyTokenTtlMs: '120000',
+        });
+      expect(saved.status).toBe(200);
+      expect(saved.body.ok).toBe(true);
+      expect(saved.body.restartRequired).toBe(true);
+      expect(saved.body.fields.cloudflareWorkerUrl).toEqual({
+        configured: true,
+        source: 'file',
+      });
+      expect(saved.body.fields.segmentProxyTokenTtlMs).toEqual({
+        configured: true,
+        source: 'file',
+        value: 120000,
+      });
+      expect(JSON.stringify(saved.body)).not.toContain('cf-secret-token');
+      expect(JSON.stringify(saved.body)).not.toContain('manifest-secret-value');
+
+      const persisted = JSON.parse(
+        fs.readFileSync(path.join(configDir, 'runtime-config.json'), 'utf8'),
+      );
+      expect(persisted.cloudflareToken).toBe('cf-secret-token');
+      expect(persisted.manifestProxySecret).toBe('manifest-secret-value');
+      expect(persisted.segmentProxyTokenTtlMs).toBe(120000);
+      expect(fs.statSync(path.join(configDir, 'runtime-config.json')).mode & 0o777).toBe(
+        0o600,
+      );
+
+      const invalidUrl = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ cloudflareWorkerUrl: 'http://insecure.example' });
+      expect(invalidUrl.status).toBe(400);
+
+      const invalidTtl = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ segmentProxyTokenTtlMs: '1000' });
+      expect(invalidTtl.status).toBe(400);
+
+      const empty = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({});
+      expect(empty.status).toBe(400);
+
+      const crossOrigin = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .set('Origin', 'https://evil.example')
+        .send({ cloudflareToken: 'cf-evil' });
+      expect(crossOrigin.status).toBe(403);
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+    }
   });
 
   it('rejects cross-origin toggles', async () => {

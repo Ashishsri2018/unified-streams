@@ -8,6 +8,15 @@ import {
 } from '../core/providerPolicy.js';
 import { FLEETS, type FleetName } from '../core/providerOverrides.js';
 import { MANIFEST_PROXY_MODES } from '../core/manifestProxyConfig.js';
+import {
+  ProviderCredentialsPatchSchema,
+  type ProviderCredentialsStatus,
+} from '../core/providerCredentials.js';
+import {
+  DEFAULT_SEGMENT_PROXY_TOKEN_TTL_MS,
+  RuntimeConfigPatchSchema,
+  type RuntimeConfigStatus,
+} from '../core/runtimeConfig.js';
 import type { ProviderCatalogResponse } from '../core/contract.js';
 import type { StreamHandlerContext } from './stream.js';
 import { getPublicBaseUrl } from './configure.js';
@@ -88,7 +97,32 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
     throw new Error('admin router requires token and overrides store');
   }
   const overrides = store;
+  const credentialsStore = ctx.credentialsStore;
+  const runtimeConfigStore = ctx.runtimeConfigStore;
   const policy = loadProviderPolicy();
+
+  function currentCredentialStatus(): ProviderCredentialsStatus | undefined {
+    if (!credentialsStore) return undefined;
+    if (ctx.getCredentialStatus) return ctx.getCredentialStatus();
+    return credentialsStore.resolve({
+      TMDB_API_KEY: undefined,
+      FEBBOX_UI_COOKIE: undefined,
+      GRAMCINEMA_TOKEN: undefined,
+      KARTOONS_TOKEN: undefined,
+    }).status;
+  }
+
+  function currentRuntimeConfigStatus(): RuntimeConfigStatus | undefined {
+    if (!runtimeConfigStore) return undefined;
+    if (ctx.getRuntimeConfigStatus) return ctx.getRuntimeConfigStatus();
+    return runtimeConfigStore.resolve({
+      CLOUDFLARE_WORKER_URL: undefined,
+      CLOUDFLARE_TOKEN: undefined,
+      SEGMENT_PROXY_BASE_URL: undefined,
+      SEGMENT_PROXY_TOKEN_TTL_MS: DEFAULT_SEGMENT_PROXY_TOKEN_TTL_MS,
+      MANIFEST_PROXY_SECRET: undefined,
+    }).status;
+  }
 
   let toggleQueue: Promise<unknown> = Promise.resolve();
   function serialize<T>(task: () => Promise<T>): Promise<T> {
@@ -192,6 +226,8 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
         version: overrides.getVersion(),
         remoteBackupEnabled: Boolean(ctx.remoteSettings?.isConfigured()),
         manifestProxyEnabled: Boolean(ctx.manifestProxy?.store),
+        ...(credentialsStore ? { credentials: currentCredentialStatus() } : {}),
+        ...(runtimeConfigStore ? { integrations: currentRuntimeConfigStatus() } : {}),
       }),
     );
   });
@@ -202,6 +238,119 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : String(error) });
     }
+  });
+
+  router.get('/api/credentials', (_req, res) => {
+    const status = currentCredentialStatus();
+    if (!status) {
+      res.status(503).json({ error: 'provider credential store is not configured' });
+      return;
+    }
+    res.status(200).json(status);
+  });
+
+  router.post('/api/credentials', express.json({ limit: '16kb' }), async (req, res) => {
+    if (!sameOrigin(req)) {
+      logger.warn('admin.origin_rejected', {
+        origin: req.header('origin')?.slice(0, 200),
+        host: req.header('host'),
+        forwardedHost: req.header('x-forwarded-host'),
+        route: 'credentials',
+      });
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    if (!credentialsStore) {
+      res.status(503).json({ error: 'provider credential store is not configured' });
+      return;
+    }
+    const parsed = ProviderCredentialsPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid provider credentials' });
+      return;
+    }
+    const changed = Object.keys(parsed.data);
+    if (changed.length === 0) {
+      res.status(400).json({ error: 'No credential fields supplied' });
+      return;
+    }
+
+    await serialize(async () => {
+      try {
+        credentialsStore.update(parsed.data);
+        ctx.cache.clear();
+        const status = currentCredentialStatus();
+        logger.info('admin.provider_credentials_updated', {
+          fields: changed,
+          version: status?.version ?? credentialsStore.get().version,
+        });
+        res.status(200).json({
+          ok: true,
+          version: status?.version ?? credentialsStore.get().version,
+          restartRequired: true,
+          ...(status ? { fields: status.fields } : {}),
+        });
+      } catch (error) {
+        logger.error('admin.provider_credentials_failed', error);
+        res.status(500).json({ ok: false, error: 'Failed to save provider credentials' });
+      }
+    });
+  });
+
+  router.get('/api/integrations', (_req, res) => {
+    const status = currentRuntimeConfigStatus();
+    if (!status) {
+      res.status(503).json({ error: 'runtime config store is not configured' });
+      return;
+    }
+    res.status(200).json(status);
+  });
+
+  router.post('/api/integrations', express.json({ limit: '16kb' }), async (req, res) => {
+    if (!sameOrigin(req)) {
+      logger.warn('admin.origin_rejected', {
+        origin: req.header('origin')?.slice(0, 200),
+        host: req.header('host'),
+        forwardedHost: req.header('x-forwarded-host'),
+        route: 'integrations',
+      });
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    if (!runtimeConfigStore) {
+      res.status(503).json({ error: 'runtime config store is not configured' });
+      return;
+    }
+    const parsed = RuntimeConfigPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid runtime config' });
+      return;
+    }
+    const changed = Object.keys(parsed.data);
+    if (changed.length === 0) {
+      res.status(400).json({ error: 'No runtime config fields supplied' });
+      return;
+    }
+
+    await serialize(async () => {
+      try {
+        runtimeConfigStore.update(parsed.data);
+        const status = currentRuntimeConfigStatus();
+        logger.info('admin.runtime_config_updated', {
+          fields: changed,
+          version: status?.version ?? runtimeConfigStore.get().version,
+        });
+        res.status(200).json({
+          ok: true,
+          version: status?.version ?? runtimeConfigStore.get().version,
+          restartRequired: true,
+          ...(status ? { fields: status.fields } : {}),
+        });
+      } catch (error) {
+        logger.error('admin.runtime_config_failed', error);
+        res.status(500).json({ ok: false, error: 'Failed to save runtime config' });
+      }
+    });
   });
 
   router.post(
