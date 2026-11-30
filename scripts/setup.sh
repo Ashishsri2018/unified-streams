@@ -10,12 +10,15 @@
 #   bash scripts/setup.sh --repo OWNER/NAME
 #   bash scripts/setup.sh --force         # offer to overwrite existing secrets
 #   bash scripts/setup.sh --from-env      # non-interactive, read VALUES from env
+#   bash scripts/setup.sh --keep-urls     # keep existing Worker URL secrets
 #
 # Existing secrets are skipped unless --force is passed. Values entered at the
 # prompt are never echoed. Nothing is written to disk. When APP_SECRET is set
 # in this run, the derived admin `/admin` login token is printed at the end.
 # After setup, an interactive run offers to deploy Cloudflare and the app; the
-# Worker URLs are read back from the deploy logs and saved automatically.
+# Worker URLs are read back from the deploy logs and refreshed, because a stale
+# or malformed URL can stop the app at startup. Pass --keep-urls to keep them
+# (for example, when fronting the Worker with a custom domain).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -26,9 +29,10 @@ FORCE=0
 FROM_ENV=0
 DEPLOY_CLOUDFLARE=0
 SECRETS_ONLY=0
+KEEP_URLS=0
 
 usage() {
-  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^set -euo/{/^set -euo/d;p;}' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -40,6 +44,7 @@ while [ $# -gt 0 ]; do
     --from-env) FROM_ENV=1; shift ;;
     --secrets-only) SECRETS_ONLY=1; shift ;;
     --deploy-cloudflare) DEPLOY_CLOUDFLARE=1; shift ;;
+    --keep-urls) KEEP_URLS=1; shift ;;
     -h|--help) usage 0 ;;
     *) echo "Unknown argument: $1" >&2; usage 1 ;;
   esac
@@ -331,8 +336,8 @@ save_worker_url() {
     warn "could not read the $label URL from the deploy log; set $name manually"
     return 0
   fi
-  if secret_is_set "$name" && [ "$FORCE" -eq 0 ]; then
-    say "- $name: already set (detected $url; use --force to update)"
+  if secret_is_set "$name" && [ "$KEEP_URLS" -eq 1 ]; then
+    say "- $name: already set (kept; detected $url)"
     return 0
   fi
   set_secret "$name" "$url"

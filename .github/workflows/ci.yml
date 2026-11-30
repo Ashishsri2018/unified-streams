@@ -109,6 +109,17 @@ jobs:
           # commands address the deployed app with a dash-separated name.
           APP="${BEAMUP_REMOTE#*:}"
           APP="${APP//\//-}"
+          # The app validates these as https origins at startup. Fail before
+          # touching Dokku so a malformed secret cannot crash the deployment.
+          for name in CLOUDFLARE_WORKER_URL SEGMENT_PROXY_BASE_URL; do
+            value="${!name:-}"
+            value="$(printf '%s' "$value" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            [ -n "$value" ] || continue
+            if ! printf '%s' "$value" | grep -Eq "^https://[A-Za-z0-9.-]+/?$"; then
+              echo "::error::$name must be an https origin without control characters, path, query, or fragment. Re-run 'npm run setup -- --force'."
+              exit 1
+            fi
+          done
           CONFIG_PAIRS=()
           # Selects config/instances/beamup.env. Secrets set in GitHub are
           # pushed here so a fresh deployment is configured from one place.
@@ -199,6 +210,18 @@ jobs:
             echo "::error::RAILWAY_TOKEN secret is not set in GitHub repository secrets."
             exit 1
           fi
+
+          # The app validates these as https origins at startup. Fail before
+          # touching Railway so a malformed secret cannot crash the deployment.
+          for name in CLOUDFLARE_WORKER_URL SEGMENT_PROXY_BASE_URL; do
+            value="${!name:-}"
+            value="$(printf '%s' "$value" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            [ -n "$value" ] || continue
+            if ! printf '%s' "$value" | grep -Eq "^https://[A-Za-z0-9.-]+/?$"; then
+              echo "::error::$name must be an https origin without control characters, path, query, or fragment. Re-run 'npm run setup -- --force'."
+              exit 1
+            fi
+          done
 
           # Selects config/instances/railway.env. Secrets set in GitHub are
           # pushed here so a fresh deployment is configured from one place.
