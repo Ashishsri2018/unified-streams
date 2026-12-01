@@ -1,4 +1,5 @@
 import type { AxiosInstance } from "axios";
+import type { WebViewResult } from "../../core/browser.js";
 import type { ProviderChangeMap, ProviderReconciliationResult } from "../../core/providerChanges.js";
 import type { AppConfig } from "./config.js";
 
@@ -239,7 +240,7 @@ export interface ProviderContextLike {
   axios: AxiosInstance;
   commonHeaders: Record<string, string>;
   cheerio: typeof import("cheerio");
-  openWebView: (url: string, options?: Record<string, unknown>) => Promise<never>;
+  openWebView: (url: string, options?: Record<string, unknown>) => Promise<WebViewResult>;
   kvStore: KVStoreApi;
   getCookies: (url: string) => Promise<Record<string, string>>;
 }

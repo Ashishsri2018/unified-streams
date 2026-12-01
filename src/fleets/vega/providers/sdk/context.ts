@@ -7,6 +7,7 @@ import type {
   InternalAxiosRequestConfig,
 } from "axios";
 import * as cheerio from "cheerio";
+import type { WebViewOpener, WebViewResult } from "../../../../core/browser.js";
 import type { NetworkTracker } from "../../../../core/networkClassifier.js";
 import type {
   CookieJarApi,
@@ -448,18 +449,21 @@ export function createProviderContext(options: {
   kvStore: KVStoreApi;
   cookieJar: CookieJarApi;
   logger: LoggerLike;
+  openWebView?: WebViewOpener;
 }): ProviderContextLike {
   const axiosInstance: AxiosInstance = axios.create({
     adapter: createAxiosAdapter(options.transport),
   });
 
-  const openWebView = async (): Promise<never> => {
-    const error = new Error("WAF_REQUIRED: browser solver unavailable") as Error & {
-      code?: string;
-    };
-    error.code = "WAF_REQUIRED";
-    throw error;
-  };
+  const openWebView: WebViewOpener =
+    options.openWebView ??
+    (async (): Promise<WebViewResult> => {
+      const error = new Error("WAF_REQUIRED: browser solver unavailable") as Error & {
+        code?: string;
+      };
+      error.code = "WAF_REQUIRED";
+      throw error;
+    });
 
   return {
     axios: axiosInstance,

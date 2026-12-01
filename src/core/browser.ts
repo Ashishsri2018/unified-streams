@@ -1,0 +1,170 @@
+import { z } from 'zod';
+import type { Browser, BrowserContext } from 'playwright';
+import { isPrivateHostname } from './manifestProxyConfig.js';
+
+export interface WebViewResult {
+  url: string;
+  data: string;
+  cookies: string;
+  userAgent: string;
+}
+
+export type WebViewOpener = (
+  url: string,
+  options?: Record<string, unknown>,
+) => Promise<WebViewResult>;
+
+export type BrowserLauncher = () => Promise<Browser>;
+
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
+const MAX_URL_LENGTH = 2048;
+const MAX_DATA_LENGTH = 2 * 1024 * 1024;
+const MAX_COOKIE_LENGTH = 4096;
+const MAX_HEADER_VALUE = 1024;
+const SAFE_HEADER_NAME = /^[A-Za-z0-9-]+$/;
+const BLOCKED_HEADERS = new Set([
+  'host',
+  'content-length',
+  'connection',
+  'transfer-encoding',
+  'cookie',
+  'set-cookie',
+  'authorization',
+  'proxy-authorization',
+  'upgrade',
+]);
+
+const WebViewOptionsSchema = z.object({
+  title: z.string().trim().max(200).optional(),
+  description: z.string().trim().max(500).optional(),
+  headers: z
+    .record(z.string(), z.string())
+    .refine((value) => Object.keys(value).length <= 20, 'too many headers')
+    .optional(),
+  waitForCookie: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  force: z.boolean().optional(),
+  timeoutMs: z.number().int().min(1000).max(120000).optional(),
+});
+
+function rejected(message: string): Error {
+  return new Error(`WEBVIEW_REJECTED: ${message}`);
+}
+
+function wafUnavailable(): Error {
+  const error = new Error('WAF_REQUIRED: browser solver unavailable') as Error & { code?: string };
+  error.code = 'WAF_REQUIRED';
+  return error;
+}
+
+function validateUrl(rawUrl: string): URL {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim() || rawUrl.length > MAX_URL_LENGTH) {
+    throw rejected('invalid URL');
+  }
+  let url: URL;
+  try {
+    url = new URL(rawUrl.trim());
+  } catch {
+    throw rejected('invalid URL');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    throw rejected('URL must use https without credentials');
+  }
+  if (isPrivateHostname(url.hostname)) {
+    throw rejected('URL host must be public');
+  }
+  return url;
+}
+
+function sanitizeHeaders(raw: Record<string, string> | undefined): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (!raw) return headers;
+  for (const [rawName, rawValue] of Object.entries(raw)) {
+    const name = rawName.trim();
+    const key = name.toLowerCase();
+    if (!SAFE_HEADER_NAME.test(name) || BLOCKED_HEADERS.has(key)) continue;
+    const value = rawValue.trim();
+    if (!value || value.length > MAX_HEADER_VALUE || /[\r\n\0]/.test(value)) continue;
+    headers[name] = value;
+  }
+  return headers;
+}
+
+export function createWebViewOpener(launch: BrowserLauncher): WebViewOpener {
+  return async (rawUrl, rawOptions) => {
+    const target = validateUrl(rawUrl);
+    const options = WebViewOptionsSchema.parse(rawOptions ?? {});
+    const timeoutMs = options.timeoutMs ?? 30000;
+    const headers = sanitizeHeaders(options.headers);
+    const deadline = Date.now() + timeoutMs;
+
+    let browser: Browser;
+    try {
+      browser = await launch();
+    } catch {
+      throw wafUnavailable();
+    }
+
+    let context: BrowserContext | undefined;
+    try {
+      context = await browser.newContext({
+        userAgent: BROWSER_UA,
+        ...(Object.keys(headers).length > 0 ? { extraHTTPHeaders: headers } : {}),
+      });
+      const page = await context.newPage();
+      let response: { status(): number } | null;
+      try {
+        response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+      } catch {
+        throw wafUnavailable();
+      }
+      if (!response) throw wafUnavailable();
+
+      const finalUrl = validateUrl(page.url());
+      if (options.waitForCookie) {
+        while (Date.now() < deadline) {
+          const cookies = await context.cookies(finalUrl.href);
+          if (cookies.some((cookie) => cookie.name === options.waitForCookie)) break;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      }
+
+      const data = (await page.content()).slice(0, MAX_DATA_LENGTH);
+      const cookies = (await context.cookies(finalUrl.href))
+        .map((cookie) => `${cookie.name}=${cookie.value}`)
+        .join('; ')
+        .slice(0, MAX_COOKIE_LENGTH);
+      return { url: finalUrl.href, data, cookies, userAgent: BROWSER_UA };
+    } finally {
+      if (context) await context.close().catch(() => undefined);
+    }
+  };
+}
+
+let browserPromise: Promise<Browser> | null = null;
+
+async function launchChromium(): Promise<Browser> {
+  if (!browserPromise) {
+    browserPromise = (async () => {
+      const { chromium } = await import('playwright');
+      return chromium.launch({
+        headless: true,
+        args: ['--no-sandbox', '--disable-dev-shm-usage'],
+      });
+    })().catch((error: unknown) => {
+      browserPromise = null;
+      throw error;
+    });
+  }
+  return browserPromise;
+}
+
+export const openWebView: WebViewOpener = createWebViewOpener(launchChromium);
+
+export async function closeBrowser(): Promise<void> {
+  const pending = browserPromise;
+  browserPromise = null;
+  if (!pending) return;
+  const browser = await pending.catch(() => null);
+  if (browser) await browser.close().catch(() => undefined);
+}

@@ -7,6 +7,7 @@ import {
   scraperNetworkStorage,
 } from '../../src/fleets/nuvio/nuvio/loader.js';
 import { gramCinemaLazyFetch } from '../../src/fleets/nuvio/nuvio/gramCinemaLazy.js';
+import { stripVixsrcH } from '../../src/fleets/nuvio/nuvio/kethraxFetch.js';
 
 function makeResponse(
   url: string,
@@ -171,5 +172,45 @@ describe('Nuvio provider response guard', () => {
 
     expect(await response.text()).toBe('ok');
     expect(fakeFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('strips h from VixSrc playlist requests while keeping guards and telemetry', async () => {
+    const tracker = createNetworkTracker();
+    const original = 'https://vixsrc.to/playlist/240126?token=abc&expires=123&h=1&lang=en';
+    const expected = 'https://vixsrc.to/playlist/240126?token=abc&expires=123&lang=en';
+    const fakeFetch = vi.fn(async () =>
+      makeResponse(expected, { 'content-type': 'application/vnd.apple.mpegurl' }),
+    );
+
+    await scraperNetworkStorage.run({ tracker }, async () => {
+      const providerFetch = createProviderFetch(
+        5000,
+        fakeFetch as unknown as typeof fetch,
+        undefined,
+        stripVixsrcH,
+      );
+      const response = await providerFetch(original);
+      expect(await response.text()).toBe('<html>ok</html>');
+    });
+
+    expect(fakeFetch).toHaveBeenCalledWith(expected, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(tracker.attempts).toHaveLength(1);
+    expect(tracker.attempts[0]).toMatchObject({ url: expected, ok: true, status: 200 });
+  });
+
+  it('leaves unrelated URLs unchanged with the VixSrc rewrite active', async () => {
+    const original = 'https://example.test/playlist/1?h=1';
+    const fakeFetch = vi.fn(async () => new Response('ok'));
+    const providerFetch = createProviderFetch(
+      5000,
+      fakeFetch as unknown as typeof fetch,
+      undefined,
+      stripVixsrcH,
+    );
+
+    const response = await providerFetch(original);
+
+    expect(await response.text()).toBe('ok');
+    expect(fakeFetch).toHaveBeenCalledWith(original, expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 });

@@ -2,10 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import * as cheerio from "cheerio";
 import CryptoJS from "crypto-js";
 import type { LoadedScraper, LoggerLike, NuvioScraperEntry } from "../types.js";
+import { openWebView as defaultOpenWebView, type WebViewOpener } from "../../../core/browser.js";
 import type { NetworkTracker } from "../../../core/networkClassifier.js";
 import { withTimeout } from "../util/concurrency.js";
 import { nativeFetch } from "../util/nativeFetch.js";
 import { gramCinemaLazyFetch } from "./gramCinemaLazy.js";
+import { normalizeVixsrcStream, stripVixsrcH } from "./kethraxFetch.js";
 
 const ON_SETTINGS_TIMEOUT_MS = 3000;
 
@@ -25,12 +27,18 @@ export interface LoadScraperOptions {
   envSettings: Record<string, unknown>;
   fetchTimeoutMs: number;
   fetchImpl?: typeof fetch;
+  openWebView?: WebViewOpener;
 }
 
 export type ProviderFetchInterceptor = (
   input: Parameters<typeof fetch>[0],
   init?: Parameters<typeof fetch>[1],
 ) => Response | null;
+
+export type ProviderFetchRewriter = (
+  input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1],
+) => Parameters<typeof fetch>[0];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -165,22 +173,29 @@ export function createProviderFetch(
   timeoutMs: number,
   fetchImpl: typeof fetch = nativeFetch,
   intercept?: ProviderFetchInterceptor,
+  rewrite?: ProviderFetchRewriter,
 ): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const intercepted = intercept?.(input, init);
     if (intercepted) return intercepted;
 
+    const rewritten = rewrite ? rewrite(input, init) : input;
     const context = scraperNetworkStorage.getStore();
     const tracker = context?.tracker;
     const startedAt = Date.now();
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url || "";
+    const url =
+      typeof rewritten === "string"
+        ? rewritten
+        : rewritten instanceof URL
+          ? rewritten.href
+          : (rewritten as Request).url || "";
     const timeoutSignal = AbortSignal.timeout(Math.max(1, timeoutMs));
     const signals = [timeoutSignal];
     if (init?.signal) signals.push(init.signal);
     if (context?.signal) signals.push(context.signal);
     const signal = signals.length > 1 ? AbortSignal.any(signals) : timeoutSignal;
     try {
-      const response = await fetchImpl(input, { ...init, signal });
+      const response = await fetchImpl(rewritten, { ...init, signal });
       const guarded = guardProviderResponse(response, url, {
         onOverflow: (error) => {
           if (tracker) {
@@ -246,6 +261,8 @@ function evaluateModule(options: {
   filename: string;
   providerId: string;
   fetchImpl: typeof fetch;
+  rewrite?: ProviderFetchRewriter;
+  openWebView?: WebViewOpener;
 }): EvaluatedModule {
   const moduleObject: { exports: Record<string, unknown> } = { exports: {} };
   const fn = new Function(
@@ -255,6 +272,7 @@ function evaluateModule(options: {
     "fetch",
     "TMDB_API_KEY",
     "SCRAPER_SETTINGS",
+    "openWebView",
     "__filename",
     "__dirname",
     `"use strict";\n${options.code}`,
@@ -262,13 +280,16 @@ function evaluateModule(options: {
 
   const intercept =
     options.providerId.toLowerCase() === "fjoral" ? gramCinemaLazyFetch : undefined;
+  const rewrite =
+    options.providerId.toLowerCase() === "kethrax" ? stripVixsrcH : undefined;
   fn(
     moduleObject,
     moduleObject.exports,
     providerRequire,
-    createProviderFetch(options.fetchTimeoutMs, options.fetchImpl, intercept),
+    createProviderFetch(options.fetchTimeoutMs, options.fetchImpl, intercept, rewrite),
     options.tmdbApiKey ?? undefined,
     options.settings,
+    options.openWebView ?? defaultOpenWebView,
     options.filename,
     "providers",
   );
@@ -312,6 +333,7 @@ export async function loadScraper(options: LoadScraperOptions): Promise<LoadedSc
     filename: options.entry.filename,
     providerId: options.entry.id,
     fetchImpl: options.fetchImpl ?? nativeFetch,
+    openWebView: options.openWebView ?? defaultOpenWebView,
   };
 
   const evaluated = evaluateModule({ ...base, settings });
@@ -336,7 +358,10 @@ export async function loadScraper(options: LoadScraperOptions): Promise<LoadedSc
     settings,
     getStreams: async (tmdbId, mediaType, season, episode) => {
       const result = await getStreams(tmdbId, mediaType, season, episode);
-      return Array.isArray(result) ? result : [];
+      if (!Array.isArray(result)) return [];
+      return options.entry.id.toLowerCase() === "kethrax"
+        ? result.map((stream: unknown) => normalizeVixsrcStream(stream))
+        : result;
     },
   };
 }

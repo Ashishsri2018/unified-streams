@@ -66,4 +66,41 @@ describe('Vega SDK set-cookie normalization', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('uses an injected browser web view when available', async () => {
+    const result = {
+      url: 'https://vixsrc.to/embed/1',
+      data: '<html>player</html>',
+      cookies: 'cf_clearance=abc',
+      userAgent: 'test-browser',
+    };
+    const openWebView = vi.fn(async () => result);
+    const context = createProviderContext({
+      transport: transportWithCookies([]),
+      kvStore: {} as never,
+      cookieJar,
+      logger,
+      openWebView,
+    });
+
+    await expect(
+      context.openWebView('https://vixsrc.to/embed/1', { waitForCookie: 'cf_clearance' }),
+    ).resolves.toEqual(result);
+    expect(openWebView).toHaveBeenCalledWith('https://vixsrc.to/embed/1', {
+      waitForCookie: 'cf_clearance',
+    });
+  });
+
+  it('keeps the WAF_REQUIRED fallback when no browser is injected', async () => {
+    const context = createProviderContext({
+      transport: transportWithCookies([]),
+      kvStore: {} as never,
+      cookieJar,
+      logger,
+    });
+
+    await expect(context.openWebView('https://vixsrc.to/embed/1')).rejects.toMatchObject({
+      code: 'WAF_REQUIRED',
+    });
+  });
 });

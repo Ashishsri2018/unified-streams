@@ -22,7 +22,8 @@ ENV NODE_ENV=production \
     DATA_DIR=/data \
     HOME=/data \
     TMPDIR=/data/tmp \
-    MALLOC_ARENA_MAX=1
+    MALLOC_ARENA_MAX=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 
 RUN mkdir -p /data/tmp \
     && apt-get update \
@@ -33,6 +34,10 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+RUN npx playwright install --with-deps chromium \
+    && npm cache clean --force \
+    && chown -R node:node /opt/ms-playwright \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /app/dist ./dist
 COPY config ./config

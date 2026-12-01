@@ -110,6 +110,10 @@ npm run typecheck
 - Default settings: `config/defaults.env`; per-deployment defaults:
   `config/instances/<profile>.env`
 - Which sources are enabled: `config/providers.json` and `/admin`
+- Browser-assisted providers share one lazy Chromium instance through
+  `openWebView`; Docker installs it. For local runs use
+  `npx playwright install chromium`. Without a browser those providers fail open
+  with `WAF_REQUIRED`.
 
 ### Manual request IDs
 

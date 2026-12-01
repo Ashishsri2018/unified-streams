@@ -103,4 +103,63 @@ describe('nuvio scraper loading', () => {
     ]);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  it('strips h from kethrax playlist fetches and emitted stream URLs', async () => {
+    const url = 'https://vixsrc.to/playlist/240126?token=abc&h=1&lang=en';
+    const expected = 'https://vixsrc.to/playlist/240126?token=abc&lang=en';
+    const fetchImpl = vi.fn(async () => new Response('#EXTM3U'));
+    const kethraxCode = `
+      async function getStreams() {
+        await fetch('${url}');
+        return [{ name: 'VixSrc', url: '${url}', type: 'hls' }];
+      }
+      module.exports = { getStreams };
+    `;
+
+    const loaded = await loadScraper({
+      entry: { ...entry, id: 'kethrax', name: 'VixSrc' },
+      code: kethraxCode,
+      tmdbApiKey: null,
+      envSettings: {},
+      fetchTimeoutMs: 1000,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    expect(await loaded.getStreams(1, 'movie')).toEqual([
+      { name: 'VixSrc', url: expected, type: 'hls' },
+    ]);
+    expect(fetchImpl).toHaveBeenCalledWith(expected, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+
+  it('injects openWebView into provider modules', async () => {
+    const openWebView = vi.fn(async () => ({
+      url: 'https://vixsrc.to/embed/1',
+      data: '<html>player</html>',
+      cookies: 'cf_clearance=abc',
+      userAgent: 'test-browser',
+    }));
+    const browserCode = `
+      async function getStreams() {
+        const result = await openWebView('https://vixsrc.to/embed/1', { waitForCookie: 'cf_clearance' });
+        return [{ name: result.cookies, url: 'https://example.com/v' }];
+      }
+      module.exports = { getStreams };
+    `;
+
+    const loaded = await loadScraper({
+      entry,
+      code: browserCode,
+      tmdbApiKey: null,
+      envSettings: {},
+      fetchTimeoutMs: 1000,
+      openWebView,
+    });
+
+    expect(await loaded.getStreams(1, 'movie')).toEqual([
+      { name: 'cf_clearance=abc', url: 'https://example.com/v' },
+    ]);
+    expect(openWebView).toHaveBeenCalledWith('https://vixsrc.to/embed/1', {
+      waitForCookie: 'cf_clearance',
+    });
+  });
 });

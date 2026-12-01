@@ -1,4 +1,5 @@
 import path from "node:path";
+import { closeBrowser, openWebView } from "../../core/browser.js";
 import type { AppConfig } from "./config.js";
 import type { LoggerLike, ProviderContextLike } from "./types.js";
 import { ensureDir } from "./util/fs.js";
@@ -56,6 +57,7 @@ export async function createRuntime(config: AppConfig, logger: LoggerLike): Prom
     kvStore,
     cookieJar,
     logger,
+    openWebView,
   });
   const registry = new ProviderRegistry({ context, logger });
 
@@ -109,6 +111,7 @@ export async function createRuntime(config: AppConfig, logger: LoggerLike): Prom
     await registry.dispose().catch(() => undefined);
     await cookieJar.dispose().catch(() => undefined);
     await kvStore.dispose().catch(() => undefined);
+    await closeBrowser().catch(() => undefined);
   };
 
   return {
