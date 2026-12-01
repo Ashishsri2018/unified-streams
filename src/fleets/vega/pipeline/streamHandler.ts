@@ -113,6 +113,11 @@ function trimString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function redactErrorDetail(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/https?:\/\/\S+/gi, "[url]").slice(0, 500);
+}
+
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "UnknownError";
 }
@@ -1062,6 +1067,7 @@ export class StreamPipeline implements StreamHandlerApi {
             provider: providerValue,
             stage: "search",
             error: errorName(error),
+            detail: redactErrorDetail(error),
           });
         }
         return { posts: [], error };

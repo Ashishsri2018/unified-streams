@@ -24,6 +24,8 @@ export function createNuvioHandlers(fleetEnv: NodeJS.ProcessEnv): FleetInstance 
     branch: config.branch,
     logger,
     timeoutMs: config.httpTimeoutMs,
+    downloadTimeoutMs: config.downloadTimeoutMs,
+    archiveTimeoutMs: config.archiveTimeoutMs,
   });
   const snapshots = new SnapshotManager(config, logger, source);
   const cinemeta = new CinemetaClient({ config, logger });

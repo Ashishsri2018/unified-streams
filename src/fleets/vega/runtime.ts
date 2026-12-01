@@ -102,6 +102,8 @@ export async function createRuntime(config: AppConfig, logger: LoggerLike): Prom
     logger,
     fetchImpl: nativeFetch,
     timeoutMs: config.httpTimeoutMs,
+    downloadTimeoutMs: config.downloadTimeoutMs,
+    archiveTimeoutMs: config.archiveTimeoutMs,
   });
   const updater = new Updater({ config, logger, registry, stateStore, source });
 

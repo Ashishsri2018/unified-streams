@@ -24,7 +24,8 @@ import {
   type ProviderVersion,
 } from "../../../core/providerChanges.js";
 import { computeSnapshotSha, CodebergClient } from "../source/codeberg.js";
-import { mapLimit, mapLimitSettled, randomInt } from "../util/concurrency.js";
+import { readTarGz } from "../../../core/tarball.js";
+import { mapLimit, mapLimitSettled, randomInt, sleep } from "../util/concurrency.js";
 import {
   ensureDir,
   listDirs,
@@ -38,6 +39,8 @@ import { parseNuvioManifest } from "./manifest.js";
 
 const MAX_PROVIDER_BYTES = 2 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 8 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
+const MAX_ARCHIVE_TOTAL_BYTES = 64 * 1024 * 1024;
 const SNAPSHOT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{6,79}$/;
 const TEMP_MARKER = ".tmp-";
 const LOAD_CONCURRENCY = 8;
@@ -320,13 +323,25 @@ export class SnapshotManager {
         }
       }
 
-      if (!force && diskState?.sha === targetSha) {
+      if (diskState?.sha === targetSha) {
         const disk = await this.loadFromDisk(false, targetSha);
         if (disk) {
           const refreshed: NuvioSnapshot = { ...disk, fetchedAt: Date.now() };
           await this.writeState(targetSha, refreshed.fetchedAt);
           return this.activate(refreshed, "disk");
         }
+      }
+
+      if (this.snapshot && this.snapshot.sha === targetSha) {
+        const reused: NuvioSnapshot = { ...this.snapshot, fetchedAt: Date.now() };
+        this.snapshot = reused;
+        this.lastError = null;
+        await this.writeState(targetSha, reused.fetchedAt);
+        this.logger.info("nuvio_snapshot_reused", {
+          sha: targetSha,
+          source: "active",
+        });
+        return reused;
       }
 
       if (!data) data = await this.downloadSnapshot(fetchSha);
@@ -381,7 +396,7 @@ export class SnapshotManager {
 
   private scheduleRefresh(): void {
     const timer = setTimeout(() => {
-      void this.refresh(true).catch(() => undefined);
+      void this.refresh(false).catch(() => undefined);
     }, 0);
     timer.unref?.();
   }
@@ -464,6 +479,78 @@ export class SnapshotManager {
   }
 
   private async downloadSnapshot(fetchSha: string | null): Promise<SnapshotData> {
+    if (this.config.archiveEnabled) {
+      try {
+        return await this.downloadSnapshotFromArchive(fetchSha);
+      } catch (error) {
+        this.logger.warn("nuvio_archive_fallback", {
+          sha: fetchSha ?? "branch",
+          error: errorMessage(error),
+        });
+      }
+    }
+    return this.downloadSnapshotFromFiles(fetchSha);
+  }
+
+  private async downloadSnapshotFromArchive(
+    fetchSha: string | null,
+  ): Promise<SnapshotData> {
+    const startedAt = Date.now();
+    const archive = await this.client.fetchArchive(fetchSha);
+    const archiveFiles = await readTarGz(archive, {
+      select: (relativePath) =>
+        relativePath === "manifest.json" ||
+        relativePath.startsWith("providers/"),
+      maxEntries: 1_000,
+      maxFileBytes: MAX_MANIFEST_BYTES,
+      maxTotalBytes: MAX_ARCHIVE_TOTAL_BYTES,
+      maxCompressedBytes: MAX_ARCHIVE_BYTES,
+    });
+
+    const manifestBytes = archiveFiles.get("manifest.json");
+    if (!manifestBytes) throw new Error("archive is missing manifest.json");
+    if (manifestBytes.length > MAX_MANIFEST_BYTES) {
+      throw new Error("manifest.json exceeds the size limit");
+    }
+    const manifest = parseNuvioManifest(manifestBytes);
+    const entries = manifest.scrapers;
+    if (entries.length === 0) {
+      throw new Error("manifest.json has no scrapers");
+    }
+
+    const files = new Map<string, Buffer>();
+    let bytes = 0;
+    for (const entry of entries) {
+      const buffer = archiveFiles.get(entry.filename);
+      if (!buffer) throw new Error(`archive is missing ${entry.filename}`);
+      if (buffer.length < 1 || buffer.length > MAX_PROVIDER_BYTES) {
+        throw new Error(
+          `${entry.filename} has invalid size (${buffer.length} bytes)`,
+        );
+      }
+      files.set(entry.filename, buffer);
+      bytes += buffer.length;
+    }
+
+    this.logger.info("nuvio_archive_downloaded", {
+      sha: fetchSha ?? "branch",
+      downloaded: files.size,
+      bytes,
+      durationMs: Date.now() - startedAt,
+    });
+
+    return {
+      manifestBytes,
+      manifest,
+      entries,
+      files,
+      failed: 0,
+    };
+  }
+
+  private async downloadSnapshotFromFiles(
+    fetchSha: string | null,
+  ): Promise<SnapshotData> {
     const manifestBytes = await this.client.fetchFile(fetchSha, "manifest.json");
     if (manifestBytes.length > MAX_MANIFEST_BYTES) {
       throw new Error("manifest.json exceeds the size limit");
@@ -474,51 +561,91 @@ export class SnapshotManager {
       throw new Error("manifest.json has no scrapers");
     }
 
+    interface DownloadResult {
+      entry: NuvioScraperEntry;
+      buffer: Buffer;
+    }
+
+    const files = new Map<string, Buffer>();
+    const failures = new Map<string, unknown>();
+    let bytes = 0;
+    const download = async (entry: NuvioScraperEntry): Promise<DownloadResult> => {
+      const buffer = await this.client.fetchFile(fetchSha, entry.filename);
+      if (buffer.length < 1 || buffer.length > MAX_PROVIDER_BYTES) {
+        throw new Error(
+          `${entry.filename} has invalid size (${buffer.length} bytes)`,
+        );
+      }
+      return { entry, buffer };
+    };
+    const collect = (
+      items: readonly NuvioScraperEntry[],
+      results: Array<PromiseSettledResult<DownloadResult>>,
+    ): void => {
+      for (let index = 0; index < results.length; index += 1) {
+        const result = results[index];
+        const entry = items[index];
+        if (!entry) continue;
+        if (result.status === "fulfilled") {
+          files.set(result.value.entry.filename, result.value.buffer);
+          bytes += result.value.buffer.length;
+          failures.delete(entry.filename);
+        } else {
+          failures.set(entry.filename, result.reason);
+        }
+      }
+    };
+
     const results = await mapLimitSettled(
       entries,
       this.config.downloadConcurrency,
-      async (entry) => {
-        const buffer = await this.client.fetchFile(fetchSha, entry.filename);
-        if (buffer.length < 1 || buffer.length > MAX_PROVIDER_BYTES) {
-          throw new Error(
-            `${entry.filename} has invalid size (${buffer.length} bytes)`,
-          );
-        }
-        return { entry, buffer };
-      },
+      download,
     );
+    collect(entries, results);
 
-    const files = new Map<string, Buffer>();
-    let failed = 0;
-    let bytes = 0;
-    for (let index = 0; index < results.length; index += 1) {
-      const result = results[index];
-      const entry = entries[index] as NuvioScraperEntry;
-      if (result.status === "fulfilled") {
-        files.set(result.value.entry.filename, result.value.buffer);
-        bytes += result.value.buffer.length;
-      } else {
-        failed += 1;
-        logScraperFailure(this.logger, entry, result.reason);
-      }
+    const missing = entries.filter((entry) => !files.has(entry.filename));
+    if (missing.length > 0) {
+      this.logger.info("nuvio_providers_download_retry", {
+        sha: fetchSha ?? "branch",
+        failed: missing.length,
+        total: entries.length,
+      });
+      await sleep(500 + randomInt(0, 250));
+      const retryResults = await mapLimitSettled(
+        missing,
+        Math.min(this.config.downloadConcurrency, Math.max(1, missing.length)),
+        download,
+      );
+      collect(missing, retryResults);
     }
-    if (files.size === 0) {
-      throw new Error("no scraper files could be downloaded");
+
+    const stillMissing = entries.filter((entry) => !files.has(entry.filename));
+    if (stillMissing.length > 0) {
+      for (const entry of stillMissing) {
+        logScraperFailure(
+          this.logger,
+          entry,
+          failures.get(entry.filename) ?? new Error("download failed"),
+        );
+      }
+      throw new Error(
+        `snapshot download incomplete (${stillMissing.length}/${entries.length} files failed)`,
+      );
     }
 
     this.logger.info("nuvio_providers_downloaded", {
       sha: fetchSha ?? "branch",
       downloaded: files.size,
-      failed,
+      failed: 0,
       bytes,
     });
 
     return {
       manifestBytes,
       manifest,
-      entries: entries.filter((entry) => files.has(entry.filename)),
+      entries,
       files,
-      failed,
+      failed: 0,
     };
   }
 
@@ -631,12 +758,20 @@ export class SnapshotManager {
           continue;
         }
       }
-      if (files.size === 0) return null;
+      const missing = entries.filter((entry) => !files.has(entry.filename));
+      if (missing.length > 0) {
+        this.logger.warn("nuvio_snapshot_incomplete", {
+          sha,
+          missing: missing.length,
+          total: entries.length,
+        });
+        return null;
+      }
 
       const data: SnapshotData = {
         manifestBytes,
         manifest,
-        entries: entries.filter((entry) => files.has(entry.filename)),
+        entries,
         files,
         failed: 0,
       };

@@ -192,7 +192,7 @@ export class WorkerClient {
     }
   }
 
-  async reload(timeoutMs = 60000): Promise<boolean> {
+  async reload(timeoutMs = 180000): Promise<boolean> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 

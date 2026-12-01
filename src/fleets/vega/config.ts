@@ -23,6 +23,9 @@ export interface AppConfig {
   adoptUpstreamDisabled: string[];
   selectionVersion: number;
   httpTimeoutMs: number;
+  archiveEnabled: boolean;
+  archiveTimeoutMs: number;
+  downloadTimeoutMs: number;
   searchConcurrency: number;
   searchTimeoutMs: number;
   metaTimeoutMs: number;
@@ -108,6 +111,9 @@ const schema = z.object({
   UPDATE_CONCURRENCY: envInt(8, 1, 32),
   PROVIDER_POLICY_JSON: optionalString,
   HTTP_TIMEOUT_MS: envInt(15000, 1000, 120000),
+  PROVIDER_ARCHIVE_ENABLED: envBool(true),
+  PROVIDER_ARCHIVE_TIMEOUT_MS: envInt(60000, 1000, 300000),
+  PROVIDER_DOWNLOAD_TIMEOUT_MS: envInt(45000, 1000, 300000),
   SEARCH_CONCURRENCY: envInt(30, 1, 60),
   SEARCH_TIMEOUT_MS: envInt(10000, 1000, 120000),
   META_TIMEOUT_MS: envInt(15000, 1000, 120000),
@@ -188,6 +194,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     adoptUpstreamDisabled: policy.adoptUpstreamDisabled,
     selectionVersion: policy.version,
     httpTimeoutMs: value.HTTP_TIMEOUT_MS,
+    archiveEnabled: value.PROVIDER_ARCHIVE_ENABLED,
+    archiveTimeoutMs: value.PROVIDER_ARCHIVE_TIMEOUT_MS,
+    downloadTimeoutMs: value.PROVIDER_DOWNLOAD_TIMEOUT_MS,
     searchConcurrency: value.SEARCH_CONCURRENCY,
     searchTimeoutMs: value.SEARCH_TIMEOUT_MS,
     metaTimeoutMs: value.META_TIMEOUT_MS,

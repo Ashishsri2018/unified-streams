@@ -1,4 +1,5 @@
 import type { LoggerLike } from "../types.js";
+import { randomInt, sleep } from "../util/concurrency.js";
 import { nativeFetch } from "../util/nativeFetch.js";
 
 export interface SourceClientOptions {
@@ -8,14 +9,31 @@ export interface SourceClientOptions {
   logger: LoggerLike;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  downloadTimeoutMs?: number;
+  archiveTimeoutMs?: number;
   apiBaseUrl?: string;
   rawBaseUrl?: string;
+  codeloadBaseUrl?: string;
 }
 
 const DEFAULT_API_BASE = "https://api.github.com";
 const DEFAULT_RAW_BASE = "https://raw.githubusercontent.com";
+const DEFAULT_CODELOAD_BASE = "https://codeload.github.com";
 const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
+const DEFAULT_ARCHIVE_TIMEOUT_MS = 60_000;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const REQUEST_ATTEMPTS = 3;
+const RETRY_BASE_DELAY_MS = 250;
+
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+function retryDelay(attempt: number): number {
+  return RETRY_BASE_DELAY_MS * 2 ** (attempt - 1) + randomInt(0, 100);
+}
 
 export class SourceHttpError extends Error {
   readonly status: number;
@@ -54,8 +72,11 @@ export class SourceClient {
   private readonly logger: LoggerLike;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
+  private readonly downloadTimeoutMs: number;
+  private readonly archiveTimeoutMs: number;
   private readonly apiBase: string;
   private readonly rawBase: string;
+  private readonly codeloadBase: string;
 
   constructor(options: SourceClientOptions) {
     this.repo = options.repo;
@@ -64,8 +85,11 @@ export class SourceClient {
     this.logger = options.logger;
     this.fetchImpl = options.fetchImpl ?? nativeFetch;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.downloadTimeoutMs = options.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+    this.archiveTimeoutMs = options.archiveTimeoutMs ?? DEFAULT_ARCHIVE_TIMEOUT_MS;
     this.apiBase = options.apiBaseUrl ?? DEFAULT_API_BASE;
     this.rawBase = options.rawBaseUrl ?? DEFAULT_RAW_BASE;
+    this.codeloadBase = options.codeloadBaseUrl ?? DEFAULT_CODELOAD_BASE;
   }
 
   async resolveHead(
@@ -113,6 +137,69 @@ export class SourceClient {
     return { notModified: false, sha: parsed.sha, etag };
   }
 
+  async fetchArchive(sha: string | null): Promise<Buffer> {
+    const ref = sha ?? this.branch;
+    const codeloadUrl = sha
+      ? joinBase(this.codeloadBase, encodePath(this.repo), "tar.gz", encodeURIComponent(sha))
+      : joinBase(
+          this.codeloadBase,
+          encodePath(this.repo),
+          "tar.gz",
+          "refs",
+          "heads",
+          encodePath(ref),
+        );
+    const urls = [codeloadUrl];
+    if (this.token) {
+      urls.push(
+        joinBase(
+          this.apiBase,
+          "repos",
+          encodePath(this.repo),
+          "tarball",
+          encodeURIComponent(ref),
+        ),
+      );
+    }
+
+    let lastError: unknown;
+    for (const [urlIndex, url] of urls.entries()) {
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          const headers: Record<string, string> = {
+            Accept: "application/octet-stream, application/gzip, */*",
+            "User-Agent": "vega-stremio-addon",
+          };
+          if (this.token) headers.Authorization = `Bearer ${this.token}`;
+          const { response, body } = await this.request(
+            url,
+            { headers },
+            "provider-archive",
+            { timeoutMs: this.archiveTimeoutMs, maxBytes: MAX_ARCHIVE_BYTES },
+          );
+          if (!response.ok) {
+            throw new SourceHttpError(
+              `Archive download failed with status ${response.status}`,
+              response.status,
+            );
+          }
+          return body;
+        } catch (error) {
+          lastError = error;
+          if (error instanceof SourceHttpError && !isRetryableStatus(error.status)) {
+            break;
+          }
+          if (attempt >= 2) break;
+          await sleep(retryDelay(attempt));
+        }
+      }
+      if (urlIndex === 0 && !this.token) break;
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Archive download failed");
+  }
+
   async fetchFile(sha: string | null, filePath: string): Promise<Buffer> {
     const encodedPath = encodePath(filePath);
     let url: string;
@@ -140,9 +227,14 @@ export class SourceClient {
     }
 
     let lastError: unknown;
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
+    for (let attempt = 1; attempt <= REQUEST_ATTEMPTS; attempt += 1) {
       try {
-        const { response, body } = await this.request(url, { headers: {} }, "raw");
+        const { response, body } = await this.request(
+          url,
+          { headers: {} },
+          "raw",
+          { timeoutMs: this.downloadTimeoutMs, maxBytes: MAX_FILE_BYTES },
+        );
         if (!response.ok) {
           throw new SourceHttpError(
             `Raw download failed with status ${response.status} for ${filePath}`,
@@ -152,12 +244,17 @@ export class SourceClient {
         return body;
       } catch (error) {
         lastError = error;
-        if (attempt === 1) {
-          this.logger.warn("source_raw_retry", {
-            file: filePath,
-            error: error instanceof Error ? error.message : String(error),
-          });
+        if (error instanceof SourceHttpError && !isRetryableStatus(error.status)) {
+          throw error;
         }
+        if (attempt >= REQUEST_ATTEMPTS) break;
+        this.logger.warn("source_raw_retry", {
+          file: filePath,
+          attempt,
+          attempts: REQUEST_ATTEMPTS,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        await sleep(retryDelay(attempt));
       }
     }
     throw lastError instanceof Error
@@ -178,11 +275,14 @@ export class SourceClient {
     url: string,
     init: RequestInit,
     label: string,
+    options: { timeoutMs?: number; maxBytes?: number } = {},
   ): Promise<{ response: Response; body: Buffer }> {
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    const maxBytes = options.maxBytes ?? MAX_FILE_BYTES;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort(new Error(`${label} request timed out`));
-    }, this.timeoutMs);
+    }, timeoutMs);
     timer.unref?.();
 
     try {
@@ -201,15 +301,15 @@ export class SourceClient {
       }
 
       const contentLength = Number(response.headers.get("content-length") ?? "0");
-      if (Number.isFinite(contentLength) && contentLength > MAX_FILE_BYTES) {
+      if (Number.isFinite(contentLength) && contentLength > maxBytes) {
         await response.body?.cancel().catch(() => undefined);
-        throw new Error(`Response exceeds the ${MAX_FILE_BYTES} byte limit`);
+        throw new Error(`Response exceeds the ${maxBytes} byte limit`);
       }
 
       if (!response.body) {
         const body = Buffer.from(await response.arrayBuffer());
-        if (body.length > MAX_FILE_BYTES) {
-          throw new Error(`Response exceeds the ${MAX_FILE_BYTES} byte limit`);
+        if (body.length > maxBytes) {
+          throw new Error(`Response exceeds the ${maxBytes} byte limit`);
         }
         return { response, body };
       }
@@ -222,10 +322,10 @@ export class SourceClient {
         if (done) break;
         if (value) {
           total += value.byteLength;
-          if (total > MAX_FILE_BYTES) {
+          if (total > maxBytes) {
             controller.abort(new Error("Response size limit exceeded"));
             await reader.cancel().catch(() => undefined);
-            throw new Error(`Response exceeds the ${MAX_FILE_BYTES} byte limit`);
+            throw new Error(`Response exceeds the ${maxBytes} byte limit`);
           }
           chunks.push(Buffer.from(value));
         }
@@ -233,7 +333,7 @@ export class SourceClient {
       return { response, body: Buffer.concat(chunks, total) };
     } catch (error) {
       if (controller.signal.aborted) {
-        throw new Error(`${label} request timed out after ${this.timeoutMs}ms`);
+        throw new Error(`${label} request timed out after ${timeoutMs}ms`);
       }
       throw error;
     } finally {

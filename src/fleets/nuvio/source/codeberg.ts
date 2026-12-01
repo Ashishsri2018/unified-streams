@@ -1,11 +1,18 @@
 import { createHash } from "node:crypto";
 import type { LoggerLike } from "../types.js";
+import { randomInt, sleep } from "../util/concurrency.js";
 import { nativeFetch } from "../util/nativeFetch.js";
 
 const DEFAULT_API_BASE = "https://codeberg.org/api/v1";
 const DEFAULT_WEB_BASE = "https://codeberg.org";
 const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
+const DEFAULT_ARCHIVE_TIMEOUT_MS = 60_000;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
+const REQUEST_ATTEMPTS = 3;
+const ARCHIVE_ATTEMPTS = 2;
+const RETRY_BASE_DELAY_MS = 250;
 
 export interface CodebergClientOptions {
   source: string;
@@ -13,6 +20,8 @@ export interface CodebergClientOptions {
   logger: LoggerLike;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  downloadTimeoutMs?: number;
+  archiveTimeoutMs?: number;
   apiBaseUrl?: string;
   webBaseUrl?: string;
 }
@@ -63,6 +72,35 @@ interface RawResponse {
   status: number;
   ok: boolean;
   body: Buffer;
+  retryAfterMs?: number;
+}
+
+interface RequestOptions {
+  timeoutMs?: number;
+  maxBytes?: number;
+  attempts?: number;
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+function parseRetryAfter(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(10_000, seconds * 1000);
+  }
+  const timestamp = Date.parse(value);
+  if (Number.isFinite(timestamp)) {
+    return Math.min(10_000, Math.max(0, timestamp - Date.now()));
+  }
+  return undefined;
+}
+
+function retryDelay(attempt: number, retryAfterMs?: number): number {
+  const base = retryAfterMs ?? RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
+  return base + randomInt(0, 100);
 }
 
 export class CodebergClient {
@@ -71,6 +109,8 @@ export class CodebergClient {
   private readonly logger: LoggerLike;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
+  private readonly downloadTimeoutMs: number;
+  private readonly archiveTimeoutMs: number;
   private readonly apiBase: string;
   private readonly webBase: string;
 
@@ -80,6 +120,8 @@ export class CodebergClient {
     this.logger = options.logger;
     this.fetchImpl = options.fetchImpl ?? nativeFetch;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.downloadTimeoutMs = options.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+    this.archiveTimeoutMs = options.archiveTimeoutMs ?? DEFAULT_ARCHIVE_TIMEOUT_MS;
     this.apiBase = options.apiBaseUrl ?? DEFAULT_API_BASE;
     this.webBase = options.webBaseUrl ?? DEFAULT_WEB_BASE;
   }
@@ -115,6 +157,35 @@ export class CodebergClient {
     return first.sha;
   }
 
+  async fetchArchive(sha: string | null): Promise<Buffer> {
+    const url = sha
+      ? joinBase(
+          this.apiBase,
+          "repos",
+          encodePath(this.source),
+          "archive",
+          `${encodeURIComponent(sha)}.tar.gz`,
+        )
+      : joinBase(
+          this.webBase,
+          encodePath(this.source),
+          "archive",
+          `${encodePath(this.branch)}.tar.gz`,
+        );
+    const { response, body } = await this.requestWithRetry(url, "archive", {
+      timeoutMs: this.archiveTimeoutMs,
+      maxBytes: MAX_ARCHIVE_BYTES,
+      attempts: ARCHIVE_ATTEMPTS,
+    });
+    if (!response.ok) {
+      throw new CodebergHttpError(
+        `Archive download failed with status ${response.status}`,
+        response.status,
+      );
+    }
+    return body;
+  }
+
   async fetchFile(sha: string | null, filePath: string): Promise<Buffer> {
     if (!isSafePath(filePath)) {
       throw new Error(`Unsafe Codeberg path: ${filePath}`);
@@ -146,7 +217,11 @@ export class CodebergClient {
       );
     }
 
-    const { response, body } = await this.requestWithRetry(url, "raw");
+    const { response, body } = await this.requestWithRetry(url, "raw", {
+      timeoutMs: this.downloadTimeoutMs,
+      maxBytes: MAX_FILE_BYTES,
+      attempts: REQUEST_ATTEMPTS,
+    });
     if (!response.ok) {
       throw new CodebergHttpError(
         `Raw download failed with status ${response.status} for ${filePath}`,
@@ -168,12 +243,18 @@ export class CodebergClient {
   private async requestWithRetry(
     url: string,
     label: string,
+    options: RequestOptions = {},
   ): Promise<{ response: { ok: boolean; status: number }; body: Buffer }> {
+    const attempts = options.attempts ?? REQUEST_ATTEMPTS;
     let lastError: unknown;
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
-        const result = await this.requestOnce(url, label);
-        if (result.status >= 500) {
+        const result = await this.requestOnce(url, label, options);
+        if (isRetryableStatus(result.status)) {
+          if (attempt < attempts) {
+            await sleep(retryDelay(attempt, result.retryAfterMs));
+            continue;
+          }
           throw new CodebergHttpError(
             `Codeberg ${label} request failed with status ${result.status}`,
             result.status,
@@ -185,15 +266,17 @@ export class CodebergClient {
         };
       } catch (error) {
         lastError = error;
-        if (error instanceof CodebergHttpError && error.status < 500) {
+        if (error instanceof CodebergHttpError && !isRetryableStatus(error.status)) {
           throw error;
         }
-        if (attempt === 1) {
-          this.logger.warn("codeberg_request_retry", {
-            label,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
+        if (attempt >= attempts) break;
+        this.logger.warn("codeberg_request_retry", {
+          label,
+          attempt,
+          attempts,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        await sleep(retryDelay(attempt));
       }
     }
     throw lastError instanceof Error
@@ -201,17 +284,26 @@ export class CodebergClient {
       : new Error(`Codeberg ${label} request failed`);
   }
 
-  private async requestOnce(url: string, label: string): Promise<RawResponse> {
+  private async requestOnce(
+    url: string,
+    label: string,
+    options: RequestOptions = {},
+  ): Promise<RawResponse> {
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    const maxBytes = options.maxBytes ?? MAX_FILE_BYTES;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort(new Error(`${label} request timed out`));
-    }, this.timeoutMs);
+    }, timeoutMs);
     timer.unref?.();
 
     try {
       const response = await this.fetchImpl(url, {
         headers: {
-          Accept: "application/json, text/plain, */*",
+          Accept:
+            label === "archive"
+              ? "application/octet-stream, application/gzip, */*"
+              : "application/json, text/plain, */*",
           "User-Agent": "nuvio-stremio-addon",
         },
         redirect: "follow",
@@ -220,19 +312,24 @@ export class CodebergClient {
 
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
-        return { status: response.status, ok: false, body: Buffer.alloc(0) };
+        return {
+          status: response.status,
+          ok: false,
+          body: Buffer.alloc(0),
+          retryAfterMs: parseRetryAfter(response.headers.get("retry-after")),
+        };
       }
 
       const contentLength = Number(response.headers.get("content-length") ?? "0");
-      if (Number.isFinite(contentLength) && contentLength > MAX_FILE_BYTES) {
+      if (Number.isFinite(contentLength) && contentLength > maxBytes) {
         await response.body?.cancel().catch(() => undefined);
-        throw new Error(`Response exceeds the ${MAX_FILE_BYTES} byte limit`);
+        throw new Error(`Response exceeds the ${maxBytes} byte limit`);
       }
 
       if (!response.body) {
         const body = Buffer.from(await response.arrayBuffer());
-        if (body.length > MAX_FILE_BYTES) {
-          throw new Error(`Response exceeds the ${MAX_FILE_BYTES} byte limit`);
+        if (body.length > maxBytes) {
+          throw new Error(`Response exceeds the ${maxBytes} byte limit`);
         }
         return { status: response.status, ok: true, body };
       }
@@ -245,10 +342,10 @@ export class CodebergClient {
         if (done) break;
         if (value) {
           total += value.byteLength;
-          if (total > MAX_FILE_BYTES) {
+          if (total > maxBytes) {
             controller.abort(new Error("Response size limit exceeded"));
             await reader.cancel().catch(() => undefined);
-            throw new Error(`Response exceeds the ${MAX_FILE_BYTES} byte limit`);
+            throw new Error(`Response exceeds the ${maxBytes} byte limit`);
           }
           chunks.push(Buffer.from(value));
         }
@@ -260,7 +357,7 @@ export class CodebergClient {
       };
     } catch (error) {
       if (controller.signal.aborted) {
-        throw new Error(`${label} request timed out after ${this.timeoutMs}ms`);
+        throw new Error(`${label} request timed out after ${timeoutMs}ms`);
       }
       throw error;
     } finally {

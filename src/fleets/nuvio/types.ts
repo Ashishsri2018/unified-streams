@@ -145,6 +145,9 @@ export interface AppConfig {
   scraperTimeoutMs: number;
   globalDeadlineMs: number;
   httpTimeoutMs: number;
+  archiveEnabled: boolean;
+  archiveTimeoutMs: number;
+  downloadTimeoutMs: number;
   streamCacheTtlMs: number;
   streamPartialCacheTtlMs: number;
   breakerFailureThreshold: number;

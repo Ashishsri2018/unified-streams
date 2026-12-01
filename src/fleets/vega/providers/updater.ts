@@ -8,6 +8,7 @@ import {
   type ProviderSelection,
 } from "../../../core/policy.js";
 import { isAdoptedUpstreamDisabled } from "../../../core/providerPolicy.js";
+import { readTarGz } from "../../../core/tarball.js";
 import type {
   HealthProviderStatus,
   HealthReport,
@@ -43,6 +44,8 @@ import {
 import { providerRootDir, StateStore } from "./state.js";
 
 const MAX_MODULE_BYTES = 2 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_ARCHIVE_TOTAL_BYTES = 128 * 1024 * 1024;
 const LOCK_STALE_MS = 10 * 60 * 1000;
 const BACKOFF_MS = [15 * 60 * 1000, 30 * 60 * 1000, 60 * 60 * 1000];
 const TEMP_MARKERS = [".tmp-", ".tmp", ".old-"];
@@ -61,6 +64,7 @@ interface SnapshotData {
   urlsBytes: Buffer;
   entries: UpstreamProviderEntry[];
   urls: UrlsSnapshot;
+  archiveFiles?: Map<string, Buffer>;
 }
 
 interface ProviderWorkResult {
@@ -792,7 +796,7 @@ export class Updater {
         data.entries,
         this.config.updateConcurrency,
         (entry) =>
-          this.stageProvider(entry, target.sha, staging),
+          this.stageProvider(entry, target.sha, staging, data.archiveFiles),
       );
       const successes = results.filter((result) => result.ok);
       const failed = results.filter((result) => !result.ok);
@@ -1015,15 +1019,55 @@ export class Updater {
     entry: UpstreamProviderEntry,
     sha: string,
     staging: string,
+    archiveFiles?: Map<string, Buffer>,
   ): Promise<ProviderWorkResult> {
     try {
-      const { files, bytes } = await this.downloadProviderModules(entry, sha);
+      const { files, bytes } = archiveFiles
+        ? await this.modulesFromArchive(entry, sha, archiveFiles)
+        : await this.downloadProviderModules(entry, sha);
       const dir = path.join(staging, entry.value);
       await this.writeModules(dir, files);
       return { entry, ok: true, bytes };
     } catch (error) {
       return { entry, ok: false, bytes: 0, error: errorMessage(error) };
     }
+  }
+
+  private async modulesFromArchive(
+    entry: UpstreamProviderEntry,
+    sha: string,
+    archiveFiles: Map<string, Buffer>,
+  ): Promise<{ files: Map<ModuleName, Buffer>; bytes: number }> {
+    const sourceDir = providerSourceDir(entry);
+    const files = new Map<ModuleName, Buffer>();
+    let bytes = 0;
+    for (const moduleName of PROVIDER_MODULES.required) {
+      const relative = `dist/${sourceDir}/${moduleName}.js`;
+      const content = archiveFiles.get(relative);
+      if (!content) return this.downloadProviderModules(entry, sha);
+      if (content.length < 1 || content.length > MAX_MODULE_BYTES) {
+        throw new Error(
+          `${moduleName}.js for ${entry.value} has invalid size (${content.length} bytes)`,
+        );
+      }
+      validateModuleHeader(content, entry, moduleName);
+      files.set(moduleName, content);
+      bytes += content.length;
+    }
+    for (const moduleName of PROVIDER_MODULES.optional) {
+      const relative = `dist/${sourceDir}/${moduleName}.js`;
+      const content = archiveFiles.get(relative);
+      if (!content) continue;
+      if (content.length < 1 || content.length > MAX_MODULE_BYTES) {
+        throw new Error(
+          `${moduleName}.js for ${entry.value} has invalid size (${content.length} bytes)`,
+        );
+      }
+      validateModuleHeader(content, entry, moduleName);
+      files.set(moduleName, content);
+      bytes += content.length;
+    }
+    return { files, bytes };
   }
 
   private async downloadProviderModules(
@@ -1092,6 +1136,42 @@ export class Updater {
   }
 
   private async fetchSnapshotData(target: TargetSnapshot): Promise<SnapshotData> {
+    if (this.config.archiveEnabled) {
+      const startedAt = Date.now();
+      try {
+        const archive = await this.source.fetchArchive(target.sha);
+        const archiveFiles = await readTarGz(archive, {
+          select: (relativePath) =>
+            relativePath === "manifest.json" ||
+            relativePath === "urls.json" ||
+            relativePath.startsWith("dist/"),
+          maxEntries: 5_000,
+          maxFileBytes: 8 * 1024 * 1024,
+          maxTotalBytes: MAX_ARCHIVE_TOTAL_BYTES,
+          maxCompressedBytes: MAX_ARCHIVE_BYTES,
+        });
+        const manifestBytes = archiveFiles.get("manifest.json");
+        const urlsBytes = archiveFiles.get("urls.json");
+        if (!manifestBytes) throw new Error("archive is missing manifest.json");
+        if (!urlsBytes) throw new Error("archive is missing urls.json");
+        const entries = parseManifest(manifestBytes);
+        if (entries.length === 0) throw new Error("manifest.json has no providers");
+        const urls = parseUrls(urlsBytes);
+        this.logger.info("provider_archive_downloaded", {
+          sha: target.sha,
+          files: archiveFiles.size,
+          bytes: archive.length,
+          durationMs: Date.now() - startedAt,
+        });
+        return { manifestBytes, urlsBytes, entries, urls, archiveFiles };
+      } catch (error) {
+        this.logger.warn("provider_archive_fallback", {
+          sha: target.sha,
+          error: errorMessage(error),
+        });
+      }
+    }
+
     const [manifestBytes, urlsBytes] = await Promise.all([
       this.source.fetchFile(target.sha, "manifest.json"),
       this.source.fetchFile(target.sha, "urls.json"),

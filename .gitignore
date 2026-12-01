@@ -6,6 +6,8 @@ coverage/
 *.log
 .DS_Store
 /data/
+# Local provider link probe (script + result files)
+/data/provider-link-check/
 docs/bugs.md
 docs/nuvio-provider-mapping.md
 docs/provider-compatibility.md
