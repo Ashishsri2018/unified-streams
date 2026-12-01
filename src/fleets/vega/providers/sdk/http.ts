@@ -99,6 +99,11 @@ function isAbortLike(error: unknown): boolean {
   return candidate?.name === "AbortError" || candidate?.code === "ABORT_ERR";
 }
 
+function isMissingModuleError(error: unknown): boolean {
+  const candidate = error as { code?: string } | null;
+  return candidate?.code === "MODULE_NOT_FOUND";
+}
+
 function appendHeader(
   gathered: Map<string, string[]>,
   name: string,
@@ -386,14 +391,16 @@ export class HttpTransport implements HttpTransportApi {
     return result;
   }
 
-  private disableCurl(error: unknown): void {
+  private disableCurl(error: unknown, silent = false): void {
     this.curlBroken = true;
     this.curlApi = null;
-    if (!this.curlWarningLogged) {
-      this.curlWarningLogged = true;
-      this.logger.warn("http.curl_cffi_unavailable", {
-        error: error instanceof Error ? error.name : typeof error,
-      });
+    if (this.curlWarningLogged) return;
+    this.curlWarningLogged = true;
+    const fields = { error: error instanceof Error ? error.name : typeof error };
+    if (silent) {
+      this.logger.debug("http.curl_cffi_unavailable", fields);
+    } else {
+      this.logger.warn("http.curl_cffi_unavailable", fields);
     }
   }
 
@@ -407,7 +414,7 @@ export class HttpTransport implements HttpTransportApi {
       this.curlApi = api;
       return api;
     } catch (error) {
-      this.disableCurl(error);
+      this.disableCurl(error, isMissingModuleError(error));
       return null;
     }
   }

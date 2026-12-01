@@ -346,6 +346,19 @@ function axiosErrorCode(error: unknown, aborted: boolean): string {
   return "ERR_NETWORK";
 }
 
+function redirectTargetFromLocation(location: string): string | null {
+  try {
+    const redirector = new URL(location);
+    const target = redirector.searchParams.get("url");
+    if (!target) return null;
+    const resolved = new URL(target);
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return null;
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
 function createAxiosAdapter(transport: HttpTransportApi): AxiosAdapter {
   return async (config): Promise<AxiosResponse> => {
     const headers = axiosHeaderRecord(config.headers);
@@ -357,7 +370,7 @@ function createAxiosAdapter(transport: HttpTransportApi): AxiosAdapter {
       url,
       method: (config.method ?? "GET").toUpperCase(),
       headers,
-      redirect: "follow",
+      redirect: config.maxRedirects === 0 ? "manual" : "follow",
     };
     if (data !== undefined) request.body = data;
     if (config.timeout && config.timeout > 0) request.timeoutMs = config.timeout;
@@ -417,6 +430,12 @@ function createAxiosAdapter(transport: HttpTransportApi): AxiosAdapter {
     }
 
     const responseHeaders: Record<string, string | string[]> = { ...response.headers };
+    if (request.redirect === "manual" && response.status >= 300 && response.status < 400) {
+      const location = responseHeaders["location"];
+      const target =
+        typeof location === "string" ? redirectTargetFromLocation(location) : null;
+      if (target) responseHeaders["location"] = target;
+    }
     if (response.setCookies && response.setCookies.length > 0) {
       responseHeaders["set-cookie"] = response.setCookies;
     }
