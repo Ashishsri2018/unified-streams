@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Browser, BrowserContext } from 'playwright';
 import { isPrivateHostname } from './manifestProxyConfig.js';
+import { redactString, sanitizeUrl } from './redact.js';
 
 export interface WebViewResult {
   url: string;
@@ -15,6 +16,15 @@ export type WebViewOpener = (
 ) => Promise<WebViewResult>;
 
 export type BrowserLauncher = () => Promise<Browser>;
+
+export type WebViewWarningHandler = (
+  event: string,
+  fields?: Record<string, unknown>,
+) => void;
+
+export interface WebViewOpenerOptions {
+  onWarning?: WebViewWarningHandler;
+}
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
@@ -57,6 +67,10 @@ function wafUnavailable(): Error {
   return error;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function validateUrl(rawUrl: string): URL {
   if (typeof rawUrl !== 'string' || !rawUrl.trim() || rawUrl.length > MAX_URL_LENGTH) {
     throw rejected('invalid URL');
@@ -90,7 +104,11 @@ function sanitizeHeaders(raw: Record<string, string> | undefined): Record<string
   return headers;
 }
 
-export function createWebViewOpener(launch: BrowserLauncher): WebViewOpener {
+export function createWebViewOpener(
+  launch: BrowserLauncher,
+  options: WebViewOpenerOptions = {},
+): WebViewOpener {
+  const warn = options.onWarning ?? (() => undefined);
   return async (rawUrl, rawOptions) => {
     const target = validateUrl(rawUrl);
     const options = WebViewOptionsSchema.parse(rawOptions ?? {});
@@ -101,7 +119,11 @@ export function createWebViewOpener(launch: BrowserLauncher): WebViewOpener {
     let browser: Browser;
     try {
       browser = await launch();
-    } catch {
+    } catch (error) {
+      warn('webview_launch_failed', {
+        host: target.host,
+        reason: redactString(errorMessage(error)),
+      });
       throw wafUnavailable();
     }
 
@@ -115,7 +137,11 @@ export function createWebViewOpener(launch: BrowserLauncher): WebViewOpener {
       let response: { status(): number } | null;
       try {
         response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
-      } catch {
+      } catch (error) {
+        warn('webview_navigation_failed', {
+          url: sanitizeUrl(target.href),
+          reason: redactString(errorMessage(error)),
+        });
         throw wafUnavailable();
       }
       if (!response) throw wafUnavailable();
@@ -143,7 +169,7 @@ export function createWebViewOpener(launch: BrowserLauncher): WebViewOpener {
 
 let browserPromise: Promise<Browser> | null = null;
 
-async function launchChromium(): Promise<Browser> {
+export async function launchChromium(): Promise<Browser> {
   if (!browserPromise) {
     browserPromise = (async () => {
       const { chromium } = await import('playwright');

@@ -78,4 +78,23 @@ describe('provider web view helper', () => {
       code: 'WAF_REQUIRED',
     });
   });
+
+  it('logs a redacted launch failure reason', async () => {
+    const onWarning = vi.fn();
+    const launch = vi.fn(async (): Promise<Browser> => {
+      throw new Error('launch failed at https://x.test/?token=abc&cf_clearance=secret');
+    }) as unknown as BrowserLauncher;
+
+    await expect(
+      createWebViewOpener(launch, { onWarning })('https://vixsrc.to/embed/240126'),
+    ).rejects.toMatchObject({ code: 'WAF_REQUIRED' });
+
+    expect(onWarning).toHaveBeenCalledWith(
+      'webview_launch_failed',
+      expect.objectContaining({
+        host: 'vixsrc.to',
+        reason: expect.not.stringContaining('token=abc'),
+      }),
+    );
+  });
 });

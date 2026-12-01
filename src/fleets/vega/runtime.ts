@@ -1,5 +1,5 @@
 import path from "node:path";
-import { closeBrowser, openWebView } from "../../core/browser.js";
+import { closeBrowser, createWebViewOpener, launchChromium } from "../../core/browser.js";
 import type { AppConfig } from "./config.js";
 import type { LoggerLike, ProviderContextLike } from "./types.js";
 import { ensureDir } from "./util/fs.js";
@@ -51,6 +51,9 @@ export async function createRuntime(config: AppConfig, logger: LoggerLike): Prom
     logger,
     defaultTimeoutMs: config.httpTimeoutMs,
     fetchImpl: nativeFetch,
+  });
+  const openWebView = createWebViewOpener(launchChromium, {
+    onWarning: (event, fields) => logger.warn(event, fields),
   });
   const context = createProviderContext({
     transport,
