@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { StreamFilterConfig } from './filters.js';
+import {
+  DEFAULT_STREAM_SORT,
+  STREAM_SORT_OPTIONS,
+  type StreamFilterConfig,
+} from './filters.js';
 
 export const UserConfigSchema = z.object({
   v: z.literal(2).default(2),
@@ -11,6 +15,7 @@ export const UserConfigSchema = z.object({
   subtitleMode: z.enum(['all', 'none', 'languages']).default('all'),
   subtitleLangs: z.array(z.string().min(1).max(20)).max(20).default([]),
   includeUnknownSubtitleLang: z.boolean().default(true),
+  sortBy: z.enum(STREAM_SORT_OPTIONS).catch(DEFAULT_STREAM_SORT),
   backends: z.array(z.enum(['sa7', 'nuvio', 'vega'])).min(1).default(['sa7', 'nuvio', 'vega']),
 });
 
@@ -26,6 +31,7 @@ export const DEFAULT_USER_CONFIG: UserConfig = {
   subtitleMode: 'all',
   subtitleLangs: [],
   includeUnknownSubtitleLang: true,
+  sortBy: DEFAULT_STREAM_SORT,
   backends: ['sa7', 'nuvio', 'vega'],
 };
 
@@ -109,5 +115,6 @@ export function toFilterConfig(config: UserConfig): StreamFilterConfig {
     subtitleMode,
     subtitleLangs: config.subtitleLangs,
     includeUnknownSubtitleLang: config.includeUnknownSubtitleLang,
+    sortBy: config.sortBy,
   };
 }

@@ -1,6 +1,7 @@
 import { UI_CRITICAL_CSS, UI_CSS_URL, UI_JS_URL } from './assets.js';
 import { serializeBootstrap, type UiBootstrap, type UiTab } from './bootstrap.js';
 import { DEFAULT_USER_CONFIG, type UserConfig } from '../userConfig.js';
+import { STREAM_SORT_LABELS, STREAM_SORT_OPTIONS } from '../filters.js';
 import { activeFilterCount, configSummary } from './shared.js';
 
 export interface ConfigurePageOptions {
@@ -261,6 +262,13 @@ function filtersPanel(): string {
           <div class="switch-copy"><strong>Include unknown size</strong><span>Available when a size limit is set.</span></div>
           <button type="button" class="switch" id="includeUnknownSize" role="switch" aria-checked="true" aria-label="Include unknown file size" data-action="switch" data-config="includeUnknownSize"></button>
         </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title"><h3>Sorting</h3>${helpTip('sort', 'How stream sorting works', 'Chooses the order of the streams that survived filtering. Streams with an unknown resolution or size stay at the end.')}</div></div>
+        <div class="field"><label for="sortBy">Stream order</label><select id="sortBy">${STREAM_SORT_OPTIONS.map(
+          (value) => `<option value="${value}">${STREAM_SORT_LABELS[value]}</option>`,
+        ).join('')}</select></div>
+        <p class="field-help">Sorting changes playback order only; it does not remove streams.</p>
       </div>
       <div class="card">
         <div class="card-head"><div class="card-title"><h3>Subtitles</h3>${helpTip('subs', 'How subtitle filtering works', 'Only attached subtitle tracks are filtered. Streams are never removed because of subtitles.')}</div></div>

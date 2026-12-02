@@ -22,6 +22,8 @@ describe('shared UI assets', () => {
     expect(UI_CSS).not.toMatch(/\.grid\{/);
     expect(UI_CSS).toMatch(/\.grid-4\{[^}]*repeat\(4/);
     expect(UI_JS).toContain('[data-action]');
+    expect(UI_JS).toContain('SORT_OPTIONS');
+    expect(UI_JS).toContain("sortBy");
     expect(UI_JS_VERSION).toMatch(/^[0-9a-f]{8}$/);
     expect(UI_JS).not.toContain('import ');
   });

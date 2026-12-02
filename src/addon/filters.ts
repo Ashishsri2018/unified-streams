@@ -29,6 +29,26 @@ export interface StremioStream {
   [key: string]: unknown;
 }
 
+export const STREAM_SORT_OPTIONS = [
+  'default',
+  'resolution-desc',
+  'resolution-asc',
+  'size-desc',
+  'size-asc',
+] as const;
+
+export type StreamSort = (typeof STREAM_SORT_OPTIONS)[number];
+
+export const DEFAULT_STREAM_SORT: StreamSort = 'default';
+
+export const STREAM_SORT_LABELS: Record<StreamSort, string> = {
+  default: 'Default (best match)',
+  'resolution-desc': 'Resolution: high to low',
+  'resolution-asc': 'Resolution: low to high',
+  'size-desc': 'File size: large to small',
+  'size-asc': 'File size: small to large',
+};
+
 export interface StreamFilterConfig {
   minRes: number | null;
   maxRes: number | null;
@@ -38,6 +58,8 @@ export interface StreamFilterConfig {
   subtitleMode: 'all' | 'none' | 'languages';
   subtitleLangs: string[];
   includeUnknownSubtitleLang: boolean;
+  /** Optional for callers that predate user-selectable ordering. */
+  sortBy?: StreamSort;
 }
 
 export function filterStream(stream: StremioStream, config: StreamFilterConfig): StremioStream | null {

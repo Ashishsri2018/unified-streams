@@ -11,7 +11,7 @@ passes them to your player.
 
 - One add-on for movies and TV shows.
 - Results from several sources combined into one list.
-- Optional filters for quality and file size.
+- Optional filters for quality and file size, plus stream sorting by resolution or file size.
 - Subtitles and movie details are kept as they are.
 - Sources refresh automatically about once a day.
 
@@ -52,7 +52,8 @@ and start commands.
    - On another device or server: `http://YOUR-SERVER-ADDRESS:7000/manifest.json`
 
 Open `http://YOUR-SERVER-ADDRESS:7000/` (or `/configure`) in a browser to choose
-which sources to use and set your filters. The homepage opens on the overview.
+which sources to use, set your filters and choose the stream sort order. The homepage
+opens on the overview.
 
 ## Optional: personal accounts and extra features
 

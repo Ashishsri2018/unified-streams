@@ -421,4 +421,55 @@ describe('classifier and merger', () => {
     expect(merged).toHaveLength(1);
     expect(merged[0].title).toBe('Vega 1080p');
   });
+
+  it('applies explicit resolution and size sorting with unknown values last', () => {
+    const defaultFilters: StreamFilterConfig = {
+      minRes: null,
+      maxRes: null,
+      includeUnknownRes: true,
+      maxSizeGB: null,
+      includeUnknownSize: true,
+      subtitleMode: 'all',
+      subtitleLangs: [],
+      includeUnknownSubtitleLang: true,
+    };
+    const inputs: FleetStreamsInput[] = [
+      {
+        fleet: 'nuvio',
+        streams: [
+          { title: '4K 2 GB', quality: '2160p', url: 'https://cdn.test/2160.mp4' },
+          { title: 'Unknown quality and size', url: 'https://cdn.test/unknown.mp4' },
+          { title: '1080p 8 GB', quality: '1080p', url: 'https://cdn.test/1080.mp4' },
+          { title: '720p 500 MB', quality: '720p', url: 'https://cdn.test/720.mp4' },
+        ],
+      },
+    ];
+    const urls = (sortBy: 'resolution-asc' | 'resolution-desc' | 'size-asc' | 'size-desc') =>
+      mergeAndFilterStreams(inputs, { ...defaultFilters, sortBy }, 10).map((stream) => stream.url);
+
+    expect(urls('resolution-asc')).toEqual([
+      'https://cdn.test/720.mp4',
+      'https://cdn.test/1080.mp4',
+      'https://cdn.test/2160.mp4',
+      'https://cdn.test/unknown.mp4',
+    ]);
+    expect(urls('resolution-desc')).toEqual([
+      'https://cdn.test/2160.mp4',
+      'https://cdn.test/1080.mp4',
+      'https://cdn.test/720.mp4',
+      'https://cdn.test/unknown.mp4',
+    ]);
+    expect(urls('size-asc')).toEqual([
+      'https://cdn.test/720.mp4',
+      'https://cdn.test/2160.mp4',
+      'https://cdn.test/1080.mp4',
+      'https://cdn.test/unknown.mp4',
+    ]);
+    expect(urls('size-desc')).toEqual([
+      'https://cdn.test/1080.mp4',
+      'https://cdn.test/2160.mp4',
+      'https://cdn.test/720.mp4',
+      'https://cdn.test/unknown.mp4',
+    ]);
+  });
 });

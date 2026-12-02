@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { encodeUserConfig, decodeUserConfig, DEFAULT_USER_CONFIG } from '../../src/addon/userConfig.js';
+import {
+  encodeUserConfig,
+  decodeUserConfig,
+  toFilterConfig,
+  DEFAULT_USER_CONFIG,
+} from '../../src/addon/userConfig.js';
 
 describe('userConfig encoding and decoding', () => {
   it('encodes and decodes v2 config correctly', () => {
@@ -10,6 +15,7 @@ describe('userConfig encoding and decoding', () => {
       maxSizeGB: 5.5,
       subtitleMode: 'languages' as const,
       subtitleLangs: ['en', 'hi'],
+      sortBy: 'size-desc' as const,
       backends: ['sa7' as const, 'nuvio' as const],
     };
 
@@ -22,6 +28,8 @@ describe('userConfig encoding and decoding', () => {
     expect(decoded.maxSizeGB).toBe(5.5);
     expect(decoded.subtitleMode).toBe('languages');
     expect(decoded.subtitleLangs).toEqual(['en', 'hi']);
+    expect(decoded.sortBy).toBe('size-desc');
+    expect(toFilterConfig(decoded).sortBy).toBe('size-desc');
     expect(decoded.backends).toEqual(['sa7', 'nuvio']);
   });
 
@@ -36,6 +44,24 @@ describe('userConfig encoding and decoding', () => {
     expect(decoded.backends).toEqual(['sa7', 'vega']);
     expect(decoded.maxRes).toBeNull();
     expect(decoded.subtitleMode).toBe('all');
+  });
+
+  it('defaults the sort for older v2 configs without the field', () => {
+    const encoded = Buffer.from(JSON.stringify({ v: 2, maxRes: 1080 })).toString('base64url');
+    const decoded = decodeUserConfig(encoded);
+
+    expect(decoded.maxRes).toBe(1080);
+    expect(decoded.sortBy).toBe('default');
+  });
+
+  it('falls back to the default sort without discarding other valid fields', () => {
+    const encoded = Buffer.from(
+      JSON.stringify({ v: 2, maxRes: 720, sortBy: 'bogus-order' }),
+    ).toString('base64url');
+    const decoded = decodeUserConfig(encoded);
+
+    expect(decoded.maxRes).toBe(720);
+    expect(decoded.sortBy).toBe('default');
   });
 
   it('safely handles invalid JSON and malformed input', () => {

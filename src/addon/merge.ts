@@ -1,4 +1,11 @@
-import { StremioStream, StreamFilterConfig, filterStream, inferResolution } from './filters.js';
+import {
+  StremioStream,
+  StreamFilterConfig,
+  StreamSort,
+  filterStream,
+  inferResolution,
+  inferSizeBytes,
+} from './filters.js';
 import { isBlockerUrl, isArchiveUrl, isExternalUrl, canonicalizeStreamKey } from './classifier.js';
 import { normalizeDrm } from '../core/drm.js';
 import { getContainerRank } from '../core/streamQuality.js';
@@ -127,6 +134,26 @@ function normalizeStreamItem(stream: StremioStream, fleet: string): StremioStrea
   return cleanStream;
 }
 
+function compareOptionalNumber(a: number | null, b: number | null, direction: 1 | -1): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return direction * (a - b);
+}
+
+function sortStreams(streams: StremioStream[], sortBy: StreamSort | undefined): StremioStream[] {
+  if (!sortBy || sortBy === 'default' || streams.length < 2) return streams;
+  const byResolution = sortBy === 'resolution-desc' || sortBy === 'resolution-asc';
+  const direction = sortBy.endsWith('asc') ? 1 : -1;
+  return [...streams].sort((a, b) =>
+    compareOptionalNumber(
+      byResolution ? inferResolution(a) : inferSizeBytes(a),
+      byResolution ? inferResolution(b) : inferSizeBytes(b),
+      direction,
+    ),
+  );
+}
+
 function getStreamDedupeKey(stream: StremioStream): string {
   const url = stream.url || stream.externalUrl;
   if (url) return canonicalizeStreamKey(url);
@@ -191,10 +218,12 @@ export function mergeAndFilterStreams(
     if (filtered) {
       if (key) seenKeys.add(key);
       finalStreams.push(filtered);
-      if (finalStreams.length >= maxStreams) break;
     }
   }
 
-  if (!manifestProxy) return finalStreams;
-  return finalStreams.map((stream) => rewriteManifestStreamUrl(stream, manifestProxy));
+  // Dedupe/filter use the default quality ranking; apply the viewer's chosen
+  // order only after survivors are known, then enforce the output cap.
+  const ordered = sortStreams(finalStreams, filterConfig.sortBy).slice(0, maxStreams);
+  if (!manifestProxy) return ordered;
+  return ordered.map((stream) => rewriteManifestStreamUrl(stream, manifestProxy));
 }

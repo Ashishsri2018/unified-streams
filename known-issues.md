@@ -12,6 +12,7 @@ Detail lives in the code, tests and `memory.md`.
 - **GramCinema expiry (11-26, implemented, live check pending):** links return 410 quickly; `/proxy/gramcinema` re-signs on playback (7-day token, 5-minute cache) and Nuvio emits lazy placeholders. Caveats: 100 `genLink` calls/day, player must follow the 302 and reach the CDN, cannot refresh after token expiry, replicas need a shared secret.
 
 ## Filtering and deduplication
+- **Stream sorting (12-02, accepted):** `UserConfig.sortBy` controls the final stream order (`default`, resolution high/low, size large/small). Sorting runs after filtering and dedupe so duplicate selection still prefers Nuvio over Vega/SA7, and then the output cap applies. Streams with unknown resolution or size always sort last; ties keep the default order. The sort only reorders survivors and never removes streams.
 - **Absolute anime numbering (11-22, accepted):** four-digit episodes match, but `S01E1100` labels are rejected for later seasons; seasonless titles still match.
 - **AniChan `xandril` (11-21, open):** no anime gating, 60-point substring scoring and loose season regex cause wrong-title/arc matches; deny it or gate by metadata.
 - **Torrent dedupe (11-20, latent):** `infoHash` and `magnet:` forms get different keys; key on `infoHash` + `fileIdx` first.

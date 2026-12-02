@@ -5,6 +5,7 @@ import {
   encodeUserConfig,
   type UserConfig,
 } from '../userConfig.js';
+import { STREAM_SORT_LABELS } from '../filters.js';
 
 /**
  * Pure helpers shared by the server renderers, the catalog route, and the
@@ -101,6 +102,7 @@ export function configSummary(value: unknown): SummaryItem[] {
     label: 'File size',
     value: config.maxSizeGB === null ? 'No limit' : `Up to ${config.maxSizeGB} GB`,
   });
+  items.push({ label: 'Order', value: STREAM_SORT_LABELS[config.sortBy] });
   items.push({
     label: 'Subtitles',
     value:

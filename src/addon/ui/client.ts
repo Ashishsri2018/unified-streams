@@ -9,10 +9,18 @@ export const UI_CLIENT_JS = `(function () {
   var DEFAULTS = {
     v: 2, minRes: null, maxRes: null, includeUnknownRes: true,
     maxSizeGB: null, includeUnknownSize: true, subtitleMode: 'all',
-    subtitleLangs: [], includeUnknownSubtitleLang: true,
+    subtitleLangs: [], includeUnknownSubtitleLang: true, sortBy: 'default',
     backends: ['sa7', 'nuvio', 'vega']
   };
   var FLEETS = ['sa7', 'nuvio', 'vega'];
+  var SORT_OPTIONS = ['default', 'resolution-desc', 'resolution-asc', 'size-desc', 'size-asc'];
+  var SORT_LABELS = {
+    'default': 'Default (best match)',
+    'resolution-desc': 'Resolution: high to low',
+    'resolution-asc': 'Resolution: low to high',
+    'size-desc': 'File size: large to small',
+    'size-asc': 'File size: small to large'
+  };
   var TABS = ['overview', 'sources', 'filters', 'install'];
   var META = {
     overview: ['Overview', 'Three fleets, one stream gateway.'],
@@ -74,6 +82,7 @@ export const UI_CLIENT_JS = `(function () {
     config.includeUnknownRes = config.includeUnknownRes !== false;
     config.includeUnknownSize = config.includeUnknownSize !== false;
     config.includeUnknownSubtitleLang = config.includeUnknownSubtitleLang !== false;
+    if (SORT_OPTIONS.indexOf(config.sortBy) === -1) config.sortBy = 'default';
     if (config.subtitleMode !== 'none' && config.subtitleMode !== 'languages') config.subtitleMode = 'all';
     var seen = {};
     var langs = [];
@@ -141,6 +150,7 @@ export const UI_CLIENT_JS = `(function () {
       { label: 'Fleets', value: config.backends.join(', ') },
       { label: 'Resolution', value: resolution },
       { label: 'File size', value: config.maxSizeGB === null ? 'No limit' : 'Up to ' + config.maxSizeGB + ' GB' },
+      { label: 'Order', value: SORT_LABELS[config.sortBy] || SORT_LABELS['default'] },
       { label: 'Subtitles', value: subtitles }
     ];
   }
@@ -272,6 +282,7 @@ export const UI_CLIENT_JS = `(function () {
     fillSelect('minRes', config.minRes);
     fillSelect('maxRes', config.maxRes);
     if (byId('maxSizeGB')) byId('maxSizeGB').value = config.maxSizeGB === null ? '' : String(config.maxSizeGB);
+    if (byId('sortBy')) byId('sortBy').value = config.sortBy;
     if (byId('subtitleLangs')) byId('subtitleLangs').value = '';
     setSwitch(byId('includeUnknownRes'), config.includeUnknownRes);
     setSwitch(byId('includeUnknownSize'), config.includeUnknownSize);
@@ -818,6 +829,7 @@ export const UI_CLIENT_JS = `(function () {
     state.config.subtitleMode = 'all';
     state.config.subtitleLangs = [];
     state.config.includeUnknownSubtitleLang = true;
+    state.config.sortBy = 'default';
     syncControls();
     updateDerivedOnly();
   }
@@ -935,6 +947,11 @@ export const UI_CLIENT_JS = `(function () {
       }
     });
 
+    var sortSelect = byId('sortBy');
+    if (sortSelect) sortSelect.addEventListener('change', function () {
+      state.config.sortBy = SORT_OPTIONS.indexOf(sortSelect.value) === -1 ? 'default' : sortSelect.value;
+      updateDerivedOnly();
+    });
     ['minRes', 'maxRes', 'maxSizeGB'].forEach(function (id) {
       var node = byId(id);
       if (!node) return;

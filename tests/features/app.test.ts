@@ -206,6 +206,9 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(res.text).toContain('data-tab="install"');
     expect(res.text).not.toContain('data-tab="status"');
     expect(res.text).toContain('id="fleet-switch-sa7"');
+    expect(res.text).toContain('id="sortBy"');
+    expect(res.text).toContain('Resolution: high to low');
+    expect(res.text).toContain('File size: large to small');
     expect(res.text).toContain('data-action="tip"');
     expect(res.text).toContain('role="tooltip"');
     expect(csp).toContain("connect-src 'self'");
@@ -214,6 +217,7 @@ describe('gateway HTTP endpoints and contract', () => {
   it('GET /:config/configure prefills the saved configuration', async () => {
     const encoded = encodeUserConfig({
       maxRes: 720,
+      sortBy: 'resolution-desc',
       backends: ['vega'],
       subtitleLangs: ['en', 'es'],
       includeUnknownSubtitleLang: false,
@@ -223,6 +227,7 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(res.text).toContain('id="us-bootstrap"');
     expect(res.text).toContain('data-panel="sources"');
     expect(res.text).toContain('"maxRes":720');
+    expect(res.text).toContain('"sortBy":"resolution-desc"');
     expect(res.text).toContain('"backends":["vega"]');
     expect(res.text).toContain('"subtitleLangs":["en","es"]');
     expect(res.text).toContain('"includeUnknownSubtitleLang":false');
