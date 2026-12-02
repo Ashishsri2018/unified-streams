@@ -672,7 +672,7 @@ function renderProxy(data) {
     return '<tr>'
       + '<td class="mono">' + esc(entry.match) + '</td>'
       + '<td>' + pill(full ? "on" : "off", full ? "full (segments)" : "manifest") + '</td>'
-      + '<td class="muted">' + esc(headers || "—") + '</td>'
+      + '<td class="muted">' + esc(headers || "auto from stream") + '</td>'
       + '<td>' + state + '</td>'
       + '<td class="row-actions">'
       + '<button type="button" data-proxy-mode="' + esc(entry.id) + '" data-mode="' + (full ? "manifest" : "full") + '">' + (full ? "Manifest only" : "Proxy segments") + '</button>'
@@ -920,7 +920,7 @@ setInterval(loadHealth, 15000);`;
 </section>
 ${options.manifestProxyEnabled ? `<section class="section">
   <div class="section-head"><h2>Manifest proxy</h2><span class="muted" id="proxy-version"></span></div>
-  <p class="muted">Changes save to this instance's Cloudflare settings row automatically when backup is configured. Manifest mode proxies only playlists. Full mode also routes media segments through the configured Cloudflare segment Worker (requires SEGMENT_PROXY_BASE_URL).</p>
+  <p class="muted">Changes save to this instance's Cloudflare settings row automatically when backup is configured. Headers are read from each provider stream automatically; add headers here only to override them. Manifest mode proxies only playlists. Full mode also routes media segments through the configured Cloudflare segment Worker (requires SEGMENT_PROXY_BASE_URL).</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>URL prefix</th><th>Mode</th><th>Headers</th><th>State</th><th>Actions</th></tr></thead>
@@ -933,9 +933,9 @@ ${options.manifestProxyEnabled ? `<section class="section">
       <option value="manifest">Manifest only</option>
       <option value="full">Manifest + segments</option>
     </select>
-    <input id="proxy-referer" class="search-input" type="text" placeholder="Referer (optional)" aria-label="Referer header" />
-    <input id="proxy-origin" class="search-input" type="text" placeholder="Origin (optional)" aria-label="Origin header" />
-    <input id="proxy-ua" class="search-input" type="text" placeholder="User-Agent (optional)" aria-label="User-Agent header" />
+    <input id="proxy-referer" class="search-input" type="text" placeholder="Referer override (optional)" aria-label="Referer header override" />
+    <input id="proxy-origin" class="search-input" type="text" placeholder="Origin override (optional)" aria-label="Origin header override" />
+    <input id="proxy-ua" class="search-input" type="text" placeholder="User-Agent override (optional)" aria-label="User-Agent header override" />
     <button type="button" id="proxy-add">Add</button>
   </div>
 </section>` : ''}

@@ -119,6 +119,33 @@ describe('manifest proxy tokens and rewrite', () => {
     expect(verifyManifestProxyToken(tampered, SECRET, now)).toBeNull();
   });
 
+  it('carries sanitized provider headers in manifest tokens', () => {
+    const now = 1_700_000_000_000;
+    const headers = {
+      Referer: 'https://provider.example/',
+      'X-Provider-Token': 'abc',
+      Host: 'evil.example',
+      Cookie: 'session=secret',
+      'X-Injected': 'ok\r\nX-Bad: yes',
+      'X-Too-Long': 'x'.repeat(1025),
+    };
+    const token = signManifestProxyToken(
+      'https://moon.goldenkite.top/a.m3u8',
+      SECRET,
+      TTL,
+      now,
+      headers,
+    );
+    expect(verifyManifestProxyToken(token, SECRET, now + 1000)).toEqual({
+      url: 'https://moon.goldenkite.top/a.m3u8',
+      exp: now + TTL,
+      headers: {
+        Referer: 'https://provider.example/',
+        'X-Provider-Token': 'abc',
+      },
+    });
+  });
+
   it('rewrites master and media playlists, keeping segments direct', () => {
     const source = [
       '#EXTM3U',
@@ -155,6 +182,32 @@ describe('manifest proxy tokens and rewrite', () => {
     const childToken = new URL(lines[4]).searchParams.get('t') ?? '';
     expect(verifyManifestProxyToken(childToken, SECRET, 1_700_000_000_000)?.url).toBe(
       'https://moon.goldenkite.top/video/index.m3u8',
+    );
+  });
+
+  it('propagates provider headers to nested playlist tokens', () => {
+    const now = 1_700_000_000_000;
+    const headers = {
+      Referer: 'https://provider.example/',
+      'X-Provider-Token': 'abc',
+    };
+    const output = rewriteManifest(
+      '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nvideo/index.m3u8\n',
+      'https://moon.goldenkite.top/master.m3u8',
+      BASE,
+      SECRET,
+      TTL,
+      now,
+      undefined,
+      headers,
+    );
+    const childUrl = output.split('\n')[2];
+    expect(verifyManifestProxyToken(new URL(childUrl).searchParams.get('t') ?? '', SECRET, now)).toEqual(
+      {
+        url: 'https://moon.goldenkite.top/video/index.m3u8',
+        exp: now + TTL,
+        headers,
+      },
     );
   });
 
@@ -390,6 +443,9 @@ describe('manifest proxy tokens and rewrite', () => {
       );
       const byName = Object.fromEntries(merged.map((stream) => [stream.name, stream]));
       expect(byName.Vidy.url).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+      expect(decodeToken(byName.Vidy.url ?? '')).toMatchObject({
+        h: { Referer: 'https://www.vidy.st/' },
+      });
       expect(byName.Vidy.behaviorHints).toMatchObject({
         proxyHeaders: { request: { Referer: 'https://www.vidy.st/' } },
         notWebReady: true,
@@ -486,6 +542,65 @@ describe('manifest proxy route', () => {
       expect(withoutProxy.status).toBe(200);
       expect(withoutProxy.text).toContain('https://sun2.warmsquare.top/r6/seg/1.ts');
       expect(withoutProxy.text).not.toContain('/proxy/segment');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('merges token headers with manual entry headers and forwards them to segments', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const fetchImpl = vi.fn(async () =>
+        new Response(
+          '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="audio/child.m3u8"\n#EXTINF:6,\nseg/1.ts\n',
+          { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } },
+        ),
+      );
+      const token = signManifestProxyToken(
+        'https://sun2.warmsquare.top/r6/master.m3u8',
+        SECRET,
+        TTL,
+        Date.now(),
+        {
+          Referer: 'https://auto.example/',
+          'X-Provider-Token': 'abc',
+          Host: 'evil.example',
+          Cookie: 'session=secret',
+        },
+      );
+      const app = makeApp(
+        store,
+        runtime(store, {
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+          segmentProxy: { baseUrl: 'https://segments.example', ttlMs: 3_600_000 },
+        }),
+      );
+      const response = await request(app).get(`/proxy/manifest?t=${encodeURIComponent(token)}`);
+      expect(response.status).toBe(200);
+
+      const call = fetchImpl.mock.calls[0] as [string, RequestInit];
+      const requestHeaders = call[1].headers as Record<string, string>;
+      expect(requestHeaders).toMatchObject({
+        Referer: 'https://www.vidy.st/',
+        'X-Provider-Token': 'abc',
+      });
+      expect(requestHeaders).not.toHaveProperty('Host');
+      expect(requestHeaders).not.toHaveProperty('Cookie');
+
+      const childLine = response.text.split('\n')[1];
+      const childUrl = /URI="([^"]+)"/.exec(childLine)?.[1] ?? '';
+      expect(decodeToken(childUrl).h).toEqual({
+        Referer: 'https://auto.example/',
+        'X-Provider-Token': 'abc',
+      });
+
+      const segmentUrl = response.text.split('\n')[3];
+      expect(decodeToken(segmentUrl)).toMatchObject({
+        h: {
+          Referer: 'https://www.vidy.st/',
+          'X-Provider-Token': 'abc',
+        },
+      });
     } finally {
       cleanup();
     }

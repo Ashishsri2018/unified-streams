@@ -14,16 +14,36 @@ const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_REDIRECTS = 3;
 const MAX_UPSTREAM_URL_LENGTH = 4096;
+const MAX_MANIFEST_TOKEN_LENGTH = 8192;
 const MAX_SEGMENT_HEADERS_LENGTH = 4096;
 const MAX_SEGMENT_TOKEN_LENGTH = 8192;
 const MIN_SEGMENT_TOKEN_TTL_MS = 60_000;
 const SEGMENT_TOKEN_KIND = 's';
+const MAX_AUTO_HEADERS = 20;
+const MAX_AUTO_HEADER_NAME = 128;
+const MAX_AUTO_HEADER_VALUE = 1024;
+const MAX_AUTO_HEADER_JSON_LENGTH = 1024;
+const SAFE_HEADER_NAME = /^[A-Za-z0-9-]+$/;
 
 const SENSITIVE_SEGMENT_HEADERS = new Set([
   'authorization',
   'proxy-authorization',
   'cookie',
   'set-cookie',
+]);
+
+// Stream headers come from provider modules, so they get the same restrictions
+// as admin-configured proxy headers before they enter a signed URL.
+const AUTO_BLOCKED_HEADERS = new Set([
+  'host',
+  'content-length',
+  'connection',
+  'transfer-encoding',
+  'cookie',
+  'set-cookie',
+  'range',
+  'accept-encoding',
+  'content-encoding',
 ]);
 
 const PLAYLIST_URI_TAGS = new Set([
@@ -48,6 +68,7 @@ const HLS_CONTENT_TYPES = new Set([
 interface TokenPayload {
   u: string;
   e: number;
+  h?: Record<string, string>;
   k?: string;
 }
 
@@ -62,6 +83,7 @@ interface SegmentTokenPayload {
 export interface VerifiedManifestToken {
   url: string;
   exp: number;
+  headers?: Record<string, string>;
 }
 
 export interface SegmentProxyRuntime {
@@ -75,6 +97,8 @@ export interface SegmentRewriteOptions {
   secret: string;
   ttlMs: number;
   now?: number;
+  /** Per-stream headers extracted from the provider result. */
+  headers?: Record<string, string>;
 }
 
 export interface ManifestProxyRuntime {
@@ -97,6 +121,48 @@ export interface ManifestProxyMergeOptions {
   now?: () => number;
 }
 
+function sanitizeAutoProxyHeaders(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const [rawName, rawValue] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.keys(result).length >= MAX_AUTO_HEADERS) break;
+    const name = rawName.trim();
+    if (!name || name.length > MAX_AUTO_HEADER_NAME || !SAFE_HEADER_NAME.test(name)) continue;
+    const key = name.toLowerCase();
+    if (AUTO_BLOCKED_HEADERS.has(key) || seen.has(key)) continue;
+    if (typeof rawValue !== 'string') continue;
+    const value = rawValue.trim();
+    if (!value || value.length > MAX_AUTO_HEADER_VALUE) continue;
+    if (/[\r\n\0]/.test(value)) continue;
+    seen.add(key);
+    result[name] = value;
+  }
+  if (JSON.stringify(result).length > MAX_AUTO_HEADER_JSON_LENGTH) return {};
+  return result;
+}
+
+/** Manual admin headers win; provider headers fill in anything not configured. */
+function mergeProxyHeaders(
+  autoHeaders: Record<string, string>,
+  manualHeaders: Record<string, string>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  const names = new Map<string, string>();
+  for (const [name, value] of Object.entries(autoHeaders)) {
+    result[name] = value;
+    names.set(name.toLowerCase(), name);
+  }
+  for (const [name, value] of Object.entries(manualHeaders)) {
+    const key = name.toLowerCase();
+    const existing = names.get(key);
+    if (existing) delete result[existing];
+    result[name] = value;
+    names.set(key, name);
+  }
+  return result;
+}
+
 function base64url(value: string | Buffer): string {
   return Buffer.from(value).toString('base64url');
 }
@@ -110,16 +176,21 @@ export function signManifestProxyToken(
   secret: string,
   ttlMs: number,
   now = Date.now(),
+  headers?: Record<string, string>,
 ): string {
   const url = new URL(upstreamUrl);
   if (url.protocol !== 'https:') throw new Error('manifest proxy URL must use https');
   if (upstreamUrl.length > MAX_UPSTREAM_URL_LENGTH) throw new Error('manifest proxy URL is too long');
+  const safeHeaders = sanitizeAutoProxyHeaders(headers);
   const payload: TokenPayload = {
     u: upstreamUrl,
     e: now + Math.max(60_000, Math.trunc(ttlMs)),
+    ...(Object.keys(safeHeaders).length > 0 ? { h: safeHeaders } : {}),
   };
   const body = base64url(JSON.stringify(payload));
-  return `${body}.${hmac(body, secret)}`;
+  const token = `${body}.${hmac(body, secret)}`;
+  if (token.length > MAX_MANIFEST_TOKEN_LENGTH) throw new Error('manifest proxy token is too long');
+  return token;
 }
 
 /**
@@ -134,6 +205,7 @@ export function signSegmentProxyToken(
   secret: string,
   ttlMs: number,
   now = Date.now(),
+  headers: Record<string, string> = entry.headers,
 ): string {
   if (!entry.enabled || entry.mode !== 'full') {
     throw new Error('segment proxying is not enabled for this entry');
@@ -157,12 +229,12 @@ export function signSegmentProxyToken(
   if (!normalized.startsWith(entry.match)) {
     throw new Error('segment proxy URL is outside the entry prefix');
   }
-  const serializedHeaders = JSON.stringify(entry.headers);
+  const serializedHeaders = JSON.stringify(headers);
   if (serializedHeaders.length > MAX_SEGMENT_HEADERS_LENGTH) {
     throw new Error('segment proxy headers are too large');
   }
   if (
-    Object.keys(entry.headers).some((name) =>
+    Object.keys(headers).some((name) =>
       SENSITIVE_SEGMENT_HEADERS.has(name.toLowerCase()),
     )
   ) {
@@ -172,7 +244,7 @@ export function signSegmentProxyToken(
     u: normalized,
     e: now + Math.max(MIN_SEGMENT_TOKEN_TTL_MS, Math.trunc(ttlMs)),
     m: entry.match,
-    h: entry.headers,
+    h: headers,
     k: SEGMENT_TOKEN_KIND,
   };
   const body = base64url(JSON.stringify(payload));
@@ -186,7 +258,7 @@ export function verifyManifestProxyToken(
   secret: string,
   now = Date.now(),
 ): VerifiedManifestToken | null {
-  if (!token || token.length > 8192) return null;
+  if (!token || token.length > MAX_MANIFEST_TOKEN_LENGTH) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [body, signature] = parts;
@@ -214,7 +286,12 @@ export function verifyManifestProxyToken(
   } catch {
     return null;
   }
-  return { url: record.u, exp: record.e };
+  const headers = sanitizeAutoProxyHeaders(record.h);
+  return {
+    url: record.u,
+    exp: record.e,
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
+  };
 }
 
 function proxyUrlFor(
@@ -223,8 +300,17 @@ function proxyUrlFor(
   secret: string,
   ttlMs: number,
   now?: number,
+  headers?: Record<string, string>,
 ): string {
-  const token = signManifestProxyToken(upstreamUrl, secret, ttlMs, now);
+  const safeHeaders = sanitizeAutoProxyHeaders(headers);
+  let token: string;
+  try {
+    token = signManifestProxyToken(upstreamUrl, secret, ttlMs, now, safeHeaders);
+  } catch (error) {
+    if (Object.keys(safeHeaders).length === 0) throw error;
+    // Oversized headers must not make an otherwise valid stream unplayable.
+    token = signManifestProxyToken(upstreamUrl, secret, ttlMs, now);
+  }
   return `${baseUrl.replace(/\/+$/, '')}/proxy/manifest?t=${encodeURIComponent(token)}`;
 }
 
@@ -258,11 +344,12 @@ function rewritePlaylistUri(
   ttlMs: number,
   now: number | undefined,
   forceProxy: boolean,
+  headers?: Record<string, string>,
 ): string {
   const absolute = resolveUri(value, upstreamUrl);
   if (!absolute.startsWith('https:')) return absolute;
   if (!forceProxy && !isHlsPlaylistUrl(absolute)) return absolute;
-  return proxyUrlFor(absolute, baseUrl, secret, ttlMs, now);
+  return proxyUrlFor(absolute, baseUrl, secret, ttlMs, now, headers);
 }
 
 function rewriteSegmentUri(
@@ -279,6 +366,7 @@ function rewriteSegmentUri(
       segmentProxy.secret,
       segmentProxy.ttlMs,
       segmentProxy.now,
+      segmentProxy.headers,
     );
   } catch {
     // Entries with oversized headers or tokens cannot be signed; leave their
@@ -295,6 +383,7 @@ function rewriteInlineUris(
   ttlMs: number,
   now: number | undefined,
   segmentProxy: SegmentRewriteOptions | undefined,
+  headers?: Record<string, string>,
 ): string {
   const tag = line.slice(1).split(/[:\s]/, 1)[0];
   return line.replace(/URI="([^"]*)"/g, (_match, value: string) => {
@@ -307,6 +396,7 @@ function rewriteInlineUris(
         ttlMs,
         now,
         Boolean(segmentProxy),
+        headers,
       )}"`;
     }
     if (segmentProxy && SEGMENT_URI_TAGS.has(tag)) {
@@ -329,6 +419,7 @@ export function rewriteManifest(
   ttlMs: number,
   now?: number,
   segmentProxy?: SegmentRewriteOptions,
+  headers?: Record<string, string>,
 ): string {
   const normalized = text.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
@@ -339,7 +430,9 @@ export function rewriteManifest(
     if (line.startsWith('#')) {
       if (line.startsWith('#EXT-X-STREAM-INF')) expectStreamUri = true;
       if (line.includes('URI="')) {
-        output.push(rewriteInlineUris(line, upstreamUrl, baseUrl, secret, ttlMs, now, segmentProxy));
+        output.push(
+          rewriteInlineUris(line, upstreamUrl, baseUrl, secret, ttlMs, now, segmentProxy, headers),
+        );
       } else {
         output.push(line);
       }
@@ -355,7 +448,7 @@ export function rewriteManifest(
       const absolute = resolveUri(line, upstreamUrl);
       output.push(
         absolute.startsWith('https:')
-          ? proxyUrlFor(absolute, baseUrl, secret, ttlMs, now)
+          ? proxyUrlFor(absolute, baseUrl, secret, ttlMs, now, headers)
           : absolute,
       );
       expectStreamUri = false;
@@ -365,7 +458,7 @@ export function rewriteManifest(
     output.push(
       segmentProxy
         ? rewriteSegmentUri(line, upstreamUrl, segmentProxy)
-        : rewritePlaylistUri(line, upstreamUrl, baseUrl, secret, ttlMs, now, false),
+        : rewritePlaylistUri(line, upstreamUrl, baseUrl, secret, ttlMs, now, false, headers),
     );
   }
 
@@ -379,6 +472,7 @@ export function rewriteManifestStreamUrl(
   if (!stream.url || stream.externalUrl) return stream;
   const entry = findManifestProxyEntry(stream.url, options.store.getEntries());
   if (!entry) return stream;
+  const headers = sanitizeAutoProxyHeaders(stream.behaviorHints?.proxyHeaders?.request);
   return {
     ...stream,
     url: proxyUrlFor(
@@ -387,6 +481,7 @@ export function rewriteManifestStreamUrl(
       options.secret,
       options.ttlMs,
       options.now?.(),
+      headers,
     ),
   };
 }
@@ -427,6 +522,8 @@ type FetchResult =
 async function fetchManifest(
   startUrl: string,
   runtime: ManifestProxyRuntime,
+  autoHeaders: Record<string, string> = {},
+  rootEntryId?: string,
 ): Promise<FetchResult> {
   const lookupHost = runtime.lookupHost ?? defaultLookupHost;
   const fetchImpl = runtime.fetchImpl ?? fetch;
@@ -440,10 +537,14 @@ async function fetchManifest(
       if (!(await assertPublicUrl(currentUrl, lookupHost))) {
         return { ok: false, reason: 'upstream' };
       }
+      const requestHeaders =
+        rootEntryId && entry.id === rootEntryId
+          ? mergeProxyHeaders(autoHeaders, entry.headers)
+          : entry.headers;
       const response = await fetchImpl(currentUrl, {
         method: 'GET',
         headers: {
-          ...entry.headers,
+          ...requestHeaders,
           accept: 'application/vnd.apple.mpegurl,application/x-mpegurl,text/plain,*/*',
         },
         redirect: 'manual',
@@ -529,7 +630,8 @@ export async function handleManifestProxyRoute(
     return;
   }
 
-  const result = await fetchManifest(verified.url, runtime);
+  const autoHeaders = verified.headers ?? {};
+  const result = await fetchManifest(verified.url, runtime, autoHeaders, entry.id);
   const durationMs = Date.now() - startedAt;
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex').slice(0, 12);
   const host = (() => {
@@ -564,6 +666,9 @@ export async function handleManifestProxyRoute(
     `${req.protocol}://${req.get('host') ?? 'localhost'}`;
   const finalEntry =
     findManifestProxyEntry(result.finalUrl, runtime.store.getEntries()) ?? entry;
+  const inheritedAutoHeaders =
+    finalEntry.id === entry.id ? autoHeaders : {};
+  const effectiveHeaders = mergeProxyHeaders(inheritedAutoHeaders, finalEntry.headers);
   const segmentProxy: SegmentRewriteOptions | undefined =
     finalEntry.mode === 'full' && runtime.segmentProxy
       ? {
@@ -572,6 +677,7 @@ export async function handleManifestProxyRoute(
           secret: runtime.secret,
           ttlMs: runtime.segmentProxy.ttlMs,
           now,
+          headers: effectiveHeaders,
         }
       : undefined;
   res.status(200).send(
@@ -583,6 +689,7 @@ export async function handleManifestProxyRoute(
       runtime.ttlMs,
       now,
       segmentProxy,
+      inheritedAutoHeaders,
     ),
   );
 }
