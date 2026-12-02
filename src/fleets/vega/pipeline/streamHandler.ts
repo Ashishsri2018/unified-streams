@@ -32,7 +32,7 @@ import {
 import { extractYear, normalizeTitle, rankCandidates } from "./match.js";
 import { extractSeasons, isSeasonPack, matchesEpisode } from "./episodes.js";
 import { mapProviderStreams, sortStreams } from "./mapStreams.js";
-import { vegaNetworkStorage } from "../providers/sdk/context.js";
+import { vegaDeadlineStorage, vegaNetworkStorage } from "../providers/sdk/context.js";
 import {
   createNetworkTracker,
   classifyEmptyResult,
@@ -124,13 +124,15 @@ function errorName(error: unknown): string {
 
 function isTimeoutFailure(error: unknown): boolean {
   if (error instanceof TimeoutError) return true;
-  const candidate = error as { name?: string; code?: string } | null;
+  const candidate = error as { name?: string; code?: string; message?: string } | null;
   if (!candidate) return false;
   return (
     candidate.name === "AbortError" ||
     candidate.name === "CanceledError" ||
     candidate.code === "ABORT_ERR" ||
-    candidate.code === "ERR_CANCELED"
+    candidate.code === "ERR_CANCELED" ||
+    candidate.code === "WAF_DEADLINE" ||
+    candidate.message?.includes("WAF deadline") === true
   );
 }
 
@@ -1403,7 +1405,9 @@ export class StreamPipeline implements StreamHandlerApi {
 
     try {
       return await withTimeout(
-        Promise.resolve().then(() => fn(signal)),
+        vegaDeadlineStorage.run(ctx.deadlineAt, () =>
+          Promise.resolve().then(() => fn(signal)),
+        ),
         timeoutMs,
         label,
         signal,

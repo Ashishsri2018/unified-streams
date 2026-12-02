@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { STATUS_CODES } from "node:http";
 import zlib from "node:zlib";
+import { BROWSER_UA } from "../../../../core/browser.js";
 import { Semaphore } from "../../util/concurrency.js";
 import { nativeFetch } from "../../util/nativeFetch.js";
 import type {
@@ -16,8 +17,7 @@ const requireModule = createRequire(import.meta.url);
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 const DEFAULT_MAX_PER_HOST = 6;
-const DEFAULT_USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+const DEFAULT_USER_AGENT = BROWSER_UA;
 
 export interface HttpTransportOptions {
   cookieJar: CookieJarApi;

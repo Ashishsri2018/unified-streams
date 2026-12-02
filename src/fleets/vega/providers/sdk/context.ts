@@ -17,14 +17,17 @@ import type { NetworkTracker } from "../../../../core/networkClassifier.js";
 import type {
   CookieJarApi,
   HttpRequestOptions,
+  HttpResponseData,
   HttpTransportApi,
   KVStoreApi,
   LoggerLike,
   ProviderContextLike,
   UrlsSnapshot,
 } from "../../types.js";
+import { createWafSolver, type WafSolveOptions } from "./waf.js";
 
 export const vegaNetworkStorage = new AsyncLocalStorage<NetworkTracker>();
+export const vegaDeadlineStorage = new AsyncLocalStorage<number>();
 
 const COMMON_HEADERS: Record<string, string> = {
   "User-Agent": BROWSER_UA,
@@ -363,7 +366,48 @@ function redirectTargetFromLocation(location: string): string | null {
   }
 }
 
-function createAxiosAdapter(transport: HttpTransportApi): AxiosAdapter {
+function normalizeResourceUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    parsed.hash = "";
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function looksLikeChallengeHtml(html: string): boolean {
+  return /cf-chl|just a moment|enable javascript and cookies|attention required/i.test(html);
+}
+
+function isCloudflareChallengeResponse(response: HttpResponseData): boolean {
+  if (response.status !== 403) return false;
+  const mitigated = (response.headers["cf-mitigated"] ?? "").toLowerCase();
+  if (mitigated.includes("challenge")) return true;
+  const server = (response.headers["server"] ?? "").toLowerCase();
+  const cloudflare =
+    server.includes("cloudflare") || Boolean(response.headers["cf-ray"] || mitigated);
+  const contentType = (response.headers["content-type"] ?? "").toLowerCase();
+  if (!cloudflare || !contentType.includes("text/html")) return false;
+  return looksLikeChallengeHtml(response.body.subarray(0, 8192).toString("utf8"));
+}
+
+function browserDataMatchesTarget(targetUrl: string, result: WebViewResult): boolean {
+  if (!result.data || result.data.length < 32) return false;
+  if (looksLikeChallengeHtml(result.data.slice(0, 8192))) return false;
+  const expected = normalizeResourceUrl(targetUrl);
+  const actual = normalizeResourceUrl(result.url);
+  return Boolean(expected && actual && expected === actual);
+}
+
+interface AdapterWafHooks {
+  solve(url: string, options: WafSolveOptions): Promise<WebViewResult>;
+}
+
+function createAxiosAdapter(
+  transport: HttpTransportApi,
+  waf?: AdapterWafHooks,
+): AxiosAdapter {
   return async (config): Promise<AxiosResponse> => {
     const headers = axiosHeaderRecord(config.headers);
     const data = axiosData(config.data, headers);
@@ -413,6 +457,64 @@ function createAxiosAdapter(transport: HttpTransportApi): AxiosAdapter {
       const code = axiosErrorCode(error, Boolean((signal as { aborted?: boolean })?.aborted));
       const message = error instanceof Error ? error.message : String(error);
       throw new AxiosError(message, code, config, {}, undefined);
+    }
+
+    if (
+      waf &&
+      request.method === "GET" &&
+      response.status === 403 &&
+      config.responseType !== "arraybuffer" &&
+      config.responseType !== "stream" &&
+      isCloudflareChallengeResponse(response)
+    ) {
+      try {
+        const deadlineAt = vegaDeadlineStorage.getStore();
+        const wafResult = await waf.solve(url, {
+          headers,
+          signal,
+          timeoutMs: 30_000,
+          waitForCookie: "cf_clearance",
+          force: true,
+          ...(deadlineAt !== undefined ? { deadlineAt } : {}),
+        });
+        if (browserDataMatchesTarget(url, wafResult)) {
+          if (tracker) {
+            tracker.record({
+              url,
+              status: 200,
+              ok: true,
+              isTimeout: false,
+              durationMs: Date.now() - startedAt,
+            });
+          }
+          return {
+            data: wafResult.data,
+            status: 200,
+            statusText: "OK",
+            headers: AxiosHeaders.from({ "content-type": "text/html; charset=utf-8" }),
+            config,
+            request: {},
+          };
+        }
+        const retryStartedAt = Date.now();
+        response = await transport.request(request);
+        if (tracker) {
+          tracker.record({
+            url,
+            status: response.status,
+            ok: response.status >= 200 && response.status < 400,
+            isTimeout: false,
+            durationMs: Date.now() - retryStartedAt,
+          });
+        }
+      } catch (error) {
+        if (signal?.aborted) {
+          const code = axiosErrorCode(error, true);
+          const message = error instanceof Error ? error.message : String(error);
+          throw new AxiosError(message, code, config, {}, undefined);
+        }
+        // Keep the original 403 so providers can apply their own WAF handling.
+      }
     }
 
     const contentType = response.headers["content-type"] ?? "";
@@ -512,10 +614,6 @@ export function createProviderContext(options: {
   logger: LoggerLike;
   openWebView?: WebViewOpener;
 }): ProviderContextLike {
-  const axiosInstance: AxiosInstance = axios.create({
-    adapter: createAxiosAdapter(options.transport),
-  });
-
   const fallbackOpenWebView: WebViewOpener = async (): Promise<WebViewResult> => {
     const error = new Error("WAF_REQUIRED: browser solver unavailable") as Error & {
       code?: string;
@@ -524,7 +622,7 @@ export function createProviderContext(options: {
     throw error;
   };
   const baseOpenWebView = options.openWebView ?? fallbackOpenWebView;
-  const openWebView: WebViewOpener = async (url, webViewOptions) => {
+  const captureOpenWebView: WebViewOpener = async (url, webViewOptions) => {
     const result = await baseOpenWebView(url, webViewOptions);
     const setCookies = cookieLinesFromWebView(result);
     if (setCookies.length > 0) {
@@ -539,6 +637,40 @@ export function createProviderContext(options: {
     }
     return result;
   };
+
+  const wafSolver = options.openWebView
+    ? createWafSolver({
+        openWebView: captureOpenWebView,
+        logger: options.logger,
+      })
+    : null;
+
+  const openWebView: WebViewOpener = async (url, webViewOptions) => {
+    if (!wafSolver) return captureOpenWebView(url, webViewOptions);
+    const deadlineAt = vegaDeadlineStorage.getStore();
+    const solveOptions: WafSolveOptions = {
+      ...(webViewOptions as WafSolveOptions | undefined),
+      ...(deadlineAt !== undefined ? { deadlineAt } : {}),
+    };
+    return wafSolver.open(url, solveOptions);
+  };
+
+  const axiosInstance: AxiosInstance = axios.create({
+    adapter: createAxiosAdapter(
+      options.transport,
+      wafSolver
+        ? {
+            solve: (url, solveOptions) => {
+              const deadlineAt = vegaDeadlineStorage.getStore();
+              return wafSolver.open(url, {
+                ...solveOptions,
+                ...(deadlineAt !== undefined ? { deadlineAt } : {}),
+              });
+            },
+          }
+        : undefined,
+    ),
+  });
 
   return {
     axios: axiosInstance,
