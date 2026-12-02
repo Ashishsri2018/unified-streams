@@ -319,6 +319,76 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(res.body.streams[0].subtitles).toEqual([inlineSubtitles[0]]);
   });
 
+  it('GET /stream explains when active filters hide every result', async () => {
+    const emptyWorker = {
+      ...mockWorker,
+      fetchStream: vi.fn().mockResolvedValue({ streams: [], outcome: 'empty' }),
+    };
+    const filteredWorker = {
+      ...mockWorker,
+      fetchStream: vi.fn().mockResolvedValue({
+        streams: [
+          { title: '1080p 3 GB', quality: '1080p', url: 'https://cdn.test/filtered-1080.mp4' },
+          { title: '720p no size', quality: '720p', url: 'https://cdn.test/filtered-720.mp4' },
+        ],
+        outcome: 'ok',
+      }),
+    };
+    const filteredApp = createGatewayApp(
+      {
+        ...ctx,
+        cache: new GatewayStreamCache(),
+        workers: {
+          sa7: emptyWorker,
+          nuvio: filteredWorker,
+          vega: emptyWorker,
+        } as unknown as StreamHandlerContext['workers'],
+      },
+      Date.now(),
+    );
+    const encoded = encodeUserConfig({
+      maxRes: 720,
+      includeUnknownRes: false,
+      maxSizeGB: 2,
+      includeUnknownSize: false,
+      backends: ['nuvio'],
+    });
+
+    const res = await request(filteredApp).get(`/${encoded}/stream/movie/tt0111161.json`);
+    expect(res.status).toBe(200);
+    expect(res.body.streams).toHaveLength(1);
+    expect(res.body.streams[0].name).toBe('Streams Filtered Out');
+    expect(res.body.streams[0].title).toContain('2 stream(s) found on Nuvio');
+    expect(res.body.streams[0].title).toContain('hidden by your active filters');
+    expect(res.body.streams[0].title).toContain('max size 2 GB');
+    expect(res.body.streams[0].title).toContain('unknown file size excluded');
+    expect(res.body.streams[0].title).toContain('resolution above 720p (1080p)');
+    expect(res.body.streams[0].externalUrl).toMatch(/\/#filters$/);
+  });
+
+  it('GET /stream keeps genuinely empty results empty', async () => {
+    const emptyWorker = {
+      ...mockWorker,
+      fetchStream: vi.fn().mockResolvedValue({ streams: [], outcome: 'empty' }),
+    };
+    const emptyApp = createGatewayApp(
+      {
+        ...ctx,
+        cache: new GatewayStreamCache(),
+        workers: {
+          sa7: emptyWorker,
+          nuvio: emptyWorker,
+          vega: emptyWorker,
+        } as unknown as StreamHandlerContext['workers'],
+      },
+      Date.now(),
+    );
+
+    const res = await request(emptyApp).get('/stream/movie/tt0111161.json');
+    expect(res.status).toBe(200);
+    expect(res.body.streams).toEqual([]);
+  });
+
   it('GET /stream only fans out to fleets selected in the config', async () => {
     const workers = {
       sa7: { ...mockWorker, fetchStream: vi.fn().mockResolvedValue({ streams: [], outcome: 'empty' }) },

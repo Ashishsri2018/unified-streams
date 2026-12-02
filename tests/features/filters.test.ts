@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { filterStream, inferResolution, inferSizeBytes, StreamFilterConfig, StremioStream } from '../../src/addon/filters.js';
+import {
+  evaluateStreamFilter,
+  filterStream,
+  inferResolution,
+  inferSizeBytes,
+  StreamFilterConfig,
+  StremioStream,
+} from '../../src/addon/filters.js';
 
 describe('stream filters', () => {
   const baseConfig: StreamFilterConfig = {
@@ -96,5 +103,37 @@ describe('stream filters', () => {
     expect(noneResult).not.toBeNull();
     expect(noneResult?.subtitles).toBeUndefined();
     expect(noneResult?.url).toBe('https://test/movie.mp4');
+  });
+
+  it('reports why a stream is rejected', () => {
+    const config: StreamFilterConfig = {
+      ...baseConfig,
+      minRes: 720,
+      maxRes: 1080,
+      includeUnknownRes: false,
+      maxSizeGB: 2,
+      includeUnknownSize: false,
+    };
+
+    expect(evaluateStreamFilter({ quality: '2160p', url: 'https://test/4k.mp4' }, config).rejection).toEqual({
+      code: 'resolution-above-max',
+      value: '4K',
+    });
+    expect(evaluateStreamFilter({ quality: '480p', url: 'https://test/480.mp4' }, config).rejection).toEqual({
+      code: 'resolution-below-min',
+      value: '480p',
+    });
+    expect(evaluateStreamFilter({ quality: '1080p', title: '8 GB', url: 'https://test/big.mp4' }, config).rejection).toEqual({
+      code: 'size-above-max',
+    });
+    expect(evaluateStreamFilter({ quality: '1080p', url: 'https://test/nosize.mp4' }, config).rejection).toEqual({
+      code: 'size-unknown',
+    });
+    expect(
+      evaluateStreamFilter(
+        { url: 'https://test/unknown.mp4' },
+        { ...config, includeUnknownRes: false, maxSizeGB: null },
+      ).rejection,
+    ).toEqual({ code: 'resolution-unknown' });
   });
 });

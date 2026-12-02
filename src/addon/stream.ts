@@ -3,7 +3,8 @@ import { canonicalIdSuffix, parseContentId } from '../core/contentId.js';
 import { decodeUserConfig, toFilterConfig } from './userConfig.js';
 import { GatewayStreamCache } from '../core/cache.js';
 import { WorkerClient } from '../core/workerClient.js';
-import { mergeAndFilterStreams, FleetStreamsInput } from './merge.js';
+import { mergeAndFilterStreamsWithReport, FleetStreamsInput } from './merge.js';
+import { buildFilteredOutStreams } from './filterNotice.js';
 import { StremioStream } from './filters.js';
 import { getPublicBaseUrl } from './configure.js';
 import type { ManifestProxyRuntime } from './manifestProxy.js';
@@ -191,16 +192,21 @@ export async function handleStreamRoute(
       ? `tmdb:${forwardedMeta.tmdbId}${idSuffix}`
       : rawId;
   const policyVersion = ctx.getPolicyVersion?.() ?? ctx.policyVersion;
-  const proxyBaseUrl =
-    ctx.manifestProxy || ctx.gramCinemaRefresh
+  const canShowFilterNotice =
+    filterConfig.minRes !== null || filterConfig.maxRes !== null || filterConfig.maxSizeGB !== null;
+  const requestBaseUrl =
+    ctx.manifestProxy || ctx.gramCinemaRefresh || canShowFilterNotice
       ? getPublicBaseUrl(req, ctx.publicBaseUrl)
       : undefined;
+  const proxyBaseUrl = ctx.manifestProxy || ctx.gramCinemaRefresh ? requestBaseUrl : undefined;
   const proxyCachePart = ctx.manifestProxy
     ? `:${proxyBaseUrl}:${ctx.manifestProxy.store.getVersion()}`
     : ctx.gramCinemaRefresh
       ? `:${proxyBaseUrl}:gc`
       : '';
-  const cacheKey = `${rawConfig}:${rawType}:${canonicalId}:${policyVersion}:${ctx.addonVersion}${proxyCachePart}`;
+  const filterNoticeCachePart =
+    canShowFilterNotice && requestBaseUrl ? `:${requestBaseUrl}` : '';
+  const cacheKey = `${rawConfig}:${rawType}:${canonicalId}:${policyVersion}:${ctx.addonVersion}${proxyCachePart}${filterNoticeCachePart}`;
 
   try {
     const { value, hit } = await ctx.cache.coalesce(cacheKey, async () => {
@@ -225,7 +231,7 @@ export async function handleStreamRoute(
       const isAnyPartial = results.some((r) => r.outcome === 'timeout' || r.outcome === 'error');
 
       const inputs: FleetStreamsInput[] = results.map((r) => ({ fleet: r.fleet, streams: r.streams }));
-      const merged = mergeAndFilterStreams(
+      const merged = mergeAndFilterStreamsWithReport(
         inputs,
         filterConfig,
         ctx.maxStreams,
@@ -240,9 +246,9 @@ export async function handleStreamRoute(
           : undefined,
       );
       const gramCinemaRefresh = ctx.gramCinemaRefresh;
-      const streams =
+      const survivingStreams =
         gramCinemaRefresh && proxyBaseUrl
-          ? merged.map((stream) =>
+          ? merged.streams.map((stream) =>
               rewriteGramCinemaStreamUrl(stream, {
                 baseUrl: proxyBaseUrl,
                 secret: gramCinemaRefresh.secret,
@@ -250,7 +256,15 @@ export async function handleStreamRoute(
                 now: gramCinemaRefresh.now?.(),
               }),
             )
-          : merged;
+          : merged.streams;
+      const streams =
+        survivingStreams.length === 0 && merged.filteredByFleet.length > 0
+          ? buildFilteredOutStreams(
+              merged.filteredByFleet,
+              filterConfig,
+              `${requestBaseUrl ?? getPublicBaseUrl(req, ctx.publicBaseUrl)}/#filters`,
+            )
+          : survivingStreams;
 
       return {
         value: { streams },

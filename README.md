@@ -12,6 +12,7 @@ passes them to your player.
 - One add-on for movies and TV shows.
 - Results from several sources combined into one list.
 - Optional filters for quality and file size, plus stream sorting by resolution or file size.
+- If filters hide every result, the list explains why and links back to the filter settings.
 - Subtitles and movie details are kept as they are.
 - Sources refresh automatically about once a day.
 

@@ -62,16 +62,53 @@ export interface StreamFilterConfig {
   sortBy?: StreamSort;
 }
 
-export function filterStream(stream: StremioStream, config: StreamFilterConfig): StremioStream | null {
+export type StreamFilterReasonCode =
+  | 'resolution-unknown'
+  | 'resolution-below-min'
+  | 'resolution-above-max'
+  | 'size-unknown'
+  | 'size-above-max';
+
+export interface StreamFilterRejection {
+  code: StreamFilterReasonCode;
+  /** The rejected value when it can be shown to the user. */
+  value?: string;
+}
+
+export interface StreamFilterEvaluation {
+  stream: StremioStream | null;
+  /** First rejection, kept for callers that only need a single reason. */
+  rejection: StreamFilterRejection | null;
+  rejections: StreamFilterRejection[];
+}
+
+function formatResolution(value: number): string {
+  if (value >= 4320) return '8K';
+  if (value === 2160) return '4K';
+  return `${value}p`;
+}
+
+export function evaluateStreamFilter(
+  stream: StremioStream,
+  config: StreamFilterConfig,
+): StreamFilterEvaluation {
+  const rejections: StreamFilterRejection[] = [];
+
   // 1. Resolution Filter
   const hasResFilter = config.minRes !== null || config.maxRes !== null;
   if (hasResFilter) {
     const res = inferResolution(stream);
     if (res === null) {
-      if (!config.includeUnknownRes) return null;
+      if (!config.includeUnknownRes) {
+        rejections.push({ code: 'resolution-unknown' });
+      }
     } else {
-      if (config.minRes !== null && res < config.minRes) return null;
-      if (config.maxRes !== null && res > config.maxRes) return null;
+      if (config.minRes !== null && res < config.minRes) {
+        rejections.push({ code: 'resolution-below-min', value: formatResolution(res) });
+      }
+      if (config.maxRes !== null && res > config.maxRes) {
+        rejections.push({ code: 'resolution-above-max', value: formatResolution(res) });
+      }
     }
   }
 
@@ -79,11 +116,19 @@ export function filterStream(stream: StremioStream, config: StreamFilterConfig):
   if (config.maxSizeGB !== null) {
     const sizeBytes = inferSizeBytes(stream);
     if (sizeBytes === null) {
-      if (!config.includeUnknownSize) return null;
+      if (!config.includeUnknownSize) {
+        rejections.push({ code: 'size-unknown' });
+      }
     } else {
       const maxBytes = config.maxSizeGB * 1024 * 1024 * 1024;
-      if (sizeBytes > maxBytes) return null;
+      if (sizeBytes > maxBytes) {
+        rejections.push({ code: 'size-above-max' });
+      }
     }
+  }
+
+  if (rejections.length > 0) {
+    return { stream: null, rejection: rejections[0], rejections };
   }
 
   // 3. Subtitle Tracks Filter (Streams are NEVER dropped because of subtitles)
@@ -100,9 +145,13 @@ export function filterStream(stream: StremioStream, config: StreamFilterConfig):
     } else {
       delete copy.subtitles;
     }
-    return copy;
+    return { stream: copy, rejection: null, rejections: [] };
   }
 
   // Inline subtitles belong to the stream object and are passed through as-is.
-  return stream;
+  return { stream, rejection: null, rejections: [] };
+}
+
+export function filterStream(stream: StremioStream, config: StreamFilterConfig): StremioStream | null {
+  return evaluateStreamFilter(stream, config).stream;
 }

@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { isBlockerUrl, isArchiveUrl, isExternalUrl, canonicalizeStreamKey } from '../../src/addon/classifier.js';
-import { mergeAndFilterStreams, FleetStreamsInput } from '../../src/addon/merge.js';
+import {
+  mergeAndFilterStreams,
+  mergeAndFilterStreamsWithReport,
+  FleetStreamsInput,
+} from '../../src/addon/merge.js';
 import { StreamFilterConfig } from '../../src/addon/filters.js';
 
 describe('classifier and merger', () => {
@@ -470,6 +474,63 @@ describe('classifier and merger', () => {
       'https://cdn.test/2160.mp4',
       'https://cdn.test/720.mp4',
       'https://cdn.test/unknown.mp4',
+    ]);
+  });
+
+  it('reports filtered-out counts and reasons per fleet', () => {
+    const filters: StreamFilterConfig = {
+      minRes: null,
+      maxRes: 1080,
+      includeUnknownRes: false,
+      maxSizeGB: 2,
+      includeUnknownSize: false,
+      subtitleMode: 'all',
+      subtitleLangs: [],
+      includeUnknownSubtitleLang: true,
+    };
+    const inputs: FleetStreamsInput[] = [
+      {
+        fleet: 'nuvio',
+        streams: [
+          { title: '4K 8 GB', quality: '2160p', url: 'https://cdn.test/nuvio-2160.mp4' },
+          { title: '720p no size', quality: '720p', url: 'https://cdn.test/nuvio-720.mp4' },
+        ],
+      },
+      {
+        fleet: 'vega',
+        streams: [
+          { title: '1080p 8 GB', quality: '1080p', url: 'https://cdn.test/vega-1080.mp4' },
+          { title: 'Unknown', url: 'https://cdn.test/vega-unknown.mp4' },
+        ],
+      },
+      {
+        fleet: 'sa7',
+        streams: [{ title: 'Blocker', url: 'https://cdn.test/slowdown' }],
+      },
+    ];
+
+    const result = mergeAndFilterStreamsWithReport(inputs, filters, 100);
+
+    expect(result.streams).toEqual([]);
+    expect(result.filteredByFleet).toEqual([
+      {
+        fleet: 'nuvio',
+        count: 2,
+        reasons: [
+          { code: 'size-above-max', count: 1, values: [] },
+          { code: 'size-unknown', count: 1, values: [] },
+          { code: 'resolution-above-max', count: 1, values: ['4K'] },
+        ],
+      },
+      {
+        fleet: 'vega',
+        count: 2,
+        reasons: [
+          { code: 'size-above-max', count: 1, values: [] },
+          { code: 'size-unknown', count: 1, values: [] },
+          { code: 'resolution-unknown', count: 1, values: [] },
+        ],
+      },
     ]);
   });
 });

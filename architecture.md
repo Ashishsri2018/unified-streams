@@ -26,7 +26,7 @@ All runtimes share one Node heap; the loopback contract keeps `WorkerClient` una
   - `contract.ts`, `workerClient.ts`: loopback contract and `x-meta-title`/`x-meta-year`/`x-meta-tmdb-id` forwarding with strict ByteString sanitization; Vega uses the TMDB id for episode titles.
   - `updater/`: GitHub/Codeberg head resolution (`/branches/:branch` + `/commits?sha=` fallback; GitHub token optional), single-request tarball snapshots with per-file fallback (`tarball.ts`), atomic swaps, 20–24h jitter, 5-minute retry.
 - `src/addon/`: gateway.
-  - `app.ts`, `manifest.ts`, `stream.ts`, `filters.ts`, `merge.ts` (classification, dedupe, sort; DRM-bearing copies win), `health.ts`, `stats.ts`.
+  - `app.ts`, `manifest.ts`, `stream.ts`, `filters.ts`, `merge.ts` (classification, dedupe, sort; DRM-bearing copies win), `filterNotice.ts` (per-fleet filtered-out summary rows), `health.ts`, `stats.ts`.
   - `configure.ts` + `ui/` (`tokens.ts`, `layout.ts`, `components.ts`, `pages.ts`, `bootstrap.ts`, `shared.ts`, `client.ts`, `assets.ts`): server-rendered dashboard and hashed immutable assets.
   - `catalog.ts`: read-only public provider catalog (15s cache, fail-open).
   - `providers.ts`/`providersHtml.ts`, `admin.ts`/`adminHtml.ts`: public provider list and token-gated admin/status dashboard.
@@ -37,7 +37,7 @@ All runtimes share one Node heap; the loopback contract keeps `WorkerClient` una
 
 ## 3. Public dashboard UI
 `/` and `/configure` serve the same server-rendered dashboard shell with four hash-routed panels (`#overview`, `#sources`, `#filters`, `#install`) driven by `src/addon/ui/client.ts`; `/` opens on the overview. Config URL format is unchanged: `base64url(JSON.stringify(UserConfig v2))`.
-- Theme/sidebar from validated `us_theme`/`us_sidebar` cookies; last config in `localStorage` (URL prefill wins). Fleet switches write `UserConfig.backends`; filters map to `StreamFilterConfig`. The Filters panel also sets `UserConfig.sortBy` (`default`, resolution high/low, size large/small); sorting is applied after filtering and dedupe, with unknown values last.
+- Theme/sidebar from validated `us_theme`/`us_sidebar` cookies; last config in `localStorage` (URL prefill wins). Fleet switches write `UserConfig.backends`; filters map to `StreamFilterConfig`. When filters reject every normalized stream, the response contains one `Streams Filtered Out` row per fleet with the count, active reasons, and a link to `/#filters`; genuinely empty upstream results stay `{ "streams": [] }`. The Filters panel also sets `UserConfig.sortBy` (`default`, resolution high/low, size large/small); sorting is applied after filtering and dedupe, with unknown values last.
 - `/ui/app.css` and `/ui/app.js` are hashed, immutable, ETag/HEAD-capable; only critical tokens are inline.
 - `GET/HEAD /api/providers/catalog` fans out with a 1500ms per-fleet timeout, strips locked/error/version fields, caches 15s by policy version, always returns 200; HEAD performs no fan-out. No per-user selection.
 - `/admin` fetches `/health` for the merged status view, polling health every 15s and the provider catalog every 30s. `/providers` and `/admin` share the token palette; `/status` is removed.

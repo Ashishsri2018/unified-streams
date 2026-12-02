@@ -1,8 +1,9 @@
 import {
   StremioStream,
   StreamFilterConfig,
+  StreamFilterReasonCode,
   StreamSort,
-  filterStream,
+  evaluateStreamFilter,
   inferResolution,
   inferSizeBytes,
 } from './filters.js';
@@ -17,6 +18,42 @@ import {
 export interface FleetStreamsInput {
   fleet: string;
   streams: StremioStream[];
+}
+
+export interface FilteredReasonSummary {
+  code: StreamFilterReasonCode;
+  count: number;
+  values: string[];
+}
+
+export interface FilteredFleetSummary {
+  fleet: string;
+  count: number;
+  reasons: FilteredReasonSummary[];
+}
+
+export interface MergeResult {
+  streams: StremioStream[];
+  filteredByFleet: FilteredFleetSummary[];
+}
+
+const FILTER_REASON_ORDER: StreamFilterReasonCode[] = [
+  'size-above-max',
+  'size-unknown',
+  'resolution-above-max',
+  'resolution-below-min',
+  'resolution-unknown',
+];
+
+interface MutableReasonSummary {
+  code: StreamFilterReasonCode;
+  count: number;
+  values: Set<string>;
+}
+
+interface MutableFleetSummary {
+  count: number;
+  reasons: Map<StreamFilterReasonCode, MutableReasonSummary>;
 }
 
 // When the same stream URL is returned by more than one fleet, dedupe keeps the
@@ -169,7 +206,39 @@ export function mergeAndFilterStreams(
   maxStreams = 1000,
   manifestProxy?: ManifestProxyMergeOptions,
 ): StremioStream[] {
+  return mergeAndFilterStreamsWithReport(fleetInputs, filterConfig, maxStreams, manifestProxy).streams;
+}
+
+export function mergeAndFilterStreamsWithReport(
+  fleetInputs: FleetStreamsInput[],
+  filterConfig: StreamFilterConfig,
+  maxStreams = 1000,
+  manifestProxy?: ManifestProxyMergeOptions,
+): MergeResult {
   const normalizedList: Array<{ stream: StremioStream; fleet: string }> = [];
+  const filteredByFleet = new Map<string, MutableFleetSummary>();
+
+  const recordRejection = (
+    fleet: string,
+    rejections: NonNullable<ReturnType<typeof evaluateStreamFilter>['rejections']>,
+  ): void => {
+    let summary = filteredByFleet.get(fleet);
+    if (!summary) {
+      summary = { count: 0, reasons: new Map() };
+      filteredByFleet.set(fleet, summary);
+    }
+    summary.count += 1;
+
+    for (const rejection of rejections) {
+      let reason = summary.reasons.get(rejection.code);
+      if (!reason) {
+        reason = { code: rejection.code, count: 0, values: new Set() };
+        summary.reasons.set(rejection.code, reason);
+      }
+      reason.count += 1;
+      if (rejection.value) reason.values.add(rejection.value);
+    }
+  };
 
   for (const input of fleetInputs) {
     for (const rawStream of input.streams) {
@@ -207,23 +276,43 @@ export function mergeAndFilterStreams(
   const seenKeys = new Set<string>();
   const finalStreams: StremioStream[] = [];
 
-  for (const { stream } of normalizedList) {
+  for (const { stream, fleet } of normalizedList) {
     const key = getStreamDedupeKey(stream);
     if (key && seenKeys.has(key)) continue;
 
     // Only mark the key as seen once the copy survives filtering. Otherwise a
     // filtered-out higher-ranked duplicate would suppress a valid lower-ranked
     // duplicate of the same URL.
-    const filtered = filterStream(stream, filterConfig);
-    if (filtered) {
-      if (key) seenKeys.add(key);
-      finalStreams.push(filtered);
+    const evaluation = evaluateStreamFilter(stream, filterConfig);
+    if (!evaluation.stream) {
+      recordRejection(fleet, evaluation.rejections);
+      continue;
     }
+    if (key) seenKeys.add(key);
+    finalStreams.push(evaluation.stream);
   }
 
   // Dedupe/filter use the default quality ranking; apply the viewer's chosen
   // order only after survivors are known, then enforce the output cap.
   const ordered = sortStreams(finalStreams, filterConfig.sortBy).slice(0, maxStreams);
-  if (!manifestProxy) return ordered;
-  return ordered.map((stream) => rewriteManifestStreamUrl(stream, manifestProxy));
+  const filteredSummary: FilteredFleetSummary[] = [...filteredByFleet.entries()].map(
+    ([fleet, summary]) => ({
+      fleet,
+      count: summary.count,
+      reasons: [...summary.reasons.values()]
+        .sort(
+          (a, b) => FILTER_REASON_ORDER.indexOf(a.code) - FILTER_REASON_ORDER.indexOf(b.code),
+        )
+        .map((reason) => ({
+          code: reason.code,
+          count: reason.count,
+          values: [...reason.values],
+        })),
+    }),
+  );
+
+  return {
+    streams: manifestProxy ? ordered.map((stream) => rewriteManifestStreamUrl(stream, manifestProxy)) : ordered,
+    filteredByFleet: filteredSummary,
+  };
 }
