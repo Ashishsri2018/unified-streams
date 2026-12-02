@@ -3,11 +3,22 @@ import type { Browser, BrowserContext } from 'playwright';
 import { isPrivateHostname } from './manifestProxyConfig.js';
 import { redactString, sanitizeUrl } from './redact.js';
 
+export interface WebViewCookie {
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+  expires?: number;
+  secure?: boolean;
+  httpOnly?: boolean;
+}
+
 export interface WebViewResult {
   url: string;
   data: string;
   cookies: string;
   userAgent: string;
+  cookieRecords?: WebViewCookie[];
 }
 
 export type WebViewOpener = (
@@ -26,8 +37,9 @@ export interface WebViewOpenerOptions {
   onWarning?: WebViewWarningHandler;
 }
 
-const BROWSER_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36';
+const BROWSER_CHROME_VERSION = '155';
+export const BROWSER_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${BROWSER_CHROME_VERSION}.0.0.0 Safari/537.36`;
+export const BROWSER_CH_UA = `"Google Chrome";v="${BROWSER_CHROME_VERSION}", "Chromium";v="${BROWSER_CHROME_VERSION}", "Not_A Brand";v="24"`;
 const MAX_URL_LENGTH = 2048;
 const MAX_DATA_LENGTH = 2 * 1024 * 1024;
 const MAX_COOKIE_LENGTH = 4096;
@@ -156,11 +168,18 @@ export function createWebViewOpener(
       }
 
       const data = (await page.content()).slice(0, MAX_DATA_LENGTH);
-      const cookies = (await context.cookies(finalUrl.href))
+      const cookieRecords = await context.cookies(finalUrl.href);
+      const cookies = cookieRecords
         .map((cookie) => `${cookie.name}=${cookie.value}`)
         .join('; ')
         .slice(0, MAX_COOKIE_LENGTH);
-      return { url: finalUrl.href, data, cookies, userAgent: BROWSER_UA };
+      return {
+        url: finalUrl.href,
+        data,
+        cookies,
+        userAgent: BROWSER_UA,
+        cookieRecords,
+      };
     } finally {
       if (context) await context.close().catch(() => undefined);
     }

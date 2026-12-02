@@ -7,7 +7,12 @@ import type {
   InternalAxiosRequestConfig,
 } from "axios";
 import * as cheerio from "cheerio";
-import type { WebViewOpener, WebViewResult } from "../../../../core/browser.js";
+import {
+  BROWSER_CH_UA,
+  BROWSER_UA,
+  type WebViewOpener,
+  type WebViewResult,
+} from "../../../../core/browser.js";
 import type { NetworkTracker } from "../../../../core/networkClassifier.js";
 import type {
   CookieJarApi,
@@ -22,12 +27,11 @@ import type {
 export const vegaNetworkStorage = new AsyncLocalStorage<NetworkTracker>();
 
 const COMMON_HEADERS: Record<string, string> = {
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "User-Agent": BROWSER_UA,
   Accept:
     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
   "Accept-Language": "en-US,en;q=0.9",
-  "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+  "sec-ch-ua": BROWSER_CH_UA,
   "sec-ch-ua-mobile": "?0",
   "sec-ch-ua-platform": '"Windows"',
   "Sec-Fetch-Dest": "document",
@@ -463,6 +467,44 @@ function createAxiosAdapter(transport: HttpTransportApi): AxiosAdapter {
   };
 }
 
+function cookieLinesFromWebView(result: WebViewResult): string[] {
+  if (result.cookieRecords && result.cookieRecords.length > 0) {
+    return result.cookieRecords
+      .filter((cookie) => Boolean(cookie.name))
+      .map((cookie) => {
+        const parts = [`${cookie.name}=${cookie.value}`];
+        if (cookie.domain) parts.push(`Domain=${cookie.domain}`);
+        if (cookie.path) parts.push(`Path=${cookie.path}`);
+        if (
+          cookie.expires !== undefined &&
+          Number.isFinite(cookie.expires) &&
+          cookie.expires > 0
+        ) {
+          parts.push(`Expires=${new Date(cookie.expires * 1000).toUTCString()}`);
+        }
+        if (cookie.secure) parts.push("Secure");
+        if (cookie.httpOnly) parts.push("HttpOnly");
+        return parts.join("; ");
+      });
+  }
+
+  return result.cookies
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => {
+      const equals = part.indexOf("=");
+      return equals > 0 && !/\s/.test(part.slice(0, equals));
+    });
+}
+
+function hostFromUrl(url: string): string | undefined {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createProviderContext(options: {
   transport: HttpTransportApi;
   kvStore: KVStoreApi;
@@ -474,15 +516,29 @@ export function createProviderContext(options: {
     adapter: createAxiosAdapter(options.transport),
   });
 
-  const openWebView: WebViewOpener =
-    options.openWebView ??
-    (async (): Promise<WebViewResult> => {
-      const error = new Error("WAF_REQUIRED: browser solver unavailable") as Error & {
-        code?: string;
-      };
-      error.code = "WAF_REQUIRED";
-      throw error;
-    });
+  const fallbackOpenWebView: WebViewOpener = async (): Promise<WebViewResult> => {
+    const error = new Error("WAF_REQUIRED: browser solver unavailable") as Error & {
+      code?: string;
+    };
+    error.code = "WAF_REQUIRED";
+    throw error;
+  };
+  const baseOpenWebView = options.openWebView ?? fallbackOpenWebView;
+  const openWebView: WebViewOpener = async (url, webViewOptions) => {
+    const result = await baseOpenWebView(url, webViewOptions);
+    const setCookies = cookieLinesFromWebView(result);
+    if (setCookies.length > 0) {
+      try {
+        options.cookieJar.captureFromResponse(result.url || url, setCookies);
+      } catch (error) {
+        options.logger.warn("webview.cookie_capture_failed", {
+          host: hostFromUrl(result.url || url),
+          error: error instanceof Error ? error.name : typeof error,
+        });
+      }
+    }
+    return result;
+  };
 
   return {
     axios: axiosInstance,

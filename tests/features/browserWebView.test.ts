@@ -35,6 +35,7 @@ describe('provider web view helper', () => {
       data: '<html>player</html>',
       cookies: 'cf_clearance=clearance-value',
       userAgent: expect.stringContaining('Chrome/155'),
+      cookieRecords: [{ name: 'cf_clearance', value: 'clearance-value' }],
     });
     expect(browser.newContext).toHaveBeenCalledWith(
       expect.objectContaining({
