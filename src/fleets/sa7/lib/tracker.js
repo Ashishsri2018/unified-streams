@@ -8,6 +8,10 @@ const sa7NetworkStorage = new AsyncLocalStorage();
 // whole worker. Refuse obviously non-text or oversized responses before the
 // provider reads the body.
 const MAX_SAFE_RESPONSE_BYTES = 16 * 1024 * 1024;
+// Providers may issue a tiny Range request to verify that a media link is
+// alive. Those responses are legitimately binary, so allow them through as
+// long as the requested span and the returned body are both small.
+const MAX_SAFE_RANGE_PROBE_BYTES = 1024 * 1024;
 const BINARY_MEDIA_CONTENT_TYPE =
   /^(?:video|audio|image|font)\/|(?:octet-stream|zip|rar|7z|gzip|x-tar|pdf)/i;
 const TEXTUAL_CONTENT_TYPE =
@@ -47,22 +51,59 @@ function isBinaryContentType(contentType) {
   return BINARY_MEDIA_CONTENT_TYPE.test(normalized);
 }
 
-function assertSafeSa7Response(url, response) {
+function boundedRangeBytes(rangeHeader) {
+  const match = /^bytes=(\d+)-(\d+)$/i.exec(String(rangeHeader || '').trim());
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) {
+    return null;
+  }
+  const bytes = end - start + 1;
+  return bytes > 0 && bytes <= MAX_SAFE_RANGE_PROBE_BYTES ? bytes : null;
+}
+
+function isSafeRangeProbe(response, rangeHeader) {
+  if (boundedRangeBytes(rangeHeader) == null) return false;
+  if (response.status !== 206) return false;
+  const rawLength = response.headers.get('content-length');
+  const contentLength = rawLength == null || rawLength === '' ? NaN : Number(rawLength);
+  return (
+    Number.isFinite(contentLength) &&
+    contentLength >= 0 &&
+    contentLength <= MAX_SAFE_RANGE_PROBE_BYTES
+  );
+}
+
+function fetchRequestHeader(input, init, name) {
+  try {
+    if (init && init.headers != null) return new Headers(init.headers).get(name);
+    if (input && typeof input === 'object' && input.headers != null) {
+      return new Headers(input.headers).get(name);
+    }
+  } catch {
+    // Ignore malformed header bags; the request itself will surface the error.
+  }
+  return null;
+}
+
+function assertSafeSa7Response(url, response, request = {}) {
   const contentType = response.headers.get('content-type') || '';
   const rawLength = response.headers.get('content-length');
   const contentLength = rawLength == null || rawLength === '' ? NaN : Number(rawLength);
   const host = safeUrlHost(url || response.url || '');
+  const safeRangeProbe = isSafeRangeProbe(response, request.rangeHeader);
 
   if (Number.isFinite(contentLength) && contentLength > MAX_SAFE_RESPONSE_BYTES) {
     throw new Error(
       `blocked oversized response (${contentLength} bytes, ${contentType || 'unknown type'}) from ${host}`
     );
   }
-  if (isBinaryContentType(contentType)) {
+  if (isBinaryContentType(contentType) && !safeRangeProbe) {
     throw new Error(`blocked binary response (${contentType}) from ${host}`);
   }
   const path = safeUrlPath(response.url || url || '');
-  if (ARCHIVE_OR_MEDIA_PATH.test(path)) {
+  if (ARCHIVE_OR_MEDIA_PATH.test(path) && !safeRangeProbe) {
     throw new Error(`blocked media/archive response from ${host}`);
   }
 }
@@ -93,10 +134,11 @@ function initNetworkHooks() {
               : input && input.url
                 ? input.url
                 : '';
+        const rangeHeader = fetchRequestHeader(input, init, 'range');
         try {
           const res = await origFetch.call(this, input, mergedInit);
           try {
-            assertSafeSa7Response(url, res);
+            assertSafeSa7Response(url, res, { rangeHeader });
           } catch (guardError) {
             // Drain nothing; release the socket before surfacing the guard error.
             void res.body?.cancel().catch(() => {});
@@ -248,4 +290,5 @@ module.exports = {
   classifyEmptyResult,
   assertSafeSa7Response,
   MAX_SAFE_RESPONSE_BYTES,
+  MAX_SAFE_RANGE_PROBE_BYTES,
 };

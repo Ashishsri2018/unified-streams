@@ -1,13 +1,23 @@
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 const require = createRequire(import.meta.url);
-const { assertSafeSa7Response, MAX_SAFE_RESPONSE_BYTES } = require(
-  '../../src/fleets/sa7/lib/tracker.js',
-);
+const {
+  assertSafeSa7Response,
+  createTracker,
+  sa7NetworkStorage,
+  MAX_SAFE_RANGE_PROBE_BYTES,
+  MAX_SAFE_RESPONSE_BYTES,
+} = require('../../src/fleets/sa7/lib/tracker.js');
 
-function response(url: string, headers: Record<string, string>) {
-  return { headers: new Headers(headers), url };
+function response(
+  url: string,
+  headers: Record<string, string>,
+  status = 200,
+) {
+  return { headers: new Headers(headers), url, status };
 }
 
 describe('SA7 response guard', () => {
@@ -85,5 +95,124 @@ describe('SA7 response guard', () => {
 
   it('uses a 16 MiB safety ceiling', () => {
     expect(MAX_SAFE_RESPONSE_BYTES).toBe(16 * 1024 * 1024);
+  });
+
+  it('allows bounded Range probes for binary media', () => {
+    const url =
+      'https://round-bread-fe41.cfjn.workers.dev/Show.S01E01.1080p.mkv';
+    expect(() =>
+      assertSafeSa7Response(
+        url,
+        response(
+          url,
+          {
+            'content-type': 'application/octet-stream',
+            'content-length': '101',
+            'content-range': 'bytes 0-100/5000000000',
+          },
+          206,
+        ),
+        { rangeHeader: 'bytes=0-100' },
+      ),
+    ).not.toThrow();
+  });
+
+  it('still blocks binary responses without a bounded Range request', () => {
+    const url = 'https://round-bread-fe41.cfjn.workers.dev/video.mkv';
+    const headers = {
+      'content-type': 'application/octet-stream',
+      'content-length': '101',
+    };
+
+    expect(() =>
+      assertSafeSa7Response(url, response(url, headers, 206)),
+    ).toThrow(/blocked binary response/);
+    expect(() =>
+      assertSafeSa7Response(url, response(url, headers, 206), {
+        rangeHeader: 'bytes=0-',
+      }),
+    ).toThrow(/blocked binary response/);
+  });
+
+  it('does not treat a full 200 binary response as a range probe', () => {
+    const url = 'https://round-bread-fe41.cfjn.workers.dev/video.mkv';
+    expect(() =>
+      assertSafeSa7Response(
+        url,
+        response(
+          url,
+          {
+            'content-type': 'application/octet-stream',
+            'content-length': '101',
+          },
+          200,
+        ),
+        { rangeHeader: 'bytes=0-100' },
+      ),
+    ).toThrow(/blocked binary response/);
+  });
+
+  it('blocks range probes with missing or oversized bodies', () => {
+    const url = 'https://round-bread-fe41.cfjn.workers.dev/video.mkv';
+    expect(() =>
+      assertSafeSa7Response(
+        url,
+        response(
+          url,
+          {
+            'content-type': 'application/octet-stream',
+            'content-range': 'bytes 0-100/5000000000',
+          },
+          206,
+        ),
+        { rangeHeader: 'bytes=0-100' },
+      ),
+    ).toThrow(/blocked binary response/);
+
+    const oversized = MAX_SAFE_RANGE_PROBE_BYTES + 1;
+    expect(() =>
+      assertSafeSa7Response(
+        url,
+        response(
+          url,
+          {
+            'content-type': 'application/octet-stream',
+            'content-length': String(oversized),
+          },
+          206,
+        ),
+        { rangeHeader: 'bytes=0-100' },
+      ),
+    ).toThrow(/blocked binary response/);
+  });
+
+  it('lets bounded Range media probes through the fetch hook', async () => {
+    const server = createServer((request, res) => {
+      expect(request.headers.range).toBe('bytes=0-100');
+      res.writeHead(206, {
+        'content-type': 'application/octet-stream',
+        'content-length': '10',
+        'content-range': 'bytes 0-9/100',
+      });
+      res.end('0123456789');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const tracker = createTracker();
+
+    try {
+      await sa7NetworkStorage.run(tracker, async () => {
+        const res = await fetch(`http://127.0.0.1:${port}/Show.S01E01.mkv`, {
+          headers: { Range: 'bytes=0-100' },
+        });
+        expect(res.status).toBe(206);
+        await res.arrayBuffer();
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    expect(tracker.attempts).toHaveLength(1);
+    expect(tracker.attempts[0]).toMatchObject({ status: 206, ok: true });
   });
 });
