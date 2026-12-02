@@ -46,6 +46,7 @@ export interface StreamHandlerContext {
   getPolicyVersion?: () => string;
   gitCommit?: string;
   publicBaseUrl?: string;
+  dataDir?: string;
   hasTmdb?: boolean;
   maxStreams: number;
   globalDeadlineMs: number;

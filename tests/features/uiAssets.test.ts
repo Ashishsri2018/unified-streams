@@ -299,7 +299,7 @@ describe('shared UI assets', () => {
     expect(setItem).not.toHaveBeenCalled();
   });
 
-  it('opens the bootstrap tab and renders provider rates as percentages', async () => {
+  it('opens the bootstrap tab and keeps removed status panels hidden', async () => {
     interface NodeStub {
       tag: string;
       className: string;
@@ -362,7 +362,7 @@ describe('shared UI assets', () => {
       configSource: 'default',
       theme: 'dark',
       sidebar: 'expanded',
-      initialTab: 'status',
+      initialTab: 'overview',
       config: {
         v: 2, minRes: null, maxRes: null, maxSizeGB: null,
         subtitleMode: 'all', subtitleLangs: [], backends: ['sa7', 'nuvio', 'vega'],
@@ -438,11 +438,8 @@ describe('shared UI assets', () => {
     );
     for (let index = 0; index < 6; index += 1) await Promise.resolve();
 
-    expect(statusPanel.hidden).toBe(false);
-    expect(overviewPanel.hidden).toBe(true);
-    const row = statusRows.children[0]!;
-    expect(row.children[8]!.textContent).toBe('95.0%');
-    expect(row.children[9]!.textContent).toBe('50.0%');
+    expect(overviewPanel.hidden).toBe(false);
+    expect(statusPanel.hidden).toBe(true);
   });
 
   it('supports HEAD and conditional GET', async () => {

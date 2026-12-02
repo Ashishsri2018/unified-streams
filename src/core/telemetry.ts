@@ -1,4 +1,5 @@
 import { CacheStats } from './cache.js';
+import type { SystemDisk } from './systemDisk.js';
 import type { SystemMemory } from './systemMemory.js';
 
 export type HealthStatus = 'ok' | 'degraded' | 'error';
@@ -143,6 +144,7 @@ export interface GatewayHealth {
     peakRssBytes: number | null;
     system: SystemMemory;
   };
+  disk: SystemDisk;
 }
 
 export function computeRates(

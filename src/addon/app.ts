@@ -2,7 +2,6 @@ import express, { Express, NextFunction, Request, RequestHandler, Response } fro
 import compression from 'compression';
 import { StreamHandlerContext, handleStreamRoute } from './stream.js';
 import { handleHealth, handleStats } from './health.js';
-import { handleStatusPage } from './status.js';
 import { handleProvidersPage } from './providers.js';
 import { createAdminRouter } from './admin.js';
 import { handleConfigure, getPublicBaseUrl } from './configure.js';
@@ -139,12 +138,6 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
   const statsRoute = asyncRoute((req, res) => handleStats(req, res, ctx, startedAt));
   app.get('/stats', statsRoute);
   app.head('/stats', statsRoute);
-
-  const statusRoute = asyncRoute((req, res) =>
-    handleStatusPage(req, res, ctx, startedAt, ctx.publicBaseUrl),
-  );
-  app.get('/status', statusRoute);
-  app.head('/status', statusRoute);
 
   app.get('/providers', (req, res) => handleProvidersPage(req, res, ctx.publicBaseUrl));
   app.head('/providers', (req, res) => handleProvidersPage(req, res, ctx.publicBaseUrl));

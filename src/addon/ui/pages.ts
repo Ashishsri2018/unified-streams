@@ -59,7 +59,6 @@ function navItems(adminEnabled: boolean, version: string): string {
     { tab: 'sources', label: 'Sources', icon: 'sources', badge: '<span class="nav-badge" data-source-count>3/3</span>' },
     { tab: 'filters', label: 'Filters', icon: 'filters', badge: '<span class="nav-badge" data-filter-count>0</span>' },
     { tab: 'install', label: 'Install', icon: 'install', badge: '' },
-    { tab: 'status', label: 'Status', icon: 'status', badge: '' },
   ];
   const links = items
     .map(
@@ -325,52 +324,6 @@ function installPanel(): string {
   </section>`;
 }
 
-export function renderStatusPanel(): string {
-  const headers = ['Fleet', 'Provider', 'State', 'Calls', 'OK', 'Empty', 'Errors', 'Timeouts', 'Response', 'Yield', 'Avg ms', 'Last error'];
-  return `<section class="panel" id="panel-status" data-panel="status" aria-labelledby="status-heading" hidden>
-    ${panelHead(
-      'status-heading',
-      'Status',
-      'Live health for fleets and providers.',
-      '<span class="panel-meta" id="status-checked">Loading health...</span>',
-      '<a class="btn btn-sm" href="/status">Open full page</a>',
-    )}
-    <div class="panel-stack">
-      <div class="card"><span class="badge" id="status-overall"><span class="badge-dot" aria-hidden="true"></span><span>Unknown</span></span></div>
-      <div class="grid-4" id="status-summary" aria-busy="true">
-        <div class="card kpi"><span class="kpi-label">Loading</span><span class="skeleton skeleton-row" aria-hidden="true"></span></div>
-      </div>
-      <div class="card"><h3>Fleets</h3><div class="components" id="status-fleets"></div></div>
-      <div class="card">
-        <div class="card-head"><div><h3>Providers</h3><p class="card-sub" id="status-count"></p></div></div>
-        <div class="search-bar"><label class="sr-only" for="status-search">Search providers</label><input type="search" class="search-input" id="status-search" placeholder="Filter providers..."></div>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Provider health table">
-          <table><caption class="sr-only">Provider health</caption>
-            <thead><tr>${headers
-              .map((header, index) => `<th scope="col"${index >= 3 && index <= 7 ? ' class="num"' : ''}><button type="button" class="btn btn-ghost" data-action="sort" data-sort="${[
-                'component',
-                'id',
-                'state',
-                'calls',
-                'ok',
-                'empty',
-                'errors',
-                'timeouts',
-                'responseRate',
-                'yieldRate',
-                'avgMs',
-                'lastError',
-              ][index]}">${header}</button></th>`)
-              .join('')}</tr></thead>
-            <tbody id="status-rows"></tbody>
-          </table>
-        </div>
-      </div>
-      <p class="card-note">JSON: <a href="/health">/health</a> · <a href="/stats">/stats</a> · This page refreshes every 15 seconds while visible.</p>
-    </div>
-  </section>`;
-}
-
 function installDialog(): string {
   return `<dialog class="install-dialog" id="install-dialog" aria-labelledby="install-dialog-title">
     <div class="dialog-head"><h2 id="install-dialog-title">Install in Stremio</h2>
@@ -438,7 +391,6 @@ export function renderConfigurePageHtml(options: ConfigurePageOptions): string {
         ${sourcesPanel(options.adminEnabled)}
         ${filtersPanel()}
         ${installPanel()}
-        ${renderStatusPanel()}
       </main>
     </div>
   </div>
@@ -454,57 +406,3 @@ export function renderConfigurePageHtml(options: ConfigurePageOptions): string {
 </html>`;
 }
 
-export interface StandaloneStatusPageOptions {
-  addonName: string;
-  baseUrl: string;
-  version: string;
-  theme: 'dark' | 'light';
-  scriptNonce: string;
-}
-
-/** Full-page status view: simplified shell, same runtime and panel markup. */
-export function renderStandaloneStatusPageHtml(options: StandaloneStatusPageOptions): string {
-  const nonce = escapeHtml(options.scriptNonce);
-  const bootstrap: UiBootstrap = {
-    baseUrl: options.baseUrl,
-    addonName: options.addonName,
-    version: options.version,
-    adminEnabled: false,
-    initialTab: 'status',
-    configSource: 'default',
-    config: DEFAULT_USER_CONFIG as unknown as Record<string, unknown>,
-    defaults: DEFAULT_USER_CONFIG as unknown as Record<string, unknown>,
-    theme: options.theme,
-    sidebar: 'expanded',
-  };
-  return `<!DOCTYPE html>
-<html lang="en" data-theme="${options.theme}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="${options.theme === 'light' ? '#f4f6fa' : '#101114'}">
-  <title>${escapeHtml(options.addonName)} - Status</title>
-  <link rel="icon" type="image/x-icon" href="${escapeHtml(options.baseUrl)}/favicon.ico">
-  <style nonce="${nonce}">${UI_CRITICAL_CSS}</style>
-  <link rel="stylesheet" href="${UI_CSS_URL}" nonce="${nonce}">
-  <script type="application/json" id="us-bootstrap" nonce="${nonce}">${serializeBootstrap(bootstrap)}</script>
-</head>
-<body>
-  <a class="skip-link" href="#main">Skip to content</a>
-  ${ICONS}
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="/configure"><img class="brand-logo" src="${escapeHtml(options.baseUrl)}/logo.png" alt=""><strong>${escapeHtml(options.addonName)}</strong></a>
-      <div class="topbar-copy"><h1 id="page-title">Status</h1><p class="topbar-sub" id="page-subtitle">Live health for fleets and providers.</p></div>
-      <div class="topbar-actions">
-        <button type="button" class="btn" data-action="health-retry">Refresh</button>
-        <a class="btn btn-primary" href="/configure">Configure</a>
-      </div>
-    </div>
-  </header>
-  <main id="main">${renderStatusPanel()}</main>
-  <div id="live-region" class="sr-only" role="status" aria-live="polite"></div>
-  <script src="${UI_JS_URL}" nonce="${nonce}" defer></script>
-</body>
-</html>`;
-}

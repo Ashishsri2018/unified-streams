@@ -13,17 +13,15 @@ export const UI_CLIENT_JS = `(function () {
     backends: ['sa7', 'nuvio', 'vega']
   };
   var FLEETS = ['sa7', 'nuvio', 'vega'];
-  var TABS = ['overview', 'sources', 'filters', 'install', 'status'];
+  var TABS = ['overview', 'sources', 'filters', 'install'];
   var META = {
     overview: ['Overview', 'Three fleets, one stream gateway.'],
     sources: ['Sources', 'Choose which provider fleets answer stream requests.'],
     filters: ['Filters', 'Filters remove streams. Defaults keep everything.'],
-    install: ['Install', 'Your choices are encoded in this link.'],
-    status: ['Status', 'Live health for fleets and providers.']
+    install: ['Install', 'Your choices are encoded in this link.']
   };
   var STORAGE_KEY = 'unified-streams.config.v2';
   var CATALOG_TTL = 15000;
-  var HEALTH_INTERVAL = 15000;
   var STATUS_LABELS = { working: 'Working', degraded: 'Degraded', offline: 'Offline', unknown: 'Unknown' };
   var STATUS_CLASS = { working: 'ok', degraded: 'warn', offline: 'bad', unknown: '' };
 
@@ -173,8 +171,6 @@ export const UI_CLIENT_JS = `(function () {
     manifest: '',
     catalog: { status: 'idle', fleets: [], query: '', error: null, fetchedAt: 0, controller: null },
     health: { status: 'idle', data: null, error: null, fetchedAt: 0, controller: null },
-    statusTimer: null,
-    sort: { key: 'component', dir: 'asc' },
     drawerTrigger: null,
     dialogTrigger: null
   };
@@ -262,11 +258,6 @@ export const UI_CLIENT_JS = `(function () {
       li.appendChild(document.createTextNode(item.value));
       host.appendChild(li);
     });
-  }
-
-  function statusWord(value) {
-    var map = { ok: 'Working', degraded: 'Degraded', error: 'Offline' };
-    return map[value] || 'Unknown';
   }
 
   function readNumber(id) {
@@ -425,8 +416,7 @@ export const UI_CLIENT_JS = `(function () {
     var bar = byId('mobile-install-bar');
     if (bar) bar.hidden = tab === 'install';
     if (tab === 'sources') loadCatalog(false);
-    if (tab === 'status') startStatus(); else stopStatus();
-    if (tab === 'overview') fetchHealth(false);
+    if (tab === 'overview' || tab === 'sources') fetchHealth(false);
     renderDerived();
     if (push) history.pushState(null, '', '#' + tab);
   }
@@ -549,14 +539,10 @@ export const UI_CLIENT_JS = `(function () {
     var word = state.health.status === 'error' ? 'unknown' : overall(data);
     setBadge('health-pill', word);
     setBadge('overall-status', word);
-    setBadge('status-overall', word);
     var stale = state.health.status === 'error';
     setText('overview-checked', stale
       ? (data && data.checkedAt ? 'Live status unavailable. Last check ' + formatTime(data.checkedAt) : 'Live status unavailable. Your install link still works.')
       : (data && data.checkedAt ? 'Checked ' + formatTime(data.checkedAt) : 'Checking health...'));
-    setText('status-checked', stale
-      ? (data && data.checkedAt ? 'Live status unavailable. Last check ' + formatTime(data.checkedAt) : 'Live status unavailable. Retry to load health data.')
-      : (data && data.checkedAt ? 'Checked ' + formatTime(data.checkedAt) + ' · Auto-refresh every 15s' : 'Checking health...'));
     setText('overview-version', data ? (data.version || '') + (data.policyVersion ? ' · policy ' + data.policyVersion : '') : '');
 
     var online = 0;
@@ -626,7 +612,6 @@ export const UI_CLIENT_JS = `(function () {
       }
       quick.removeAttribute('aria-busy');
     }
-    renderStatusView();
   }
 
   function formatTime(value) {
@@ -637,177 +622,6 @@ export const UI_CLIENT_JS = `(function () {
     var hours = Math.floor(seconds / 3600);
     var minutes = Math.floor((seconds % 3600) / 60);
     return hours + 'h ' + minutes + 'm';
-  }
-
-  function pct(value) {
-    if (value === null || value === undefined || value === '') return '-';
-    var number = Number(value);
-    if (!Number.isFinite(number)) return '-';
-    return (number <= 1 ? number * 100 : number).toFixed(1) + '%';
-  }
-
-  function renderStatusView() {
-    var data = state.health.data;
-    var summary = byId('status-summary');
-    if (!data) {
-      if (summary) {
-        summary.replaceChildren();
-        summary.removeAttribute('aria-busy');
-        var unavailable = document.createElement('div');
-        unavailable.className = 'alert';
-        unavailable.setAttribute('role', 'alert');
-        unavailable.textContent = 'Health data unavailable. Retry to load status.';
-        summary.appendChild(unavailable);
-      }
-      setText('status-count', '');
-      var emptyBody = byId('status-rows');
-      if (emptyBody) emptyBody.replaceChildren();
-      return;
-    }
-    if (summary) {
-      summary.replaceChildren();
-      summary.removeAttribute('aria-busy');
-      var cards = [
-        ['Overall', STATUS_LABELS[overall(data)]],
-        ['Fleets working', 'x/3'],
-        ['Providers reporting', String(data.providers ? data.providers.total || 0 : 0)],
-        ['Requests', String((data.metrics && data.metrics.requests) || 0)],
-        ['Cache hit rate', pct((data.metrics && data.metrics.requests) ? (data.metrics.cacheHits || 0) / data.metrics.requests : null)]
-      ];
-      cards.forEach(function (card, index) {
-        var node = document.createElement('div');
-        node.className = 'card kpi';
-        var label = document.createElement('span');
-        label.className = 'kpi-label';
-        label.textContent = card[0];
-        var value = document.createElement('strong');
-        value.className = 'kpi-value';
-        value.textContent = card[1];
-        node.appendChild(label);
-        node.appendChild(value);
-        if (index === 1) {
-          var online = 0;
-          FLEETS.forEach(function (fleet) {
-            var word = componentStatus(fleet);
-            if (word === 'working' || word === 'degraded') online += 1;
-          });
-          value.textContent = online + '/3';
-        }
-        summary.appendChild(node);
-      });
-    }
-    var components = byId('status-fleets');
-    if (components && Array.isArray(data.components)) {
-      components.replaceChildren();
-      data.components.forEach(function (component) {
-        var card = document.createElement('div');
-        card.className = 'component';
-        var head = document.createElement('div');
-        head.className = 'component-head';
-        var name = document.createElement('strong');
-        name.className = 'component-name';
-        name.textContent = component.displayName || component.name;
-        var badge = document.createElement('span');
-        badge.className = 'badge ' + (STATUS_CLASS[componentStatus(component.name)] || '');
-        badge.textContent = statusWord(component.status);
-        head.appendChild(name);
-        head.appendChild(badge);
-        var meta = document.createElement('div');
-        meta.className = 'component-meta';
-        [
-          ['Latency', typeof component.latencyMs === 'number' ? component.latencyMs + ' ms' : '-'],
-          ['Process', component.process && component.process.running ? 'Running' : 'Stopped'],
-          ['Uptime', formatDuration((component.process && component.process.uptimeSec) || 0)],
-          ['Snapshot', component.health && component.health.snapshot ? String(component.health.snapshot.sha || '').slice(0, 12) : '-']
-        ].forEach(function (pair) {
-          var item = document.createElement('span');
-          var strong = document.createElement('strong');
-          strong.textContent = pair[1];
-          item.appendChild(document.createTextNode(pair[0] + ': '));
-          item.appendChild(strong);
-          meta.appendChild(item);
-        });
-        card.appendChild(head);
-        card.appendChild(meta);
-        if (component.error) {
-          var error = document.createElement('p');
-          error.className = 'error-line';
-          error.textContent = String(component.error).slice(0, 200);
-          card.appendChild(error);
-        }
-        components.appendChild(card);
-      });
-    }
-    renderStatusTable();
-  }
-
-  function statusRows() {
-    var data = state.health.data;
-    if (!data || !data.providers || !Array.isArray(data.providers.stats)) return [];
-    var query = (byId('status-search') && byId('status-search').value || '').trim().toLowerCase();
-    var rows = data.providers.stats.filter(function (stat) {
-      if (!query) return true;
-      return [stat.component, stat.id, stat.state].some(function (value) {
-        return String(value || '').toLowerCase().indexOf(query) !== -1;
-      });
-    });
-    var key = state.sort.key;
-    var direction = state.sort.dir === 'desc' ? -1 : 1;
-    rows.sort(function (a, b) {
-      var left = a[key];
-      var right = b[key];
-      if (typeof left === 'number' && typeof right === 'number') return (left - right) * direction;
-      return String(left || '').localeCompare(String(right || '')) * direction;
-    });
-    return rows;
-  }
-
-  function renderStatusTable() {
-    var body = byId('status-rows');
-    if (!body) return;
-    var rows = statusRows();
-    body.replaceChildren();
-    rows.forEach(function (row) {
-      var tr = document.createElement('tr');
-      [
-        row.component, row.id, row.state, row.calls, row.ok, row.empty, row.errors,
-        row.timeouts, pct(row.responseRate), pct(row.yieldRate), row.avgMs,
-        String(row.lastError || '').slice(0, 200)
-      ].forEach(function (value, index) {
-        var td = document.createElement('td');
-        td.textContent = value === null || value === undefined || value === '' ? '-' : String(value);
-        if (index >= 3 && index <= 7) td.className = 'num';
-        if (index === 11) td.className = 'error-cell';
-        if (index === 1) td.className = 'mono';
-        tr.appendChild(td);
-      });
-      body.appendChild(tr);
-    });
-    setText('status-count', 'Showing ' + rows.length + ' provider' + (rows.length === 1 ? '' : 's'));
-    all('[data-sort]').forEach(function (button) {
-      var active = button.getAttribute('data-sort') === state.sort.key;
-      var header = button.closest ? button.closest('th') : null;
-      if (header) header.setAttribute('aria-sort', active ? (state.sort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
-    });
-  }
-
-  function startStatus() {
-    stopStatus();
-    fetchHealth(true);
-    state.statusTimer = window.setInterval(function () {
-      if (document.visibilityState === 'visible') fetchHealth(true);
-    }, HEALTH_INTERVAL);
-  }
-
-  function stopStatus() {
-    if (state.statusTimer !== null) {
-      window.clearInterval(state.statusTimer);
-      state.statusTimer = null;
-    }
-    if (state.health.controller) {
-      state.health.controller.abort();
-      state.health.controller = null;
-    }
   }
 
   function catalogUrlMatches(fleet, entry) {
@@ -1118,11 +932,6 @@ export const UI_CLIENT_JS = `(function () {
         renderCatalog();
       } else if (action === 'dismiss-banner') {
         if (byId('config-source-banner')) byId('config-source-banner').hidden = true;
-      } else if (action === 'sort') {
-        var key = trigger.getAttribute('data-sort');
-        if (state.sort.key === key) state.sort.dir = state.sort.dir === 'asc' ? 'desc' : 'asc';
-        else state.sort = { key: key, dir: 'asc' };
-        renderStatusTable();
       }
     });
 
@@ -1159,8 +968,6 @@ export const UI_CLIENT_JS = `(function () {
         }, 150);
       });
     }
-    var statusSearch = byId('status-search');
-    if (statusSearch) statusSearch.addEventListener('input', renderStatusTable);
     var drawer = byId('sidebar-drawer');
     if (drawer) drawer.addEventListener('close', function () {
       if (state.drawerTrigger && typeof state.drawerTrigger.focus === 'function') state.drawerTrigger.focus();
@@ -1182,11 +989,9 @@ export const UI_CLIENT_JS = `(function () {
     window.addEventListener('hashchange', function () { setTab(tabFromLocation(), false); });
     window.addEventListener('popstate', function () { setTab(tabFromLocation(), false); });
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && state.tab === 'status') fetchHealth(true);
       if (document.visibilityState === 'hidden' && state.health.controller) state.health.controller.abort();
     });
     window.addEventListener('beforeunload', function () {
-      stopStatus();
       if (state.catalog.controller) state.catalog.controller.abort();
     });
     var scrollTarget = document.querySelector('.topbar');

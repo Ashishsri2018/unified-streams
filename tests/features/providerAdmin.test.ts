@@ -228,7 +228,10 @@ describe('provider admin gateway', () => {
     const authed = await request(app).get('/admin').set('Cookie', cookie);
     expect(authed.status).toBe(200);
     expect(authed.text).toContain('Provider admin');
-    expect(authed.text).toContain('Process memory');
+    expect(authed.text).toContain('System status');
+    expect(authed.text).toContain('System resources');
+    expect(authed.text).toContain('id="health-uptime"');
+    expect(authed.text).toContain('id="disk-free"');
     expect(authed.text).toContain('.credential .clear input[type="checkbox"]');
   });
 

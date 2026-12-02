@@ -29,18 +29,18 @@ All runtimes share one Node heap; the loopback contract keeps `WorkerClient` una
   - `app.ts`, `manifest.ts`, `stream.ts`, `filters.ts`, `merge.ts` (classification, dedupe, sort; DRM-bearing copies win), `health.ts`, `stats.ts`.
   - `configure.ts` + `ui/` (`tokens.ts`, `layout.ts`, `components.ts`, `pages.ts`, `bootstrap.ts`, `shared.ts`, `client.ts`, `assets.ts`): server-rendered dashboard and hashed immutable assets.
   - `catalog.ts`: read-only public provider catalog (15s cache, fail-open).
-  - `status.ts`/`statusHtml.ts`, `providers.ts`/`providersHtml.ts`, `admin.ts`/`adminHtml.ts`: dashboards and token-gated admin.
+  - `providers.ts`/`providersHtml.ts`, `admin.ts`/`adminHtml.ts`: public provider list and token-gated admin/status dashboard.
   - `manifestProxy.ts`, `gramCinemaRefresh.ts`: link-refresh proxies.
 - `src/fleets/`: SA7 (isolated CJS), Nuvio (ESM, stale-while-revalidate snapshots, manifest parser accepts relative paths and full remote URLs), Vega (ESM, baseline preloaded, updates via `/internal/reload`).
 - `cloudflare/`: log-ingest Worker, D1 settings schema, and stateless `segment-proxy` Worker.
 - `scripts/`: dev, policy/icon checks, deployment helpers.
 
 ## 3. Public dashboard UI
-`/configure` is a server-rendered shell with five hash-routed panels (`#overview`, `#sources`, `#filters`, `#install`, `#status`) driven by `src/addon/ui/client.ts`. Config URL format is unchanged: `base64url(JSON.stringify(UserConfig v2))`.
+`/configure` is a server-rendered shell with four hash-routed panels (`#overview`, `#sources`, `#filters`, `#install`) driven by `src/addon/ui/client.ts`. Config URL format is unchanged: `base64url(JSON.stringify(UserConfig v2))`.
 - Theme/sidebar from validated `us_theme`/`us_sidebar` cookies; last config in `localStorage` (URL prefill wins). Fleet switches write `UserConfig.backends`; filters map to `StreamFilterConfig`.
 - `/ui/app.css` and `/ui/app.js` are hashed, immutable, ETag/HEAD-capable; only critical tokens are inline.
 - `GET/HEAD /api/providers/catalog` fans out with a 1500ms per-fleet timeout, strips locked/error/version fields, caches 15s by policy version, always returns 200; HEAD performs no fan-out. No per-user selection.
-- Status panel fetches `/health`, polls 15s only while visible, aborts in-flight requests. `/status`, `/providers`, `/admin` remain routes sharing the token palette.
+- `/admin` fetches `/health` for the merged status view, polling health every 15s and the provider catalog every 30s. `/providers` and `/admin` share the token palette; `/status` is removed.
 
 ## 4. Strict rules
 - Gateway is the only public interface; workers bind exclusively to `127.0.0.1` and expose only `/internal/health`, `/internal/stream`, `/internal/reload`, `/internal/providers`, `/internal/providers/selection`.
@@ -60,4 +60,4 @@ All runtimes share one Node heap; the loopback contract keeps `WorkerClient` una
 - GramCinema refresh: `/proxy/gramcinema/<id>.<ext>?t=…` re-signs expiring LinkerX URLs via server-side `genLink` and 302s to a fresh URL (`{k,i,e}` token, 7-day TTL, 5-minute cache); requires `GRAMCINEMA_TOKEN`.
 - Credentials: `TMDB_API_KEY`; `FEBBOX_UI_COOKIE` → Vega Showbox kv; `GRAMCINEMA_TOKEN` → Nuvio `fjoral` settings + proxy refresh; `KARTOONS_TOKEN` → Vega Kartoons session. Environment values seed `DATA_DIR/provider-credentials.json` on first run; `/admin` edits stored values (0600, file wins, explicit `null` suppresses env fallback). Workers snapshot credentials at startup, so restarts apply changes. Credential keys inside `PROVIDER_SETTINGS_JSON` / `SCRAPER_SETTINGS_JSON` are stripped and ignored; those variables carry only non-credential settings.
 - Integrations: Cloudflare worker URL/token, segment-proxy URL/TTL, and an optional manifest-secret override are managed in `DATA_DIR/runtime-config.json` (0600, file wins, env fallback, explicit `null` clears). They are applied before logger/D1/segment runtime construction, so changes need a restart; Cloudflare logging still requires `LOG_SINK=cloudflare`. Legacy per-endpoint Cloudflare env vars are superseded once the store manages Cloudflare.
-- Vega/Nuvio populate real `lastError` for `/status`; Showbox needs Tier-1 `showbox.media` metadata discovery before the FebBox cookie works from datacenter IPs.
+- Vega/Nuvio populate real `lastError` for `/admin`; Showbox needs Tier-1 `showbox.media` metadata discovery before the FebBox cookie works from datacenter IPs.

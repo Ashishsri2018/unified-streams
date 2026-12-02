@@ -109,8 +109,3 @@ export function handleUiCss(req: Request, res: Response): void {
 export function handleUiJs(req: Request, res: Response): void {
   sendAsset('js', req, res);
 }
-
-/** Kept as a compatibility alias for pages that still share the status CSS. */
-export function getSharedCss(): string {
-  return UI_CSS;
-}

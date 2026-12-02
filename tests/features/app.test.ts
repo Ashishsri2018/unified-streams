@@ -200,7 +200,7 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(res.text).toContain('data-tab="sources"');
     expect(res.text).toContain('data-tab="filters"');
     expect(res.text).toContain('data-tab="install"');
-    expect(res.text).toContain('data-tab="status"');
+    expect(res.text).not.toContain('data-tab="status"');
     expect(res.text).toContain('id="fleet-switch-sa7"');
     expect(res.text).toContain('data-action="tip"');
     expect(res.text).toContain('role="tooltip"');
@@ -338,32 +338,12 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(workers.vega.fetchStream).toHaveBeenCalledTimes(1);
   });
 
-  it('GET and HEAD /status render rich status page with table and security headers', async () => {
+  it('GET and HEAD /status are removed', async () => {
     const resGet = await request(app).get('/status');
-    expect(resGet.status).toBe(200);
-    expect(resGet.headers['content-type']).toContain('text/html');
-    expect(resGet.headers['x-frame-options']).toBe('DENY');
-    expect(resGet.text).toContain('Unified Streams - Status');
-    expect(resGet.text).toContain('id="status-rows"');
-    expect(resGet.text).toContain('id="status-search"');
-    expect(resGet.text).toContain('id="us-bootstrap"');
-    expect(resGet.text).toContain('/ui/app.js?v=');
-    expect(resGet.text).toContain('data-panel="status"');
-    expect(resGet.text).toContain('data-action="health-retry"');
-    expect(resGet.text).not.toContain('provider-rows');
-    expect(resGet.text).toContain('Fleets');
-    expect(resGet.text).toContain('Providers');
+    expect(resGet.status).toBe(404);
 
     const resHead = await request(app).head('/status');
-    expect(resHead.status).toBe(200);
-    expect(resHead.text).toBeFalsy();
-
-    const csp = resGet.headers['content-security-policy'];
-    const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
-    expect(nonce).toBeTruthy();
-    expect(csp).not.toContain("'unsafe-inline'");
-    expect(resGet.text).toContain(`<style nonce="${nonce}">`);
-    expect(resGet.text).toContain(`nonce="${nonce}" defer`);
+    expect(resHead.status).toBe(404);
   });
 
   it('GET and HEAD /providers render the working providers page', async () => {
@@ -403,6 +383,9 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(res.body.memory.heapLimitBytes).toBeGreaterThan(0);
     expect(res.body.memory.system.usedBytes).toBeGreaterThan(0);
     expect(typeof res.body.memory.system.source).toBe('string');
+    expect(typeof res.body.disk.path).toBe('string');
+    expect(res.body.disk.totalBytes).toBeGreaterThan(0);
+    expect(res.body.disk.availableBytes).toBeGreaterThanOrEqual(0);
   });
 
   it('OPTIONS returns 204 with allow headers', async () => {

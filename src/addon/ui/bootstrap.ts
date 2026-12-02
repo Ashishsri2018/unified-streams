@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const UI_TABS = ['overview', 'sources', 'filters', 'install', 'status'] as const;
+export const UI_TABS = ['overview', 'sources', 'filters', 'install'] as const;
 export type UiTab = (typeof UI_TABS)[number];
 
 export interface UiBootstrap {

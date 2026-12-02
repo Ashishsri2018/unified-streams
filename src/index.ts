@@ -342,6 +342,7 @@ async function main(): Promise<void> {
       circuitCooldownMs: env.CIRCUIT_COOLDOWN_MS,
     },
     gitCommit: env.GIT_COMMIT,
+    dataDir: env.DATA_DIR,
     hasTmdb: Boolean(env.TMDB_API_KEY),
     maxStreams: env.MAX_STREAMS,
     globalDeadlineMs: env.GLOBAL_DEADLINE_MS,

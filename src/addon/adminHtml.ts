@@ -182,7 +182,7 @@ td.row-actions button + button { margin-left: 6px; }
 td.row-actions button:disabled { opacity: .45; cursor: not-allowed; }
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .setting { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #0a121f; }
-.setting span { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.setting > span { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
 .setting strong { font-size: 14px; }
 .login { max-width: 420px; margin: 12vh auto 0; }
 .login input { width: 100%; margin: 12px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: #0a121f; color: var(--text); font: inherit; }
@@ -335,6 +335,17 @@ function setText(id, value) {
   if (el) el.textContent = value;
 }
 
+function formatDuration(seconds) {
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n < 0) return "—";
+  if (n < 60) return Math.floor(n) + "s";
+  const days = Math.floor(n / 86400);
+  const hours = Math.floor((n % 86400) / 3600);
+  const minutes = Math.floor((n % 3600) / 60);
+  if (days > 0) return days + "d " + hours + "h";
+  return hours + "h " + minutes + "m";
+}
+
 function renderMemory(health) {
   const memory = health && health.memory ? health.memory : null;
   setText("mem-rss", memory ? bytes(memory.rssBytes) : "—");
@@ -347,6 +358,78 @@ function renderMemory(health) {
   setText("mem-sys-used", system ? bytes(system.usedBytes) : "—");
   setText("mem-sys-total", system ? bytes(system.totalBytes) : "—");
   setText("mem-sys-available", system ? bytes(system.availableBytes) : "—");
+  const disk = health && health.disk ? health.disk : null;
+  setText("disk-free", disk ? bytes(disk.availableBytes) : "—");
+  setText("disk-total", disk ? bytes(disk.totalBytes) : "—");
+  setText("disk-path", disk && disk.path ? disk.path : "—");
+}
+
+function renderFleetCards(components) {
+  const container = document.getElementById("health-fleet-cards");
+  if (!container) return;
+  if (!Array.isArray(components) || components.length === 0) {
+    container.innerHTML = '<p class="muted">No fleet health available.</p>';
+    return;
+  }
+  container.innerHTML = components.map((component) => {
+    const status = component.status || (component.ok ? "ok" : "error");
+    const statusClass = status === "ok" ? "ok" : status === "degraded" ? "degraded" : "error";
+    const statusLabel = status === "ok" ? "WORKING" : status === "degraded" ? "DEGRADED" : "OFFLINE";
+    const health = component.health || {};
+    const processInfo = component.process || {};
+    const updater = component.updater || {};
+    const updaterText = updater.lastError ? "Failed" : (updater.fetchedAt ? "Active" : "—");
+    const snapshot = health.snapshot && health.snapshot.sha ? String(health.snapshot.sha).slice(0, 8) : "—";
+    const providers = health.providers && typeof health.providers.total === "number" ? health.providers.total : 0;
+    const circuits = health.providers && health.providers.circuits ? health.providers.circuits.open : 0;
+    return '<div class="component">' +
+      '<div class="component-head"><span class="component-name">' + esc(component.displayName || component.name) + '</span><span class="badge ' + statusClass + '"><span class="dot"></span><span>' + statusLabel + '</span></span></div>' +
+      '<div class="component-meta">' +
+        '<span>Latency <strong>' + ms(component.latencyMs) + '</strong></span>' +
+        '<span>Providers <strong>' + num(providers) + '</strong></span>' +
+        '<span>Circuits <strong>' + num(circuits) + ' open</strong></span>' +
+        '<span>Process <strong>' + (processInfo.running ? "running" : "stopped") + '</strong></span>' +
+        '<span>Uptime <strong>' + formatDuration(processInfo.uptimeSec || 0) + '</strong></span>' +
+        '<span>Snapshot <strong>' + esc(snapshot) + '</strong></span>' +
+        '<span>Updater <strong class="' + (updater.lastError ? "error" : "muted") + '">' + esc(updaterText) + '</strong></span>' +
+      '</div>' +
+      (component.error ? '<div class="error-line">' + esc(component.error) + '</div>' : "") +
+      (health.snapshot && health.snapshot.lastError && component.error !== health.snapshot.lastError ? '<div class="error-line">Snapshot: ' + esc(health.snapshot.lastError) + '</div>' : "") +
+      (updater.lastError && component.error !== updater.lastError && (!component.error || !component.error.includes(updater.lastError)) ? '<div class="error-line">Updater: ' + esc(updater.lastError) + '</div>' : "") +
+    '</div>';
+  }).join("");
+}
+
+function renderHealth(health) {
+  const status = health && health.status ? health.status : "error";
+  const statusClass = status === "ok" ? "ok" : status === "degraded" ? "degraded" : "error";
+  const statusLabel = status === "ok" ? "Working" : status === "degraded" ? "Degraded" : "Offline";
+  const overall = document.getElementById("health-overall");
+  if (overall) {
+    overall.className = "badge " + statusClass;
+    overall.innerHTML = '<span class="badge-dot"></span><span>' + statusLabel + '</span>';
+  }
+  setText("health-checked", health && health.checkedAt ? "Checked " + new Date(health.checkedAt).toLocaleString() : "Health unavailable");
+  setText("health-uptime", health ? formatDuration(health.uptimeSec || 0) : "—");
+  setText("health-started", health && health.startedAt ? new Date(health.startedAt).toLocaleString() : "—");
+
+  const components = health && Array.isArray(health.components) ? health.components : [];
+  const online = components.filter((component) => {
+    const status = component.status || (component.ok ? "ok" : "error");
+    return status === "ok" || status === "degraded";
+  }).length;
+  setText("health-fleets", components.length ? online + "/" + components.length : "—");
+  setText("health-providers", health && health.providers ? num(health.providers.total) : "—");
+
+  const metrics = health && health.metrics ? health.metrics : {};
+  setText("health-requests", num(metrics.requests));
+  setText("health-empty", num(metrics.emptyResults));
+  const streamCache = health && health.cache && health.cache.stream ? health.cache.stream : {};
+  setText("health-cache", num(streamCache.hits) + " hits / " + num(streamCache.misses) + " misses / " + num(streamCache.size) + " cached");
+  const openCircuits = health && health.providers && health.providers.circuits ? health.providers.circuits.open : 0;
+  setText("health-circuits", num(openCircuits));
+
+  renderFleetCards(components);
 }
 
 function statCell(stat, field, formatter) {
@@ -477,27 +560,44 @@ function render(fleets, version, stats) {
 
 async function load() {
   setStatus("Loading catalog...");
+  const [catalogResponse, healthResponse] = await Promise.all([
+    fetch("/admin/api/catalog", { cache: "no-store" }).catch(() => null),
+    fetch("/health", { cache: "no-store" }).catch(() => null)
+  ]);
+  let health = null;
+  if (healthResponse) {
+    try {
+      health = await healthResponse.json();
+    } catch {}
+  }
+  renderMemory(health);
+  renderHealth(health);
+  if (!catalogResponse) {
+    setStatus("Catalog request failed: network error");
+    return;
+  }
   try {
-    const [response, healthResponse] = await Promise.all([
-      fetch("/admin/api/catalog", { cache: "no-store" }),
-      fetch("/health", { cache: "no-store" }).catch(() => null)
-    ]);
-    const data = await response.json();
-    if (response.status === 401) { window.location.href = "/admin"; return; }
-    if (!response.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
+    const data = await catalogResponse.json();
+    if (catalogResponse.status === 401) { window.location.href = "/admin"; return; }
+    if (!catalogResponse.ok) throw new Error(data && data.error ? data.error : "HTTP " + catalogResponse.status);
     const stats = new Map();
-    let health = null;
-    if (healthResponse && healthResponse.ok) {
-      try {
-        health = await healthResponse.json();
-        collectStats(health, stats);
-      } catch {}
-    }
+    collectStats(health, stats);
     render(data.fleets, data.version, stats);
-    renderMemory(health);
     setStatus("Loaded.");
   } catch (error) {
     setStatus("Catalog request failed: " + (error && error.message ? error.message : String(error)));
+  }
+}
+
+async function loadHealth() {
+  try {
+    const response = await fetch("/health", { cache: "no-store" });
+    const health = await response.json();
+    renderMemory(health);
+    renderHealth(health);
+  } catch {
+    renderMemory(null);
+    renderHealth(null);
   }
 }
 
@@ -756,7 +856,8 @@ for (const group of adminGroups) {
 loadProxy();
 
 load();
-setInterval(load, 30000);`;
+setInterval(load, 30000);
+setInterval(loadHealth, 15000);`;
 
   return pageShell({
     title: 'Provider admin',
@@ -779,6 +880,24 @@ setInterval(load, 30000);`;
     <button type="button" id="logout">Sign out</button>
   </div>
 </header>
+<section class="section">
+  <div class="section-head">
+    <h2>System status</h2>
+    <span class="muted" id="health-checked">Checking health...</span>
+  </div>
+  <div class="settings">
+    <div class="setting"><span>Overall</span><strong><span class="badge" id="health-overall"><span class="badge-dot"></span><span>Unknown</span></span></strong></div>
+    <div class="setting"><span>Gateway uptime</span><strong id="health-uptime">—</strong></div>
+    <div class="setting"><span>Started</span><strong id="health-started">—</strong></div>
+    <div class="setting"><span>Fleets online</span><strong id="health-fleets">—</strong></div>
+    <div class="setting"><span>Providers reporting</span><strong id="health-providers">—</strong></div>
+    <div class="setting"><span>Requests</span><strong id="health-requests">—</strong></div>
+    <div class="setting"><span>Empty results</span><strong id="health-empty">—</strong></div>
+    <div class="setting"><span>Cache</span><strong id="health-cache">—</strong></div>
+    <div class="setting"><span>Open circuits</span><strong id="health-circuits">—</strong></div>
+  </div>
+  <div class="components" id="health-fleet-cards"><p class="muted">Loading fleet health...</p></div>
+</section>
 <section class="section">
   <div class="section-head">
     <h2>Providers</h2>
@@ -827,8 +946,11 @@ ${integrationsHtml}
   ${settingsHtml}
 </section>
 <section class="section">
-  <div class="section-head"><h2>Process memory</h2><span class="muted">gateway + fleets</span></div>
+  <div class="section-head"><h2>System resources</h2><span class="muted">gateway + fleets</span></div>
   <div class="settings">
+    <div class="setting"><span>Disk free</span><strong id="disk-free">—</strong></div>
+    <div class="setting"><span>Disk total</span><strong id="disk-total">—</strong></div>
+    <div class="setting"><span>Disk path</span><strong id="disk-path">—</strong></div>
     <div class="setting"><span>RSS now</span><strong id="mem-rss">—</strong></div>
     <div class="setting"><span>Peak RSS</span><strong id="mem-peak">—</strong></div>
     <div class="setting"><span>Heap used</span><strong id="mem-heap-used">—</strong></div>

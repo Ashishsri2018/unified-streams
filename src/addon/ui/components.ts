@@ -346,7 +346,7 @@ td.error-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 @keyframes us-pulse { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; opacity: 0.6; } }
 
-/* Legacy standalone pages (/status, /providers, /admin) keep their shell layout. */
+/* Legacy standalone pages (/providers, /admin) keep their shell layout. */
 body:not(.app) main { max-width: 1180px; margin: 0 auto; padding: 36px var(--space-5) 80px; }
 body:not(.app) header { display: flex; gap: var(--space-4); align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: var(--space-6); }
 .brand { display: flex; gap: 14px; align-items: center; }

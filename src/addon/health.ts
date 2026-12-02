@@ -11,6 +11,7 @@ import {
 } from '../core/telemetry.js';
 import { StreamHandlerContext } from './stream.js';
 import { logger } from '../core/logger.js';
+import { readSystemDisk, type SystemDisk } from '../core/systemDisk.js';
 import { readSystemMemory } from '../core/systemMemory.js';
 
 function normalizeLastError(value: unknown): string | null {
@@ -150,6 +151,17 @@ export function aggregateFleetProviders(
   };
 }
 
+function readDisk(dataDir?: string): SystemDisk {
+  const candidates = [dataDir, process.env.DATA_DIR, process.cwd()].filter(
+    (value): value is string => Boolean(value),
+  );
+  for (const candidate of candidates) {
+    const disk = readSystemDisk(candidate);
+    if (disk.totalBytes !== null) return disk;
+  }
+  return readSystemDisk(candidates[0] ?? process.cwd());
+}
+
 export async function buildHealthReport(ctx: StreamHandlerContext, startedAt: number): Promise<GatewayHealth> {
   const fleetHealthPromises = (['sa7', 'nuvio', 'vega'] as const).map(async (fleet) => {
     const worker = ctx.workers[fleet];
@@ -234,6 +246,7 @@ export async function buildHealthReport(ctx: StreamHandlerContext, startedAt: nu
       peakRssBytes: maxRssKb > 0 ? maxRssKb * 1024 : null,
       system: readSystemMemory(),
     },
+    disk: readDisk(ctx.dataDir),
   };
 }
 
