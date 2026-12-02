@@ -229,6 +229,10 @@ function isNotFound(error: unknown): boolean {
   return error instanceof SourceHttpError && error.status === 404;
 }
 
+function isMissingProviderError(error: string | null | undefined): boolean {
+  return typeof error === "string" && /is missing required module \S+\.js$/.test(error);
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -585,8 +589,17 @@ export class Updater {
     const dropped: string[] = [];
     for (const value of pendingValues) {
       const entry = entriesByValue.get(value);
-      if (entry) retryEntries.push(entry);
-      else dropped.push(value);
+      if (!entry) {
+        dropped.push(value);
+        continue;
+      }
+      // A provider whose modules are absent at this SHA will not become
+      // installable until the snapshot changes; stop retrying it.
+      if (!active.bundles.has(value) && isMissingProviderError(state.providers[value]?.error)) {
+        dropped.push(value);
+        continue;
+      }
+      retryEntries.push(entry);
     }
 
     return this.retryPending(
@@ -856,6 +869,17 @@ export class Updater {
       }
       for (const [value, error] of loadFailures) errors.set(value, error);
 
+      const unavailable = new Set<string>();
+      for (const [value, error] of errors) {
+        if (isMissingProviderError(error)) unavailable.add(value);
+      }
+      if (unavailable.size > 0) {
+        this.logger.warn("provider_update_unavailable", {
+          sha: target.sha,
+          providers: uniqueSorted(unavailable),
+        });
+      }
+
       if (bundles.size === 0 && (enabledCount > 0 || successes.length === 0)) {
         if (target.sha !== state.previousSha) {
           await removeDir(finalDir).catch(() => undefined);
@@ -914,6 +938,9 @@ export class Updater {
         // Upstream-disabled and policy-denied providers are intentionally not
         // loaded; do not report them as pending/failed in health state.
         if (!this.isActive(entry)) continue;
+        // Manifest entries without published modules are unavailable upstream,
+        // not install failures. Keep any previous bundle but do not retry them.
+        if (unavailable.has(entry.value)) continue;
         if (loaded.has(entry.value)) {
           providerState[entry.value] = {
             sha: target.sha,
@@ -944,7 +971,7 @@ export class Updater {
         draft.providers = providerState;
         draft.lastSuccess = now;
         draft.lastError = installFailureSummary(
-          data.entries,
+          data.entries.filter((entry) => !unavailable.has(entry.value)),
           selection,
           loaded.size,
           this.config.runtimeOverrides,
@@ -962,9 +989,10 @@ export class Updater {
         target.sha,
         Array.from(loaded.keys()),
         [],
-        failed.map((result) => result.entry.value).concat(
-          Array.from(loadFailures.keys()),
-        ),
+        failed
+          .map((result) => result.entry.value)
+          .concat(Array.from(loadFailures.keys()))
+          .filter((value) => !unavailable.has(value)),
         retired,
         downloadedBytes,
         startedAt,
@@ -1201,11 +1229,20 @@ export class Updater {
       const bundles = new Map<string, ProviderBundle>();
       const enabledEntries = entries.filter((entry) => this.isActive(entry));
       for (const entry of enabledEntries) {
-        const bundle = await loadProviderBundle(
-          entry,
-          path.join(dir, entry.value),
-        );
-        bundles.set(entry.value, bundle);
+        try {
+          const bundle = await loadProviderBundle(
+            entry,
+            path.join(dir, entry.value),
+          );
+          bundles.set(entry.value, bundle);
+        } catch (error) {
+          const message = errorMessage(error);
+          if (!isMissingProviderError(message)) throw error;
+          this.logger.warn("provider_snapshot_entry_unavailable", {
+            provider: entry.value,
+            error: message,
+          });
+        }
       }
       return {
         snapshot: {
@@ -1240,6 +1277,7 @@ export class Updater {
     const providers: Record<string, ProviderStateEntry> = {};
     for (const entry of entries) {
       if (!this.isActive(entry)) continue;
+      if (!snapshot.bundles.has(entry.value)) continue;
       const previous = state.providers[entry.value];
       providers[entry.value] = {
         sha: snapshot.sha,
@@ -1257,6 +1295,10 @@ export class Updater {
       draft.activeSha = snapshot.sha;
       draft.previousSha = previousSha;
       draft.providers = providers;
+      // A successfully loaded snapshot has no install failures. Clear the
+      // previous summary so policy changes do not leave stale health errors
+      // visible until the next scheduled update.
+      draft.lastError = null;
     });
     this.registry.activate(snapshot);
     await this.cleanupSnapshots();
