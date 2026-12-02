@@ -224,13 +224,15 @@ export class UpdaterScheduler {
     if (!health.ok) {
       throw new Error(`${fleet} worker reported unhealthy after reload`);
     }
-    if (health.snapshot?.lastError) {
-      throw new Error(`${fleet} worker reported snapshot error: ${health.snapshot.lastError}`);
-    }
     if (health.snapshot?.sha && health.snapshot.sha !== sha) {
       throw new Error(
         `${fleet} worker still reports snapshot ${health.snapshot.sha}, expected ${sha}`,
       );
+    }
+    // Provider-level pending failures can leave lastError set even after the
+    // expected snapshot is active; the SHA match above is authoritative.
+    if (health.snapshot?.lastError && health.snapshot.sha !== sha) {
+      throw new Error(`${fleet} worker reported snapshot error: ${health.snapshot.lastError}`);
     }
 
     logger.info('updater.reload.completed', { fleet, sha });

@@ -111,6 +111,64 @@ describe('updater scheduler fleet updates', () => {
     scheduler.stop();
   });
 
+  it('accepts a matching snapshot when provider installs leave a recoverable error', async () => {
+    vi.mocked(fetchGitHubHead).mockResolvedValue({ sha });
+    const health = vi.fn().mockResolvedValue({
+      ok: true,
+      snapshot: {
+        sha,
+        fetchedAt: new Date().toISOString(),
+        ageMs: 0,
+        refreshing: false,
+        lastError: '1/43 provider(s) failed to install',
+      },
+    });
+    const { workers } = makeWorkers(true, health);
+    const scheduler = new UpdaterScheduler(workers, {
+      dataDir: tmpDir,
+      minHours: 20,
+      maxHours: 24,
+      updateOnStart: false,
+    });
+
+    expect(await scheduler.checkFleet('vega')).toBe(true);
+
+    const status = scheduler.getStatus('vega');
+    expect(status.sha).toBe(sha);
+    expect(status.lastError).toBeNull();
+
+    scheduler.stop();
+  });
+
+  it('keeps the snapshot error when the worker did not advance to the expected SHA', async () => {
+    vi.mocked(fetchGitHubHead).mockResolvedValue({ sha });
+    const health = vi.fn().mockResolvedValue({
+      ok: true,
+      snapshot: {
+        sha: 'd'.repeat(40),
+        fetchedAt: new Date().toISOString(),
+        ageMs: 0,
+        refreshing: false,
+        lastError: '1/43 provider(s) failed to install',
+      },
+    });
+    const { workers } = makeWorkers(true, health);
+    const scheduler = new UpdaterScheduler(workers, {
+      dataDir: tmpDir,
+      minHours: 20,
+      maxHours: 24,
+      updateOnStart: false,
+    });
+
+    expect(await scheduler.checkFleet('vega')).toBe(false);
+
+    const status = scheduler.getStatus('vega');
+    expect(status.sha).toBeNull();
+    expect(status.lastError).toContain('still reports snapshot');
+
+    scheduler.stop();
+  });
+
   it('waits for a ready worker before running the initial update', async () => {
     vi.useFakeTimers();
     vi.mocked(fetchGitHubHead).mockResolvedValue({ sha });

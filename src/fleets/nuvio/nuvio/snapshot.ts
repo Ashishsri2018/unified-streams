@@ -77,6 +77,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export class SnapshotManager {
   private snapshot: NuvioSnapshot | null = null;
   private inflight: Promise<NuvioSnapshot | null> | null = null;
+  private inflightForce = false;
+  private refreshScheduled = false;
   private lastError: string | null = null;
   private refreshing = false;
   private selectionVersion: number;
@@ -272,7 +274,11 @@ export class SnapshotManager {
   }
 
   async refresh(force: boolean): Promise<NuvioSnapshot | null> {
-    if (this.inflight) return this.inflight;
+    if (this.inflight) {
+      if (!force || this.inflightForce) return this.inflight;
+      await this.inflight.catch(() => undefined);
+      return this.refresh(true);
+    }
 
     const task = (async () => {
       this.refreshing = true;
@@ -281,9 +287,11 @@ export class SnapshotManager {
       } finally {
         this.refreshing = false;
         this.inflight = null;
+        this.inflightForce = false;
       }
     })();
     this.inflight = task;
+    this.inflightForce = force;
     return task;
   }
 
@@ -395,8 +403,11 @@ export class SnapshotManager {
   }
 
   private scheduleRefresh(): void {
+    if (this.refreshScheduled) return;
+    this.refreshScheduled = true;
     const timer = setTimeout(() => {
-      void this.refresh(false).catch(() => undefined);
+      this.refreshScheduled = false;
+      void this.refresh(true).catch(() => undefined);
     }, 0);
     timer.unref?.();
   }

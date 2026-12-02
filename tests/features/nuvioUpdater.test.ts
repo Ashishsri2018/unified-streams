@@ -1,0 +1,144 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SnapshotManager } from "../../src/fleets/nuvio/nuvio/snapshot.js";
+import { CodebergClient } from "../../src/fleets/nuvio/source/codeberg.js";
+import type { AppConfig, NuvioSnapshot } from "../../src/fleets/nuvio/types.js";
+
+function logger() {
+  return {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  };
+}
+
+function config(): AppConfig {
+  return {
+    updateIntervalHours: 20,
+    downloadConcurrency: 2,
+    pinnedSha: null,
+    archiveEnabled: true,
+    archiveTimeoutMs: 60_000,
+    downloadTimeoutMs: 45_000,
+    httpTimeoutMs: 15_000,
+    bundledDir: null,
+  } as unknown as AppConfig;
+}
+
+function snapshot(sha: string): NuvioSnapshot {
+  return {
+    sha,
+    fetchedAt: Date.now(),
+    scrapers: [],
+    entries: [],
+    dir: "/tmp/nuvio-test",
+    providerIds: [],
+  };
+}
+
+describe("Codeberg head resolution", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reads the head from the branch endpoint", async () => {
+    const sha = "c4927541b8302f0606b0b9b4f32c624689cf72407e97e16c7008ad162637fa80";
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      expect(String(input)).toBe(
+        "https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin/branches/main",
+      );
+      return new Response(JSON.stringify({ name: "main", commit: { id: sha } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const client = new CodebergClient({
+      source: "eclipsia/nuvio-plugin",
+      branch: "main",
+      logger: logger(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(client.resolveHead()).resolves.toBe(sha);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the commits endpoint when the branch endpoint is unavailable", async () => {
+    const sha = "a63b59bf7ddd1fe9f6d8d53f76ed587bbebe0a51a56aca6facde5c01ed353096";
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/branches/")) {
+        return new Response("not found", { status: 404 });
+      }
+      if (url.includes("/commits?sha=main&limit=1")) {
+        return new Response(JSON.stringify([{ sha }]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("unexpected", { status: 400 });
+    });
+    const client = new CodebergClient({
+      source: "eclipsia/nuvio-plugin",
+      branch: "main",
+      logger: logger(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(client.resolveHead()).resolves.toBe(sha);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Nuvio snapshot refresh coordination", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("waits for an in-flight non-forced refresh before forcing a network refresh", async () => {
+    const manager = new SnapshotManager(config(), logger(), {} as CodebergClient);
+    const internals = manager as unknown as {
+      runRefresh(force: boolean): Promise<NuvioSnapshot | null>;
+    };
+    const oldSnapshot = snapshot("a".repeat(64));
+    const latestSnapshot = snapshot("b".repeat(64));
+    let releaseFirst!: (value: NuvioSnapshot) => void;
+    const firstRun = new Promise<NuvioSnapshot>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const runRefresh = vi
+      .spyOn(internals, "runRefresh")
+      .mockImplementationOnce(() => firstRun)
+      .mockResolvedValueOnce(latestSnapshot);
+
+    const initial = manager.refresh(false);
+    const reload = manager.refresh(true);
+    expect(runRefresh).toHaveBeenCalledTimes(1);
+
+    releaseFirst(oldSnapshot);
+    await expect(initial).resolves.toBe(oldSnapshot);
+    await expect(reload).resolves.toBe(latestSnapshot);
+    expect(runRefresh).toHaveBeenNthCalledWith(2, true);
+  });
+
+  it("schedules one forced refresh for a stale snapshot", async () => {
+    vi.useFakeTimers();
+    const manager = new SnapshotManager(config(), logger(), {} as CodebergClient);
+    const stale = snapshot("c".repeat(64));
+    stale.fetchedAt = Date.now() - 25 * 3_600_000;
+    const internals = manager as unknown as {
+      snapshot: NuvioSnapshot | null;
+      refresh(force: boolean): Promise<NuvioSnapshot | null>;
+    };
+    internals.snapshot = stale;
+    const refresh = vi.spyOn(internals, "refresh").mockResolvedValue(stale);
+
+    await Promise.all([manager.ensure(), manager.ensure(), manager.ensure()]);
+    expect(refresh).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledWith(true);
+  });
+});

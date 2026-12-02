@@ -68,6 +68,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function parseBranchHead(body: Buffer): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripBom(body.toString("utf8")));
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  const commit = isRecord(parsed.commit) ? parsed.commit : null;
+  if (commit && typeof commit.id === "string" && commit.id.length > 0) {
+    return commit.id;
+  }
+  if (typeof parsed.sha === "string" && parsed.sha.length > 0) return parsed.sha;
+  return null;
+}
+
 interface RawResponse {
   status: number;
   ok: boolean;
@@ -127,13 +143,42 @@ export class CodebergClient {
   }
 
   async resolveHead(): Promise<string> {
-    const url = `${joinBase(
+    const branchUrl = joinBase(
+      this.apiBase,
+      "repos",
+      encodePath(this.source),
+      "branches",
+      encodeURIComponent(this.branch),
+    );
+    try {
+      const { response, body } = await this.requestWithRetry(branchUrl, "head");
+      if (response.ok) {
+        const sha = parseBranchHead(body);
+        if (sha) return sha;
+        this.logger.warn("codeberg_head_invalid", {
+          endpoint: "branch",
+          status: response.status,
+        });
+      } else if (response.status !== 404) {
+        this.logger.warn("codeberg_head_failed", {
+          endpoint: "branch",
+          status: response.status,
+        });
+      }
+    } catch (error) {
+      this.logger.warn("codeberg_head_failed", {
+        endpoint: "branch",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    const commitsUrl = `${joinBase(
       this.apiBase,
       "repos",
       encodePath(this.source),
       "commits",
     )}?sha=${encodeURIComponent(this.branch)}&limit=1`;
-    const { response, body } = await this.requestWithRetry(url, "head");
+    const { response, body } = await this.requestWithRetry(commitsUrl, "head");
     if (!response.ok) {
       throw new CodebergHttpError(
         `Codeberg API request failed with status ${response.status}`,

@@ -211,10 +211,6 @@ export function createNuvioHandlers(fleetEnv: NodeJS.ProcessEnv): FleetInstance 
     if (!refreshed) {
       return sendJson(res, 500, { ok: false, error: 'snapshot refresh failed' }, requestId);
     }
-    const health = snapshots.getHealth();
-    if (health.lastError) {
-      return sendJson(res, 500, { ok: false, error: health.lastError }, requestId);
-    }
     return sendJson(res, 200, { ok: true, reloadedAt: new Date().toISOString() }, requestId);
   }
 

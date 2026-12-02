@@ -217,10 +217,6 @@ export async function createVegaHandlers(fleetEnv: NodeJS.ProcessEnv): Promise<F
     if (runtime.updater.wasLockSkipped()) {
       return sendJson(res, 500, { ok: false, error: 'provider update already running' }, requestId);
     }
-    const health = runtime.updater.getHealth();
-    if (health.lastError) {
-      return sendJson(res, 500, { ok: false, error: health.lastError }, requestId);
-    }
     return sendJson(res, 200, { ok: true, reloadedAt: new Date().toISOString() }, requestId);
   }
 
