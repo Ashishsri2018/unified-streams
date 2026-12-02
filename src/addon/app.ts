@@ -41,25 +41,17 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
     res.status(204).end();
   });
 
-  // Root discovery endpoint
-  const handleRoot = (req: Request, res: Response) => {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    if (req.method === 'HEAD') return res.status(200).end();
-    res.status(200).json({
-      ok: true,
-      name: 'Unified Streams',
-      version: ctx.addonVersion,
-      manifest: '/manifest.json',
-      configure: '/configure',
-      health: '/health',
-      providers: '/providers',
-      ...(ctx.adminToken ? { admin: '/admin' } : {}),
+  const configurePageRoute = (req: Request, res: Response) =>
+    handleConfigure(req, res, {
+      publicBaseUrl: ctx.publicBaseUrl,
+      addonVersion: ctx.addonVersion,
+      adminEnabled: Boolean(ctx.adminToken),
     });
-  };
-  app.get('/', handleRoot);
-  app.head('/', handleRoot);
+
+  // Public homepage is the overview dashboard; /configure remains available
+  // for encoded links and direct navigation.
+  app.get('/', configurePageRoute);
+  app.head('/', configurePageRoute);
 
   // Manifest routes
   const handleManifestRoute = (req: Request, res: Response) => {
@@ -80,14 +72,8 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
   app.head(['/manifest.json', '/:config/manifest.json'], handleManifestRoute);
 
   // Configure routes
-  const configureRoute = (req: Request, res: Response) =>
-    handleConfigure(req, res, {
-      publicBaseUrl: ctx.publicBaseUrl,
-      addonVersion: ctx.addonVersion,
-      adminEnabled: Boolean(ctx.adminToken),
-    });
-  app.get(['/configure', '/:config/configure'], configureRoute);
-  app.head(['/configure', '/:config/configure'], configureRoute);
+  app.get(['/configure', '/:config/configure'], configurePageRoute);
+  app.head(['/configure', '/:config/configure'], configurePageRoute);
 
   // HLS proxy: playlists stay on the gateway; full-mode entries send media
   // segments to the configured Cloudflare Worker.

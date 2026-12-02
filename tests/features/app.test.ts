@@ -59,16 +59,20 @@ describe('gateway HTTP endpoints and contract', () => {
 
   const app = createGatewayApp(ctx, Date.now());
 
-  it('GET and HEAD / return correct status and body', async () => {
+  it('GET and HEAD / serve the overview dashboard', async () => {
     const resGet = await request(app).get('/');
     expect(resGet.status).toBe(200);
-    expect(resGet.body).toHaveProperty('ok', true);
-    expect(resGet.headers['cache-control']).toBe('no-store');
+    expect(resGet.headers['content-type']).toContain('text/html');
+    expect(resGet.headers['cache-control']).toBe('no-cache');
+    expect(resGet.text).toContain('Unified Streams');
+    expect(resGet.text).toContain('data-panel="overview"');
+    expect(resGet.text).toContain('id="overview-manifest"');
+    expect(resGet.text).not.toContain('"manifest":"/manifest.json"');
 
     const resHead = await request(app).head('/');
     expect(resHead.status).toBe(200);
     expect(resHead.text).toBeFalsy();
-    expect(resHead.headers['cache-control']).toBe('no-store');
+    expect(resHead.headers['cache-control']).toBe('no-cache');
   });
 
   it('GET and HEAD /manifest.json adhere to Stremio protocol', async () => {

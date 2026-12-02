@@ -36,7 +36,7 @@ All runtimes share one Node heap; the loopback contract keeps `WorkerClient` una
 - `scripts/`: dev, policy/icon checks, deployment helpers.
 
 ## 3. Public dashboard UI
-`/configure` is a server-rendered shell with four hash-routed panels (`#overview`, `#sources`, `#filters`, `#install`) driven by `src/addon/ui/client.ts`. Config URL format is unchanged: `base64url(JSON.stringify(UserConfig v2))`.
+`/` and `/configure` serve the same server-rendered dashboard shell with four hash-routed panels (`#overview`, `#sources`, `#filters`, `#install`) driven by `src/addon/ui/client.ts`; `/` opens on the overview. Config URL format is unchanged: `base64url(JSON.stringify(UserConfig v2))`.
 - Theme/sidebar from validated `us_theme`/`us_sidebar` cookies; last config in `localStorage` (URL prefill wins). Fleet switches write `UserConfig.backends`; filters map to `StreamFilterConfig`.
 - `/ui/app.css` and `/ui/app.js` are hashed, immutable, ETag/HEAD-capable; only critical tokens are inline.
 - `GET/HEAD /api/providers/catalog` fans out with a 1500ms per-fleet timeout, strips locked/error/version fields, caches 15s by policy version, always returns 200; HEAD performs no fan-out. No per-user selection.

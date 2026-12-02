@@ -51,8 +51,8 @@ and start commands.
    - On the same computer: `http://localhost:7000/manifest.json`
    - On another device or server: `http://YOUR-SERVER-ADDRESS:7000/manifest.json`
 
-Open `http://YOUR-SERVER-ADDRESS:7000/configure` in a browser to choose which
-sources to use and set your filters.
+Open `http://YOUR-SERVER-ADDRESS:7000/` (or `/configure`) in a browser to choose
+which sources to use and set your filters. The homepage opens on the overview.
 
 ## Optional: personal accounts and extra features
 
