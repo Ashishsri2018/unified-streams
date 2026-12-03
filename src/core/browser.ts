@@ -35,6 +35,7 @@ export type WebViewWarningHandler = (
 
 export interface WebViewOpenerOptions {
   onWarning?: WebViewWarningHandler;
+  resolveProxy?: (url: string) => { url: string; username?: string; password?: string } | undefined;
 }
 
 const BROWSER_CHROME_VERSION = '155';
@@ -121,6 +122,7 @@ export function createWebViewOpener(
   options: WebViewOpenerOptions = {},
 ): WebViewOpener {
   const warn = options.onWarning ?? (() => undefined);
+  const resolveProxy = options.resolveProxy;
   return async (rawUrl, rawOptions) => {
     const target = validateUrl(rawUrl);
     const options = WebViewOptionsSchema.parse(rawOptions ?? {});
@@ -139,11 +141,13 @@ export function createWebViewOpener(
       throw wafUnavailable();
     }
 
+    const proxy = resolveProxy?.(target.href);
     let context: BrowserContext | undefined;
     try {
       context = await browser.newContext({
         userAgent: BROWSER_UA,
         ...(Object.keys(headers).length > 0 ? { extraHTTPHeaders: headers } : {}),
+        ...(proxy ? { proxy: { server: proxy.url, username: proxy.username, password: proxy.password } } : {}),
       });
       const page = await context.newPage();
       let response: { status(): number } | null;

@@ -280,4 +280,62 @@ describe('runtime config store', () => {
     expect(RuntimeConfigPatchSchema.safeParse({ manifestProxyTokenTtlMs: '1000' }).success).toBe(false);
     expect(DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS).toBe(21_600_000);
   });
+
+  it('stores and applies residential proxy settings', () => {
+    const env = loadAppEnv({});
+    const dir = tempDir();
+    try {
+      const store = createRuntimeConfigStore({ dataDir: dir });
+      store.load();
+      store.update({
+        residentialProxyEnabled: true,
+        residentialProxyUrl: 'http://proxy.example:3128',
+        residentialProxyUsername: 'proxy-user',
+        residentialProxyPassword: 'proxy-pass',
+        residentialProxyHosts: 'hubcloud.cx,gdflix.',
+        residentialProxyTimeoutMs: 5000,
+      });
+
+      const resolution = store.resolve(env);
+      expect(resolution.values.residentialProxyEnabled).toBe(true);
+      expect(resolution.values.residentialProxyUrl).toBe('http://proxy.example:3128');
+      expect(resolution.values.residentialProxyHosts).toBe('hubcloud.cx,gdflix.');
+      expect(resolution.values.residentialProxyTimeoutMs).toBe(5000);
+
+      applyRuntimeConfigToEnv(env, resolution);
+      expect(env.RESIDENTIAL_PROXY_ENABLED).toBe(true);
+      expect(env.RESIDENTIAL_PROXY_URL).toBe('http://proxy.example:3128');
+      expect(env.RESIDENTIAL_PROXY_USERNAME).toBe('proxy-user');
+      expect(env.RESIDENTIAL_PROXY_PASSWORD).toBe('proxy-pass');
+      expect(env.RESIDENTIAL_PROXY_HOSTS).toBe('hubcloud.cx,gdflix.');
+      expect(env.RESIDENTIAL_PROXY_TIMEOUT_MS).toBe(5000);
+
+      store.update({ residentialProxyEnabled: null, residentialProxyUrl: null });
+      applyRuntimeConfigToEnv(env, store.resolve(env));
+      expect(env.RESIDENTIAL_PROXY_ENABLED).toBe(false);
+      expect(env.RESIDENTIAL_PROXY_URL).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates residential proxy patches', () => {
+    expect(
+      RuntimeConfigPatchSchema.parse({ residentialProxyEnabled: 'true' }).residentialProxyEnabled,
+    ).toBe(true);
+    expect(
+      RuntimeConfigPatchSchema.parse({ residentialProxyEnabled: 'off' }).residentialProxyEnabled,
+    ).toBe(false);
+    expect(
+      RuntimeConfigPatchSchema.safeParse({ residentialProxyUrl: 'http://user:pass@proxy.example:3128' })
+        .success,
+    ).toBe(false);
+    expect(
+      RuntimeConfigPatchSchema.safeParse({ residentialProxyUrl: 'http://proxy.example:3128/path' })
+        .success,
+    ).toBe(false);
+    expect(
+      RuntimeConfigPatchSchema.parse({ residentialProxyTimeoutMs: '5000' }).residentialProxyTimeoutMs,
+    ).toBe(5000);
+  });
 });

@@ -36,6 +36,12 @@ export interface AppConfig {
   includeMagnets: boolean;
   proxyEnabled: boolean;
   proxySecret: string | null;
+  residentialProxyEnabled: boolean;
+  residentialProxyUrl: string | null;
+  residentialProxyUsername: string | null;
+  residentialProxyPassword: string | null;
+  residentialProxyHosts: string | null;
+  residentialProxyTimeoutMs: number;
   settingsFile: string;
   providerSettingsJson: string | null;
   logLevel: LogLevel;
@@ -126,6 +132,12 @@ const schema = z.object({
   PROXY_SECRET: optionalString,
   SETTINGS_FILE: optionalString,
   PROVIDER_SETTINGS_JSON: optionalString,
+  RESIDENTIAL_PROXY_ENABLED: envBool(false),
+  RESIDENTIAL_PROXY_URL: optionalString,
+  RESIDENTIAL_PROXY_USERNAME: optionalString,
+  RESIDENTIAL_PROXY_PASSWORD: optionalString,
+  RESIDENTIAL_PROXY_HOSTS: optionalString,
+  RESIDENTIAL_PROXY_TIMEOUT_MS: envInt(10000, 1000, 120000),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   CINEMETA_URL: z.string().url().default("https://v3-cinemeta.strem.io"),
   TMDB_API_KEY: optionalString,
@@ -207,6 +219,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     includeMagnets: value.INCLUDE_MAGNETS,
     proxyEnabled: value.PROXY_ENABLED,
     proxySecret: value.PROXY_SECRET,
+    residentialProxyEnabled: value.RESIDENTIAL_PROXY_ENABLED,
+    residentialProxyUrl: value.RESIDENTIAL_PROXY_URL,
+    residentialProxyUsername: value.RESIDENTIAL_PROXY_USERNAME,
+    residentialProxyPassword: value.RESIDENTIAL_PROXY_PASSWORD,
+    residentialProxyHosts: value.RESIDENTIAL_PROXY_HOSTS,
+    residentialProxyTimeoutMs: value.RESIDENTIAL_PROXY_TIMEOUT_MS,
     settingsFile: path.resolve(
       value.SETTINGS_FILE ?? path.join(value.DATA_DIR, "provider-settings.json"),
     ),

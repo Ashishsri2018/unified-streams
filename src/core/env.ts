@@ -108,6 +108,17 @@ export const EnvSchema = z.object({
   MANIFEST_PROXY_TOKEN_TTL_MS: z.coerce.number().int().min(60000).default(21600000),
   SEGMENT_PROXY_BASE_URL: OptionalHttpsOrigin,
   SEGMENT_PROXY_TOKEN_TTL_MS: z.coerce.number().int().min(60000).default(3600000),
+  RESIDENTIAL_PROXY_ENABLED: z.preprocess((val) => {
+    if (val === undefined) return undefined;
+    if (typeof val === 'boolean') return val;
+    const normalized = String(val).trim().toLowerCase();
+    return normalized === 'true' || normalized === '1' || normalized === 'yes';
+  }, z.boolean().optional()),
+  RESIDENTIAL_PROXY_URL: z.string().optional(),
+  RESIDENTIAL_PROXY_USERNAME: z.string().optional(),
+  RESIDENTIAL_PROXY_PASSWORD: z.string().optional(),
+  RESIDENTIAL_PROXY_HOSTS: z.string().optional(),
+  RESIDENTIAL_PROXY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(10000),
   ADDON_VERSION: z.string().default('1.0.0'),
   GIT_COMMIT: z.string().default('development'),
 });
@@ -416,6 +427,13 @@ export function deriveFleetEnv(
     if (Object.keys(vegaSettings.kv).length > 0 || vegaSettings.skipTimings !== undefined) {
       outEnv.PROVIDER_SETTINGS_JSON = JSON.stringify(vegaSettings);
     }
+
+    outEnv.RESIDENTIAL_PROXY_ENABLED = env.RESIDENTIAL_PROXY_ENABLED ? 'true' : 'false';
+    if (env.RESIDENTIAL_PROXY_URL) outEnv.RESIDENTIAL_PROXY_URL = env.RESIDENTIAL_PROXY_URL;
+    if (env.RESIDENTIAL_PROXY_USERNAME) outEnv.RESIDENTIAL_PROXY_USERNAME = env.RESIDENTIAL_PROXY_USERNAME;
+    if (env.RESIDENTIAL_PROXY_PASSWORD) outEnv.RESIDENTIAL_PROXY_PASSWORD = env.RESIDENTIAL_PROXY_PASSWORD;
+    if (env.RESIDENTIAL_PROXY_HOSTS) outEnv.RESIDENTIAL_PROXY_HOSTS = env.RESIDENTIAL_PROXY_HOSTS;
+    outEnv.RESIDENTIAL_PROXY_TIMEOUT_MS = String(env.RESIDENTIAL_PROXY_TIMEOUT_MS ?? 10_000);
   }
 
   return outEnv;

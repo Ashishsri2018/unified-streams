@@ -126,6 +126,12 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       MANIFEST_PROXY_TOKEN_TTL_MS: DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS,
       MANIFEST_PROXY_SECRET: undefined,
       LOG_SINK: DEFAULT_LOG_SINK,
+      RESIDENTIAL_PROXY_ENABLED: undefined,
+      RESIDENTIAL_PROXY_URL: undefined,
+      RESIDENTIAL_PROXY_USERNAME: undefined,
+      RESIDENTIAL_PROXY_PASSWORD: undefined,
+      RESIDENTIAL_PROXY_HOSTS: undefined,
+      RESIDENTIAL_PROXY_TIMEOUT_MS: 10_000,
     }).status;
   }
 
@@ -264,6 +270,7 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
         manifestProxyEnabled: Boolean(ctx.manifestProxy?.store),
         ...(credentialsStore ? { credentials: currentCredentialStatus() } : {}),
         ...(runtimeConfigStore ? { integrations: currentRuntimeConfigStatus() } : {}),
+        ...(runtimeConfigStore ? { residential: currentRuntimeConfigStatus() } : {}),
       }),
     );
   });
@@ -388,6 +395,37 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       }
     });
   });
+
+  router.post(
+    '/api/outbound-proxy/test',
+    async (_req, res) => {
+      if (!runtimeConfigStore) {
+        res.status(503).json({ ok: false, error: 'runtime config store is not configured' });
+        return;
+      }
+      const values = ctx.getRuntimeConfigValues?.() ?? runtimeConfigStore.get().values;
+      const enabled = typeof values.residentialProxyEnabled === 'boolean' ? values.residentialProxyEnabled : undefined;
+      const url = typeof values.residentialProxyUrl === 'string' ? values.residentialProxyUrl : undefined;
+      if (!enabled || !url) {
+        res.status(200).json({ ok: false, proxyEnabled: false, message: 'Proxy not enabled or URL missing' });
+        return;
+      }
+      try {
+        const { checkProxyHealth } = await import('../core/outboundProxy.js');
+        const result = await checkProxyHealth({
+          enabled: true,
+          url,
+          username: typeof values.residentialProxyUsername === 'string' ? values.residentialProxyUsername : undefined,
+          password: typeof values.residentialProxyPassword === 'string' ? values.residentialProxyPassword : undefined,
+          hosts: typeof values.residentialProxyHosts === 'string' ? values.residentialProxyHosts : undefined,
+          timeoutMs: typeof values.residentialProxyTimeoutMs === 'number' ? values.residentialProxyTimeoutMs : 10_000,
+        });
+        res.status(200).json({ ok: result.ok, egressIp: result.egressIp, latencyMs: result.latencyMs });
+      } catch (error) {
+        res.status(500).json({ ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+  );
 
   router.post(
     '/api/providers/toggle',

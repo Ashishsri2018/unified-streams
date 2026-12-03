@@ -25,6 +25,7 @@ import type {
 import type {
   RuntimeConfigStatus,
   RuntimeConfigStore,
+  RuntimeConfigValues,
 } from '../core/runtimeConfig.js';
 import type { RemoteSettingsClient } from '../core/remoteSettings.js';
 
@@ -62,6 +63,7 @@ export interface StreamHandlerContext {
   getCredentialStatus?: () => ProviderCredentialsStatus;
   runtimeConfigStore?: RuntimeConfigStore;
   getRuntimeConfigStatus?: () => RuntimeConfigStatus;
+  getRuntimeConfigValues?: () => RuntimeConfigValues;
   remoteSettings?: RemoteSettingsClient;
   adminSettings?: AdminRuntimeSettings;
   manifestProxy?: ManifestProxyRuntime;

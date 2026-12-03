@@ -7,6 +7,7 @@ import { nativeFetch } from "./util/nativeFetch.js";
 import { KvStore } from "./providers/sdk/kvStore.js";
 import { CookieJar } from "./providers/sdk/cookieJar.js";
 import { HttpTransport } from "./providers/sdk/http.js";
+import { resolveProxyUrl } from "../../core/outboundProxy.js";
 import {
   clearProviderUrlCache,
   createProviderContext,
@@ -46,14 +47,34 @@ export async function createRuntime(config: AppConfig, logger: LoggerLike): Prom
     logger,
     flushMs: config.kvFlushMs,
   });
+  const residentialProxy = {
+    enabled: config.residentialProxyEnabled,
+    url: config.residentialProxyUrl ?? undefined,
+    username: config.residentialProxyUsername ?? undefined,
+    password: config.residentialProxyPassword ?? undefined,
+    hosts: config.residentialProxyHosts ?? undefined,
+    timeoutMs: config.residentialProxyTimeoutMs,
+  };
+  const resolveProxy = (targetUrl: string): { url: string; username?: string; password?: string } | undefined => {
+    const url = resolveProxyUrl(residentialProxy, targetUrl);
+    if (!url) return undefined;
+    return {
+      url,
+      username: residentialProxy.username,
+      password: residentialProxy.password,
+    };
+  };
+
   const transport = new HttpTransport({
     cookieJar,
     logger,
     defaultTimeoutMs: config.httpTimeoutMs,
     fetchImpl: nativeFetch,
+    resolveProxy,
   });
   const openWebView = createWebViewOpener(launchChromium, {
     onWarning: (event, fields) => logger.warn(event, fields),
+    resolveProxy,
   });
   const context = createProviderContext({
     transport,

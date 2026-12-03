@@ -319,6 +319,7 @@ async function main(): Promise<void> {
     getCredentialStatus: () => credentialsStore.resolve(env).status,
     runtimeConfigStore,
     getRuntimeConfigStatus: () => runtimeConfigStore.resolve(env).status,
+    getRuntimeConfigValues: () => runtimeConfigStore.resolve(env).values,
     remoteSettings,
     ...(manifestProxySecret
       ? {

@@ -1,0 +1,102 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  hostMatchesSuffix,
+  proxyUrlWithCredentials,
+  resolveProxyUrl,
+  type ResidentialProxyConfig,
+} from '../../src/core/outboundProxy.js';
+import { HttpTransport } from '../../src/fleets/vega/providers/sdk/http.js';
+import type { CookieJarApi, LoggerLike } from '../../src/fleets/vega/types.js';
+
+const baseConfig: ResidentialProxyConfig = {
+  enabled: true,
+  url: 'http://proxy.example:3128',
+  username: 'user',
+  password: 'p@ss word',
+  hosts: undefined,
+  timeoutMs: 10_000,
+};
+
+const cookieJar: CookieJarApi = {
+  getCookieHeader: async () => undefined,
+  getCookieMap: async () => ({}),
+  captureFromResponse: () => undefined,
+  mergeRequestHeaders: async (_url, headers) => headers,
+  flush: async () => undefined,
+};
+
+describe('residential proxy host matching', () => {
+  it('matches default label patterns against real provider hosts', () => {
+    expect(resolveProxyUrl(baseConfig, 'https://hubcloud.cx/drive/abc')).toBe(baseConfig.url);
+    expect(resolveProxyUrl(baseConfig, 'https://new.gdflix.cfd/file/abc')).toBe(baseConfig.url);
+    expect(resolveProxyUrl(baseConfig, 'https://www.dotflix.example/share/abc')).toBe(baseConfig.url);
+    expect(resolveProxyUrl(baseConfig, 'https://driveseed.org/file/abc')).toBe(baseConfig.url);
+  });
+
+  it('does not match unrelated or lookalike hosts', () => {
+    expect(resolveProxyUrl(baseConfig, 'https://example.com/watch')).toBeUndefined();
+    expect(resolveProxyUrl(baseConfig, 'https://evilhubcloud.cx/watch')).toBeUndefined();
+    expect(resolveProxyUrl(baseConfig, 'https://hubcloudcx.evil.example/watch')).toBeUndefined();
+  });
+
+  it('accepts full-domain and wildcard overrides', () => {
+    const config = { ...baseConfig, hosts: '*.example.com, hubcloud.cx' };
+    expect(resolveProxyUrl(config, 'https://a.example.com/x')).toBe(baseConfig.url);
+    expect(resolveProxyUrl(config, 'https://hubcloud.cx/x')).toBe(baseConfig.url);
+    expect(resolveProxyUrl(config, 'https://notexample.com/x')).toBeUndefined();
+  });
+
+  it('returns no proxy when disabled or when no URL is configured', () => {
+    expect(resolveProxyUrl({ ...baseConfig, enabled: false }, 'https://hubcloud.cx/x')).toBeUndefined();
+    expect(resolveProxyUrl({ ...baseConfig, url: undefined }, 'https://hubcloud.cx/x')).toBeUndefined();
+  });
+
+  it('matches label patterns without suffix collisions', () => {
+    expect(hostMatchesSuffix('hubcloud.cx', 'hubcloud.')).toBe(true);
+    expect(hostMatchesSuffix('www.hubcloud.cx', 'hubcloud.')).toBe(true);
+    expect(hostMatchesSuffix('evilhubcloud.cx', 'hubcloud.')).toBe(false);
+    expect(hostMatchesSuffix('hubcloudcx.evil.example', 'hubcloud.')).toBe(false);
+  });
+});
+
+describe('residential proxy credentials', () => {
+  it('encodes credentials into the proxy URL', () => {
+    expect(proxyUrlWithCredentials(baseConfig.url!, baseConfig.username, baseConfig.password)).toBe(
+      'http://user:p%40ss%20word@proxy.example:3128',
+    );
+    expect(proxyUrlWithCredentials(baseConfig.url!, undefined, undefined)).toBe(baseConfig.url);
+  });
+
+  it('routes matching native fetch requests through a proxy dispatcher', async () => {
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      child: vi.fn(),
+    } as unknown as LoggerLike;
+    const seen: Array<Record<string, unknown> | undefined> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      seen.push(init as Record<string, unknown> | undefined);
+      return new Response('ok', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const transport = new HttpTransport({
+      cookieJar,
+      logger,
+      fetchImpl,
+      useCurlCffi: false,
+      resolveProxy: (url) => {
+        const proxyUrl = resolveProxyUrl(baseConfig, url);
+        if (!proxyUrl) return undefined;
+        return { url: proxyUrl, username: baseConfig.username, password: baseConfig.password };
+      },
+    });
+
+    await transport.request({ url: 'https://hubcloud.cx/file' });
+    await transport.request({ url: 'https://example.com/file' });
+
+    expect(seen[0]?.dispatcher).toBeDefined();
+    expect(seen[1]?.dispatcher).toBeUndefined();
+  });
+});

@@ -14,6 +14,7 @@ export interface AdminPageOptions {
   manifestProxyEnabled?: boolean;
   credentials?: ProviderCredentialsStatus;
   integrations?: RuntimeConfigStatus;
+  residential?: RuntimeConfigStatus;
 }
 
 export interface AdminLoginOptions {
@@ -26,7 +27,7 @@ export interface AdminLoginOptions {
 interface AdminFieldStatus {
   configured: boolean;
   source: string;
-  value?: number;
+  value?: number | boolean;
 }
 
 interface AdminFieldSpec {
@@ -38,10 +39,10 @@ interface AdminFieldSpec {
 }
 
 interface AdminGroupSpec {
-  id: 'credentials' | 'integrations';
+  id: 'credentials' | 'integrations' | 'residential';
   title: string;
   description: string;
-  prefix: 'credential' | 'integration';
+  prefix: 'credential' | 'integration' | 'residential';
   endpoint: string;
   versionPrefix: string;
   saveLabel: string;
@@ -97,6 +98,35 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
           { value: 'cloudflare', label: 'cloudflare' },
         ],
       },
+    ],
+  },
+  {
+    id: 'residential',
+    title: 'Residential proxy',
+    description:
+      'Stored in <code>DATA_DIR/runtime-config.json</code> with 0600 permissions. Default disabled. Restart the gateway to apply. Recommended home-side setup: run 3proxy or gost behind Tailscale/WireGuard.',
+    prefix: 'residential',
+    endpoint: '/admin/api/integrations',
+    versionPrefix: 'config',
+    saveLabel: 'Save residential proxy',
+    emptyMessage: 'Enable proxy or enter a URL for at least one field.',
+    loadError: 'Residential proxy status failed',
+    fields: [
+      {
+        field: 'residentialProxyEnabled',
+        label: 'Enabled',
+        type: 'select',
+        clearLabel: 'Reset to default (disabled)',
+        options: [
+          { value: 'true', label: 'Enabled' },
+          { value: 'false', label: 'Disabled' },
+        ],
+      },
+      { field: 'residentialProxyUrl', label: 'Proxy URL', type: 'url', clearLabel: 'Clear (suppresses env fallback)' },
+      { field: 'residentialProxyUsername', label: 'Username', type: 'password', clearLabel: 'Clear (suppresses env fallback)' },
+      { field: 'residentialProxyPassword', label: 'Password', type: 'password', clearLabel: 'Clear (suppresses env fallback)' },
+      { field: 'residentialProxyHosts', label: 'Host suffixes (comma-separated)', type: 'password', clearLabel: 'Clear (uses default WAF hosts)' },
+      { field: 'residentialProxyTimeoutMs', label: 'Timeout (ms)', type: 'number', clearLabel: 'Reset to default (10000)' },
     ],
   },
 ];
@@ -270,6 +300,10 @@ export function renderAdminPage(options: AdminPageOptions): string {
 
   const integrationsHtml = options.integrations
     ? renderAdminGroup(ADMIN_GROUPS[1], options.integrations.version, options.integrations.fields)
+    : '';
+
+  const residentialHtml = options.residential
+    ? renderAdminGroup(ADMIN_GROUPS[2], options.residential.version, options.residential.fields)
     : '';
 
   const scripts = `const providerRows = document.getElementById("provider-rows");
@@ -941,6 +975,7 @@ ${options.manifestProxyEnabled ? `<section class="section">
 </section>` : ''}
 ${credentialsHtml}
 ${integrationsHtml}
+${residentialHtml}
 <section class="section">
   <div class="section-head"><h2>Runtime settings</h2><span class="muted">read-only</span></div>
   ${settingsHtml}

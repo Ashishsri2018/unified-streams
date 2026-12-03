@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type JsonConfigValue = string | number | null;
+export type JsonConfigValue = string | number | boolean | null;
 
 export interface JsonConfigFile<TField extends string> {
   version: number;

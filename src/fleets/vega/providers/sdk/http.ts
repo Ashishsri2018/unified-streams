@@ -1,7 +1,9 @@
 import { createRequire } from "node:module";
 import { STATUS_CODES } from "node:http";
 import zlib from "node:zlib";
+import { ProxyAgent } from "undici";
 import { BROWSER_UA } from "../../../../core/browser.js";
+import { proxyUrlWithCredentials } from "../../../../core/outboundProxy.js";
 import { Semaphore } from "../../util/concurrency.js";
 import { nativeFetch } from "../../util/nativeFetch.js";
 import type {
@@ -28,6 +30,7 @@ export interface HttpTransportOptions {
   maxPerHost?: number;
   impersonate?: string;
   useCurlCffi?: boolean;
+  resolveProxy?: (url: string) => { url: string; username?: string; password?: string } | undefined;
 }
 
 interface CurlResponseLike {
@@ -78,7 +81,7 @@ function copyHeaders(headers: Record<string, string> | undefined): Record<string
   return result;
 }
 
-function hostnameOf(url: string): string {
+export function hostnameOf(url: string): string {
   try {
     return new URL(url).hostname.toLowerCase();
   } catch {
@@ -313,6 +316,8 @@ export class HttpTransport implements HttpTransportApi {
   private readonly maxPerHost: number;
   private readonly impersonate: string;
   private readonly useCurlCffi: boolean;
+  private readonly resolveProxy: (url: string) => { url: string; username?: string; password?: string } | undefined;
+  private readonly proxyAgentCache = new Map<string, ProxyAgent>();
   private readonly hostSemaphores = new Map<string, Semaphore>();
 
   private curlApi: CurlApiLike | null | undefined;
@@ -331,6 +336,7 @@ export class HttpTransport implements HttpTransportApi {
     this.maxPerHost = Math.max(1, options.maxPerHost ?? DEFAULT_MAX_PER_HOST);
     this.impersonate = options.impersonate ?? "chrome120";
     this.useCurlCffi = options.useCurlCffi !== false;
+    this.resolveProxy = options.resolveProxy ?? (() => undefined);
   }
 
   async request(options: HttpRequestOptions): Promise<HttpResponseData> {
@@ -470,17 +476,22 @@ export class HttpTransport implements HttpTransportApi {
     if (!helper) throw new Error(`curl-cffi-node has no helper for ${method}`);
 
     const followRedirects = options.redirect !== "manual";
+    const proxy = this.resolveProxy(options.url);
+    const curlOpts: Record<string, unknown> = {
+      headers: options.headers ?? {},
+      data: options.body,
+      impersonate: this.impersonate,
+      verify: true,
+      allowRedirects: followRedirects,
+      followRedirects,
+      timeout: timeoutMs / 1000,
+      signal: options.signal,
+    };
+    if (proxy) {
+      curlOpts.proxy = proxyUrlWithCredentials(proxy.url, proxy.username, proxy.password);
+    }
     const response = await this.raceAbort(
-      helper(options.url, {
-        headers: options.headers ?? {},
-        data: options.body,
-        impersonate: this.impersonate,
-        verify: true,
-        allowRedirects: followRedirects,
-        followRedirects,
-        timeout: timeoutMs / 1000,
-        signal: options.signal,
-      }),
+      helper(options.url, curlOpts),
       options.signal,
     );
     if (options.signal?.aborted) throw makeAbortError(options.signal.reason);
@@ -503,6 +514,18 @@ export class HttpTransport implements HttpTransportApi {
       setCookies: collected.setCookies,
       body,
     };
+  }
+
+  private getProxyAgent(url: string): ProxyAgent | undefined {
+    const proxy = this.resolveProxy(url);
+    if (!proxy) return undefined;
+    const key = proxy.url + (proxy.username ?? '') + (proxy.password ?? '');
+    let agent = this.proxyAgentCache.get(key);
+    if (!agent) {
+      agent = new ProxyAgent(proxyUrlWithCredentials(proxy.url, proxy.username, proxy.password));
+      this.proxyAgentCache.set(key, agent);
+    }
+    return agent;
   }
 
   private async decodeBody(
@@ -562,18 +585,20 @@ export class HttpTransport implements HttpTransportApi {
     const headers = copyHeaders(options.headers);
     if (!hasHeader(headers, "user-agent")) headers["User-Agent"] = DEFAULT_USER_AGENT;
     const method = (options.method ?? "GET").toUpperCase();
-    const init: RequestInit = {
+    const proxyAgent = this.getProxyAgent(options.url);
+    const init: Record<string, unknown> = {
       method,
       headers,
       redirect: options.redirect === "manual" ? "manual" : "follow",
       signal: controller.signal,
+      ...(proxyAgent ? { dispatcher: proxyAgent } : {}),
     };
     if (options.body !== undefined && method !== "GET" && method !== "HEAD") {
       init.body = options.body as unknown as RequestInit["body"];
     }
 
     const work = (async (): Promise<HttpResponseData> => {
-      const response = await this.fetchImpl(options.url, init);
+      const response = await this.fetchImpl(options.url, init as RequestInit);
       const collected = collectHeaders(response.headers);
       const finalUrl = response.url || options.url;
       this.captureCookies(finalUrl, collected.setCookies);

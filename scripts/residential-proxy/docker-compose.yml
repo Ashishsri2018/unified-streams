@@ -1,0 +1,14 @@
+services:
+  proxy:
+    image: ginuerzh/gost
+    restart: unless-stopped
+    # Run this on the home machine whose ISP address should be used.
+    # Change the credentials before starting; bind to a Tailscale/WireGuard
+    # address instead of 0.0.0.0 if the gateway connects over a private network.
+    command:
+      - "-L"
+      - "http://proxyuser:CHANGEME@0.0.0.0:3128"
+    ports:
+      - "3128:3128"
+    security_opt:
+      - no-new-privileges:true
