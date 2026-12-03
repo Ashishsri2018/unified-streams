@@ -280,4 +280,33 @@ describe('provider policy and concurrency', () => {
     expect(Number(defaultEnv.GLOBAL_DEADLINE_MS)).toBe(13000);
     expect(Number(defaultVega.GLOBAL_DEADLINE_MS)).toBe(11000);
   });
+
+  it('forwards residential proxy settings to every fleet worker', () => {
+    const env = loadAppEnv({
+      RESIDENTIAL_PROXY_ENABLED: 'true',
+      RESIDENTIAL_PROXY_URL: 'http://proxy.example:3128',
+      RESIDENTIAL_PROXY_USERNAME: 'proxy-user',
+      RESIDENTIAL_PROXY_PASSWORD: 'proxy-pass',
+      RESIDENTIAL_PROXY_HOSTS: '*',
+      RESIDENTIAL_PROXY_TIMEOUT_MS: '5000',
+    });
+
+    for (const [fleet, port] of [
+      ['sa7', 7001],
+      ['nuvio', 7002],
+      ['vega', 7003],
+    ] as const) {
+      const fleetEnv = deriveFleetEnv(env, fleet, port);
+      expect(fleetEnv.RESIDENTIAL_PROXY_ENABLED).toBe('true');
+      expect(fleetEnv.RESIDENTIAL_PROXY_URL).toBe('http://proxy.example:3128');
+      expect(fleetEnv.RESIDENTIAL_PROXY_USERNAME).toBe('proxy-user');
+      expect(fleetEnv.RESIDENTIAL_PROXY_PASSWORD).toBe('proxy-pass');
+      expect(fleetEnv.RESIDENTIAL_PROXY_HOSTS).toBe('*');
+      expect(fleetEnv.RESIDENTIAL_PROXY_TIMEOUT_MS).toBe('5000');
+    }
+
+    const defaultEnv = deriveFleetEnv(loadAppEnv({}), 'nuvio', 7002);
+    expect(defaultEnv.RESIDENTIAL_PROXY_ENABLED).toBe('false');
+    expect(defaultEnv.RESIDENTIAL_PROXY_HOSTS).toContain('hubcloud.');
+  });
 });

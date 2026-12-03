@@ -1,5 +1,5 @@
 import { ProxyAgent } from 'undici';
-import { RESIDENTIAL_PROXY_HOST_SUFFIXES } from './runtimeConfig.js';
+import { RESIDENTIAL_PROXY_HOST_SUFFIXES } from './residentialProxyHosts.js';
 
 export interface ResidentialProxyConfig {
   enabled: boolean;
@@ -72,6 +72,31 @@ export function proxyUrlWithCredentials(
 export function buildProxyAgent(config: ResidentialProxyConfig): ProxyAgent | undefined {
   if (!config.enabled || !config.url) return undefined;
   return new ProxyAgent(proxyUrlWithCredentials(config.url, config.username, config.password));
+}
+
+export class ProxyAgentCache {
+  private readonly agents = new Map<string, ProxyAgent>();
+
+  constructor(private readonly config: ResidentialProxyConfig) {}
+
+  resolve(target: string): ProxyAgent | undefined {
+    const url = resolveProxyUrl(this.config, target);
+    if (!url) return undefined;
+    const key = proxyUrlWithCredentials(url, this.config.username, this.config.password);
+    let agent = this.agents.get(key);
+    if (!agent) {
+      agent = new ProxyAgent(key);
+      this.agents.set(key, agent);
+    }
+    return agent;
+  }
+
+  close(): void {
+    for (const agent of this.agents.values()) {
+      agent.close().catch(() => undefined);
+    }
+    this.agents.clear();
+  }
 }
 
 export let proxyAgent: ProxyAgent | undefined;

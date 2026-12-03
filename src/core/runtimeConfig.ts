@@ -15,19 +15,7 @@ export const DEFAULT_LOG_SINK = 'stdout';
 export const LOG_SINKS = ['stdout', 'cloudflare'] as const;
 export type LogSinkName = (typeof LOG_SINKS)[number];
 
-export const RESIDENTIAL_PROXY_HOST_SUFFIXES = [
-  'hubcloud.',
-  'hubcdn.',
-  'hubdrive.',
-  'gdflix.',
-  'driveseed.',
-  'driveleech.',
-  'appdrive.',
-  'dotflix.',
-  'dtflix.',
-] as const;
-
-export type ResidentialProxyHostSuffix = (typeof RESIDENTIAL_PROXY_HOST_SUFFIXES)[number];
+export { RESIDENTIAL_PROXY_HOST_SUFFIXES, type ResidentialProxyHostSuffix } from './residentialProxyHosts.js';
 
 export const RUNTIME_CONFIG_FIELDS = [
   'cloudflareWorkerUrl',

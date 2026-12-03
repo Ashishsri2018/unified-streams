@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   hostMatchesSuffix,
+  ProxyAgentCache,
   proxyUrlWithCredentials,
   resolveProxyUrl,
   type ResidentialProxyConfig,
@@ -64,6 +65,33 @@ describe('residential proxy host matching', () => {
     expect(hostMatchesSuffix('www.hubcloud.cx', 'hubcloud.')).toBe(true);
     expect(hostMatchesSuffix('evilhubcloud.cx', 'hubcloud.')).toBe(false);
     expect(hostMatchesSuffix('hubcloudcx.evil.example', 'hubcloud.')).toBe(false);
+  });
+});
+
+describe('residential proxy dispatcher cache', () => {
+  it('reuses one agent per proxy URL and skips unmatched hosts', () => {
+    const cache = new ProxyAgentCache(baseConfig);
+    try {
+      const first = cache.resolve('https://hubcloud.cx/file');
+      const second = cache.resolve('https://new.gdflix.cfd/file');
+      expect(first).toBeDefined();
+      expect(second).toBe(first);
+      expect(cache.resolve('https://example.com/file')).toBeUndefined();
+    } finally {
+      cache.close();
+    }
+  });
+
+  it('does not create agents when disabled or missing a URL', () => {
+    const disabled = new ProxyAgentCache({ ...baseConfig, enabled: false });
+    const missingUrl = new ProxyAgentCache({ ...baseConfig, url: undefined });
+    try {
+      expect(disabled.resolve('https://hubcloud.cx/file')).toBeUndefined();
+      expect(missingUrl.resolve('https://hubcloud.cx/file')).toBeUndefined();
+    } finally {
+      disabled.close();
+      missingUrl.close();
+    }
   });
 });
 

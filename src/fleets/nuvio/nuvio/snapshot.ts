@@ -24,6 +24,16 @@ import {
   type ProviderVersion,
 } from "../../../core/providerChanges.js";
 import { computeSnapshotSha, CodebergClient } from "../source/codeberg.js";
+import {
+  createWebViewOpener,
+  launchChromium,
+  type WebViewOpener,
+} from "../../../core/browser.js";
+import {
+  ProxyAgentCache,
+  resolveProxyUrl,
+  type ResidentialProxyConfig,
+} from "../../../core/outboundProxy.js";
 import { readTarGz } from "../../../core/tarball.js";
 import { mapLimit, mapLimitSettled, randomInt, sleep } from "../util/concurrency.js";
 import {
@@ -91,6 +101,8 @@ export class SnapshotManager {
     removed: [],
     stateChanged: [],
   };
+  private readonly proxyAgents: ProxyAgentCache;
+  private readonly openWebView: WebViewOpener;
 
   constructor(
     private readonly config: AppConfig,
@@ -98,6 +110,31 @@ export class SnapshotManager {
     private readonly client: CodebergClient,
   ) {
     this.selectionVersion = config.selectionVersion;
+    const proxy: ResidentialProxyConfig = {
+      enabled: config.residentialProxyEnabled === true,
+      url: config.residentialProxyUrl ?? undefined,
+      username: config.residentialProxyUsername ?? undefined,
+      password: config.residentialProxyPassword ?? undefined,
+      hosts: config.residentialProxyHosts ?? undefined,
+      timeoutMs: config.residentialProxyTimeoutMs ?? 10_000,
+    };
+    this.proxyAgents = new ProxyAgentCache(proxy);
+    this.openWebView = createWebViewOpener(launchChromium, {
+      onWarning: (event, fields) => this.logger.warn(event, fields),
+      resolveProxy: (url) => {
+        const proxyUrl = resolveProxyUrl(proxy, url);
+        if (!proxyUrl) return undefined;
+        return {
+          url: proxyUrl,
+          username: proxy.username,
+          password: proxy.password,
+        };
+      },
+    });
+  }
+
+  private resolveProxyDispatcher(url: string) {
+    return this.proxyAgents.resolve(url);
   }
 
   private isEnabled(id: string): boolean {
@@ -222,6 +259,8 @@ export class SnapshotManager {
           tmdbApiKey: this.config.tmdbApiKey,
           envSettings: this.config.scraperSettings[entry.id] ?? {},
           fetchTimeoutMs: this.config.httpTimeoutMs,
+          openWebView: this.openWebView,
+          resolveProxyDispatcher: (url) => this.resolveProxyDispatcher(url),
         });
         next.push(scraper);
       } catch (error) {
@@ -678,6 +717,8 @@ export class SnapshotManager {
             tmdbApiKey: this.config.tmdbApiKey,
             envSettings: this.config.scraperSettings[entry.id] ?? {},
             fetchTimeoutMs: this.config.httpTimeoutMs,
+            openWebView: this.openWebView,
+            resolveProxyDispatcher: (url) => this.resolveProxyDispatcher(url),
           });
           return { entry, scraper };
         } catch (error) {

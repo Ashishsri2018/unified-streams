@@ -264,14 +264,14 @@ Workers**, then set the addresses yourself.
 ## Optional: residential proxy (home internet address)
 
 Some providers block or challenge datacenter IPs. A residential proxy lets the
-Vega provider worker make its requests from your home internet connection
-instead, so those sites see a normal home address. It is off by default and is
-only needed if providers are blocking the server.
+SA7, Nuvio, and Vega provider workers make their requests from your home
+internet connection instead, so those sites see a normal home address. It is off
+by default and is only needed if providers are blocking the server.
 
-**What it affects:** Vega provider requests whose host matches the configured
-list, including both the normal HTTP client and the browser used to solve WAF
-challenges. It does not proxy Nuvio or SA7, gateway metadata calls, or the final
-video playback in your Stremio client.
+**What it affects:** provider requests from all three fleets whose host matches
+the configured list, including the normal HTTP clients and the browser used to
+solve WAF challenges. It does not proxy metadata lookups, provider snapshot
+updates, or the final video playback in your Stremio client.
 
 **Run the proxy on your home machine** (an always-on computer, NAS, or
 Raspberry Pi), not on the cloud server:
@@ -303,7 +303,7 @@ Raspberry Pi), not on the cloud server:
 - **Username / Password:** the same credentials you used in the compose file.
 - **Host suffixes:** leave blank to use the built-in WAF list (HubCloud, GDFlix,
   DriveSeed, Dotflix, and similar). Enter comma-separated domains to override it,
-  or enter `*` to proxy every Vega provider request regardless of host.
+  or enter `*` to proxy every provider request in all fleets regardless of host.
 - **Timeout:** health-check timeout in milliseconds. The default is `10000`.
 - Save. To check it before restarting, call the authenticated admin test
   endpoint `POST /admin/api/outbound-proxy/test`; it returns the observed
@@ -321,9 +321,14 @@ values win over environment values.
   WireGuard, or a firewall that only allows the app server, and use a strong
   password. The cloud server must be able to reach the proxy address.
 - Only hosts matching the suffix list are proxied. Set the list to `*` to route
-  every Vega provider request through the proxy, including IP addresses and
-  unlisted domains. Full mode uses much more home bandwidth and slows every
+  every provider request in all fleets through the proxy, including IP addresses
+  and unlisted domains. Full mode uses much more home bandwidth and slows every
   provider request, so prefer the default WAF list unless it is not enough.
+- SA7/Nuvio providers use the proxy through their normal fetch and axios
+  clients. A provider that falls back to Node's raw `http`/`https` client, or a
+  request made outside the provider workers, still uses the server address.
+  SOCKS5 proxying is supported by fetch; the axios path used by some SA7
+  providers needs an HTTP/HTTPS proxy.
 - The built-in gost compose file is a plain HTTP proxy for evaluation. If your
   password contains URL characters such as `@`, `:` or `/`, URL-encode it in the
   compose command (or use gost's `secrets` file) and enter the original value in

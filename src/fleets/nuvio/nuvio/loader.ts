@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as cheerio from "cheerio";
 import CryptoJS from "crypto-js";
+import type { ProxyAgent } from "undici";
 import type { LoadedScraper, LoggerLike, NuvioScraperEntry } from "../types.js";
 import { openWebView as defaultOpenWebView, type WebViewOpener } from "../../../core/browser.js";
 import type { NetworkTracker } from "../../../core/networkClassifier.js";
@@ -28,6 +29,7 @@ export interface LoadScraperOptions {
   fetchTimeoutMs: number;
   fetchImpl?: typeof fetch;
   openWebView?: WebViewOpener;
+  resolveProxyDispatcher?: (url: string) => ProxyAgent | undefined;
 }
 
 export type ProviderFetchInterceptor = (
@@ -174,6 +176,7 @@ export function createProviderFetch(
   fetchImpl: typeof fetch = nativeFetch,
   intercept?: ProviderFetchInterceptor,
   rewrite?: ProviderFetchRewriter,
+  resolveProxyDispatcher?: (url: string) => ProxyAgent | undefined,
 ): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const intercepted = intercept?.(input, init);
@@ -195,7 +198,12 @@ export function createProviderFetch(
     if (context?.signal) signals.push(context.signal);
     const signal = signals.length > 1 ? AbortSignal.any(signals) : timeoutSignal;
     try {
-      const response = await fetchImpl(rewritten, { ...init, signal });
+      const requestInit: NonNullable<Parameters<typeof fetch>[1]> = { ...init, signal };
+      const dispatcher = resolveProxyDispatcher?.(url);
+      if (dispatcher) {
+        (requestInit as { dispatcher?: ProxyAgent }).dispatcher = dispatcher;
+      }
+      const response = await fetchImpl(rewritten, requestInit);
       const guarded = guardProviderResponse(response, url, {
         onOverflow: (error) => {
           if (tracker) {
@@ -263,6 +271,7 @@ function evaluateModule(options: {
   fetchImpl: typeof fetch;
   rewrite?: ProviderFetchRewriter;
   openWebView?: WebViewOpener;
+  resolveProxyDispatcher?: (url: string) => ProxyAgent | undefined;
 }): EvaluatedModule {
   const moduleObject: { exports: Record<string, unknown> } = { exports: {} };
   const fn = new Function(
@@ -286,7 +295,13 @@ function evaluateModule(options: {
     moduleObject,
     moduleObject.exports,
     providerRequire,
-    createProviderFetch(options.fetchTimeoutMs, options.fetchImpl, intercept, rewrite),
+    createProviderFetch(
+      options.fetchTimeoutMs,
+      options.fetchImpl,
+      intercept,
+      rewrite,
+      options.resolveProxyDispatcher,
+    ),
     options.tmdbApiKey ?? undefined,
     options.settings,
     options.openWebView ?? defaultOpenWebView,
@@ -334,6 +349,7 @@ export async function loadScraper(options: LoadScraperOptions): Promise<LoadedSc
     providerId: options.entry.id,
     fetchImpl: options.fetchImpl ?? nativeFetch,
     openWebView: options.openWebView ?? defaultOpenWebView,
+    resolveProxyDispatcher: options.resolveProxyDispatcher,
   };
 
   const evaluated = evaluateModule({ ...base, settings });

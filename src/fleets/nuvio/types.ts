@@ -161,6 +161,12 @@ export interface AppConfig {
   adoptUpstreamDisabled: string[];
   selectionVersion: number;
   proxyEnabled: boolean;
+  residentialProxyEnabled: boolean;
+  residentialProxyUrl: string | null;
+  residentialProxyUsername: string | null;
+  residentialProxyPassword: string | null;
+  residentialProxyHosts: string | null;
+  residentialProxyTimeoutMs: number;
   cinemetaUrl: string;
   tmdbUrl: string;
   logLevel: LogLevel;

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import type { ProxyAgent } from 'undici';
 import { loadScraper } from '../../src/fleets/nuvio/nuvio/loader.js';
 import type { NuvioScraperEntry } from '../../src/fleets/nuvio/types.js';
 
@@ -161,5 +162,36 @@ describe('nuvio scraper loading', () => {
     expect(openWebView).toHaveBeenCalledWith('https://vixsrc.to/embed/1', {
       waitForCookie: 'cf_clearance',
     });
+  });
+
+  it('attaches the residential proxy dispatcher only to matching providers', async () => {
+    const dispatcher = { marker: 'proxy-agent' } as unknown as ProxyAgent;
+    const seen: Array<Record<string, unknown> | undefined> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      seen.push(init as Record<string, unknown> | undefined);
+      return new Response('ok');
+    });
+    const proxyCode = `
+      async function getStreams() {
+        await fetch('https://hubcloud.cx/file');
+        await fetch('https://example.com/file');
+        return [];
+      }
+      module.exports = { getStreams };
+    `;
+
+    const loaded = await loadScraper({
+      entry,
+      code: proxyCode,
+      tmdbApiKey: null,
+      envSettings: {},
+      fetchTimeoutMs: 1000,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      resolveProxyDispatcher: (url) => (url.includes('hubcloud.cx') ? dispatcher : undefined),
+    });
+
+    await loaded.getStreams(1, 'movie');
+    expect(seen[0]?.dispatcher).toBe(dispatcher);
+    expect(seen[1]?.dispatcher).toBeUndefined();
   });
 });

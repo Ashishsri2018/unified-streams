@@ -104,7 +104,7 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
     id: 'residential',
     title: 'Residential proxy',
     description:
-      'Stored in <code>DATA_DIR/runtime-config.json</code> with 0600 permissions. Default disabled. Restart the gateway to apply. Recommended home-side setup: run 3proxy or gost behind Tailscale/WireGuard. Use <code>*</code> in host suffixes to proxy every Vega provider request.',
+      'Stored in <code>DATA_DIR/runtime-config.json</code> with 0600 permissions. Default disabled. Restart the gateway to apply. Recommended home-side setup: run 3proxy or gost behind Tailscale/WireGuard. Use <code>*</code> in host suffixes to proxy every provider request across all fleets.',
     prefix: 'residential',
     endpoint: '/admin/api/integrations',
     versionPrefix: 'config',

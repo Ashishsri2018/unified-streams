@@ -19,6 +19,15 @@ function envInt(env, name, fallback, min) {
   return floored >= min ? floored : fallback;
 }
 
+function envBool(env, name, fallback) {
+  const raw = env[name];
+  if (raw == null || raw === '') return fallback;
+  const normalized = String(raw).trim().toLowerCase();
+  if (['true', '1', 'yes', 'on'].includes(normalized)) return true;
+  if (['false', '0', 'no', 'off'].includes(normalized)) return false;
+  return fallback;
+}
+
 function parsePolicy(raw) {
   const empty = {
     version: 0,
@@ -91,6 +100,12 @@ function createConfig(env = process.env) {
     cinemetaUrl: (env.CINEMETA_URL || 'https://v3-cinemeta.strem.io').replace(/\/$/, ''),
     tmdbUrl: (env.TMDB_URL || 'https://api.themoviedb.org/3').replace(/\/$/, ''),
     tmdbApiKey: env.TMDB_API_KEY || '',
+    residentialProxyEnabled: envBool(env, 'RESIDENTIAL_PROXY_ENABLED', false),
+    residentialProxyUrl: env.RESIDENTIAL_PROXY_URL || '',
+    residentialProxyUsername: env.RESIDENTIAL_PROXY_USERNAME || '',
+    residentialProxyPassword: env.RESIDENTIAL_PROXY_PASSWORD || '',
+    residentialProxyHosts: env.RESIDENTIAL_PROXY_HOSTS || '',
+    residentialProxyTimeoutMs: envInt(env, 'RESIDENTIAL_PROXY_TIMEOUT_MS', 10000, 1000),
   };
 }
 

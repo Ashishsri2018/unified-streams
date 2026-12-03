@@ -13,6 +13,7 @@ import {
   parseScraperSettings,
   parseVegaSettings,
 } from './fleetSettings.js';
+import { RESIDENTIAL_PROXY_HOST_SUFFIXES } from './residentialProxyHosts.js';
 
 type Fleet = FleetName;
 
@@ -322,6 +323,14 @@ export function deriveFleetEnv(
     outEnv.GITHUB_TOKEN = env.GITHUB_TOKEN;
   }
 
+  outEnv.RESIDENTIAL_PROXY_ENABLED = env.RESIDENTIAL_PROXY_ENABLED ? 'true' : 'false';
+  if (env.RESIDENTIAL_PROXY_URL) outEnv.RESIDENTIAL_PROXY_URL = env.RESIDENTIAL_PROXY_URL;
+  if (env.RESIDENTIAL_PROXY_USERNAME) outEnv.RESIDENTIAL_PROXY_USERNAME = env.RESIDENTIAL_PROXY_USERNAME;
+  if (env.RESIDENTIAL_PROXY_PASSWORD) outEnv.RESIDENTIAL_PROXY_PASSWORD = env.RESIDENTIAL_PROXY_PASSWORD;
+  outEnv.RESIDENTIAL_PROXY_HOSTS =
+    env.RESIDENTIAL_PROXY_HOSTS || RESIDENTIAL_PROXY_HOST_SUFFIXES.join(',');
+  outEnv.RESIDENTIAL_PROXY_TIMEOUT_MS = String(env.RESIDENTIAL_PROXY_TIMEOUT_MS ?? 10_000);
+
   if (fleet === 'sa7') {
     outEnv.ADDON_DEADLINE_MS = String(workerDeadlineMs);
     outEnv.MAX_PER_PROVIDER_STREAMS = String(env.MAX_STREAMS_PER_PROVIDER);
@@ -427,13 +436,6 @@ export function deriveFleetEnv(
     if (Object.keys(vegaSettings.kv).length > 0 || vegaSettings.skipTimings !== undefined) {
       outEnv.PROVIDER_SETTINGS_JSON = JSON.stringify(vegaSettings);
     }
-
-    outEnv.RESIDENTIAL_PROXY_ENABLED = env.RESIDENTIAL_PROXY_ENABLED ? 'true' : 'false';
-    if (env.RESIDENTIAL_PROXY_URL) outEnv.RESIDENTIAL_PROXY_URL = env.RESIDENTIAL_PROXY_URL;
-    if (env.RESIDENTIAL_PROXY_USERNAME) outEnv.RESIDENTIAL_PROXY_USERNAME = env.RESIDENTIAL_PROXY_USERNAME;
-    if (env.RESIDENTIAL_PROXY_PASSWORD) outEnv.RESIDENTIAL_PROXY_PASSWORD = env.RESIDENTIAL_PROXY_PASSWORD;
-    if (env.RESIDENTIAL_PROXY_HOSTS) outEnv.RESIDENTIAL_PROXY_HOSTS = env.RESIDENTIAL_PROXY_HOSTS;
-    outEnv.RESIDENTIAL_PROXY_TIMEOUT_MS = String(env.RESIDENTIAL_PROXY_TIMEOUT_MS ?? 10_000);
   }
 
   return outEnv;

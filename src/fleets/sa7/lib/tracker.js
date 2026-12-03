@@ -1,6 +1,12 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
+const config = require('../config');
+const {
+  axiosProxyConfig,
+  createDispatcherResolver,
+} = require('./outbound-proxy');
 
 const sa7NetworkStorage = new AsyncLocalStorage();
+const resolveProxyDispatcher = createDispatcherResolver(config);
 
 // Scrapers only parse text payloads (HTML/JSON). A provider can be tricked into
 // following a download redirect to a multi-gigabyte media file (for example
@@ -121,7 +127,7 @@ function initNetworkHooks() {
         const signals = [];
         if (init && init.signal) signals.push(init.signal);
         if (tracker.signal) signals.push(tracker.signal);
-        const mergedInit =
+        let mergedInit =
           signals.length === 0
             ? init
             : { ...(init || {}), signal: signals.length === 1 ? signals[0] : AbortSignal.any(signals) };
@@ -134,6 +140,10 @@ function initNetworkHooks() {
               : input && input.url
                 ? input.url
                 : '';
+        const dispatcher = resolveProxyDispatcher(url);
+        if (dispatcher && !(mergedInit && mergedInit.dispatcher)) {
+          mergedInit = { ...(mergedInit || {}), dispatcher };
+        }
         const rangeHeader = fetchRequestHeader(input, init, 'range');
         try {
           const res = await origFetch.call(this, input, mergedInit);
@@ -182,6 +192,15 @@ function initNetworkHooks() {
             Number.isFinite(currentMax) && currentMax > 0
               ? Math.min(currentMax, MAX_SAFE_RESPONSE_BYTES)
               : MAX_SAFE_RESPONSE_BYTES;
+          if (reqConfig.proxy == null && reqConfig.url) {
+            try {
+              const target = new URL(reqConfig.url, reqConfig.baseURL).href;
+              const proxy = axiosProxyConfig(config, target);
+              if (proxy) reqConfig.proxy = proxy;
+            } catch {
+              // Relative URLs without a base URL cannot be matched.
+            }
+          }
           const tracker = sa7NetworkStorage.getStore();
           if (tracker && tracker.signal && !reqConfig.signal) {
             reqConfig.signal = tracker.signal;
