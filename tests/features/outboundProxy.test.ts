@@ -39,11 +39,19 @@ describe('residential proxy host matching', () => {
     expect(resolveProxyUrl(baseConfig, 'https://hubcloudcx.evil.example/watch')).toBeUndefined();
   });
 
-  it('accepts full-domain and wildcard overrides', () => {
+  it('accepts full-domain and subdomain overrides', () => {
     const config = { ...baseConfig, hosts: '*.example.com, hubcloud.cx' };
     expect(resolveProxyUrl(config, 'https://a.example.com/x')).toBe(baseConfig.url);
     expect(resolveProxyUrl(config, 'https://hubcloud.cx/x')).toBe(baseConfig.url);
     expect(resolveProxyUrl(config, 'https://notexample.com/x')).toBeUndefined();
+  });
+
+  it('proxies every host when the wildcard is configured', () => {
+    const config = { ...baseConfig, hosts: '*' };
+    expect(resolveProxyUrl(config, 'https://example.com/x')).toBe(baseConfig.url);
+    expect(resolveProxyUrl(config, 'https://8.8.8.8/x')).toBe(baseConfig.url);
+    expect(resolveProxyUrl(config, 'https://new.gdflix.cfd/x')).toBe(baseConfig.url);
+    expect(hostMatchesSuffix('anything.example', '*')).toBe(true);
   });
 
   it('returns no proxy when disabled or when no URL is configured', () => {

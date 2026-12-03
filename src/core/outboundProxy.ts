@@ -18,8 +18,11 @@ export interface ProxyHealthResult {
 
 export function hostMatchesSuffix(host: string, suffix: string): boolean {
   const normalizedHost = host.trim().toLowerCase();
-  const normalizedSuffix = suffix.trim().toLowerCase().replace(/^\*?\.?/, '');
-  if (!normalizedHost || !normalizedSuffix) return false;
+  const trimmedSuffix = suffix.trim().toLowerCase();
+  if (!normalizedHost) return false;
+  if (trimmedSuffix === '*') return true;
+  const normalizedSuffix = trimmedSuffix.replace(/^\*?\.?/, '');
+  if (!normalizedSuffix) return false;
   if (normalizedSuffix.endsWith('.')) {
     // Label patterns such as "hubcloud." match hubcloud.* and *.hubcloud.*.
     return (

@@ -104,7 +104,7 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
     id: 'residential',
     title: 'Residential proxy',
     description:
-      'Stored in <code>DATA_DIR/runtime-config.json</code> with 0600 permissions. Default disabled. Restart the gateway to apply. Recommended home-side setup: run 3proxy or gost behind Tailscale/WireGuard.',
+      'Stored in <code>DATA_DIR/runtime-config.json</code> with 0600 permissions. Default disabled. Restart the gateway to apply. Recommended home-side setup: run 3proxy or gost behind Tailscale/WireGuard. Use <code>*</code> in host suffixes to proxy every Vega provider request.',
     prefix: 'residential',
     endpoint: '/admin/api/integrations',
     versionPrefix: 'config',
@@ -125,7 +125,7 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
       { field: 'residentialProxyUrl', label: 'Proxy URL', type: 'url', clearLabel: 'Clear (suppresses env fallback)' },
       { field: 'residentialProxyUsername', label: 'Username', type: 'password', clearLabel: 'Clear (suppresses env fallback)' },
       { field: 'residentialProxyPassword', label: 'Password', type: 'password', clearLabel: 'Clear (suppresses env fallback)' },
-      { field: 'residentialProxyHosts', label: 'Host suffixes (comma-separated)', type: 'password', clearLabel: 'Clear (uses default WAF hosts)' },
+      { field: 'residentialProxyHosts', label: 'Host suffixes (comma-separated, * = all)', type: 'password', clearLabel: 'Clear (uses default WAF hosts)' },
       { field: 'residentialProxyTimeoutMs', label: 'Timeout (ms)', type: 'number', clearLabel: 'Reset to default (10000)' },
     ],
   },
