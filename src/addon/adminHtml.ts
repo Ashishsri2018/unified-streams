@@ -853,7 +853,7 @@ async function loadAdminGroup(group) {
     renderAdminGroup(group, data);
     if (group.id === "residential") {
       updateProxyHostsLabel(data);
-      void runProxyTest(true);
+      await runProxyTest();
     }
   } catch (error) {
     setText(group.id + "-status", group.loadError + ": " + (error && error.message ? error.message : String(error)));
@@ -892,7 +892,7 @@ for (const group of adminGroups) {
       renderAdminGroup(group, { version: data.version, fields: data.fields });
       if (group.id === "residential") {
         updateProxyHostsLabel({ fields: data.fields });
-        void runProxyTest(true);
+        await runProxyTest();
       }
       for (const spec of group.fields) {
         const input = document.getElementById(group.prefix + "-" + spec.field);
@@ -913,15 +913,42 @@ for (const group of adminGroups) {
   });
 }
 
-async function runProxyTest(silent = false) {
+// Serialized so overlapping checks (page load + group load + manual click)
+// cannot interleave and stamp a stale result over a fresh one.
+let proxyTestInFlight = null;
+let proxyTestQueued = false;
+
+function applyProxyTestResult(data) {
   const stateEl = document.getElementById("res-proxy-state");
   const ipEl = document.getElementById("res-proxy-ip");
   const latencyEl = document.getElementById("res-proxy-latency");
   const checkedEl = document.getElementById("res-proxy-checked");
   const statusEl = document.getElementById("res-proxy-status");
-  const testBtn = document.getElementById("res-proxy-test");
   if (!stateEl) return;
-  if (!silent && testBtn) testBtn.disabled = true;
+  if (checkedEl) checkedEl.textContent = new Date().toLocaleTimeString();
+  if (data.proxyEnabled === false) {
+    stateEl.className = "pill off";
+    stateEl.textContent = "disabled";
+    if (ipEl) ipEl.textContent = "—";
+    if (latencyEl) latencyEl.textContent = "—";
+    if (statusEl) { statusEl.textContent = "Proxy is disabled or has no URL."; statusEl.style.color = "var(--muted)"; }
+    return;
+  }
+  if (data.ok) {
+    stateEl.className = "pill on";
+    stateEl.textContent = "connected";
+    if (ipEl) ipEl.textContent = data.egressIp || "unknown";
+    if (latencyEl) latencyEl.textContent = Math.round(data.latencyMs) + " ms";
+    if (statusEl) { statusEl.textContent = "Proxy reachable via " + (data.egressIp || "unknown") + "."; statusEl.style.color = "var(--muted)"; }
+  } else {
+    stateEl.className = "pill off";
+    stateEl.textContent = "failed";
+    if (statusEl) { statusEl.textContent = "Not reachable: " + (data.error || data.message || "check failed") + "."; statusEl.style.color = "var(--bad)"; }
+  }
+}
+
+async function runProxyTestOnce() {
+  const statusEl = document.getElementById("res-proxy-status");
   if (statusEl) { statusEl.textContent = "Checking..."; statusEl.style.color = "var(--muted)"; }
   try {
     const response = await fetch("/admin/api/outbound-proxy/test", {
@@ -929,51 +956,39 @@ async function runProxyTest(silent = false) {
       cache: "no-store"
     });
     if (response.status === 401) { window.location.href = "/admin"; return; }
-    const data = await response.json();
-    const now = new Date().toLocaleTimeString();
-    if (checkedEl) checkedEl.textContent = now;
-    if (!data.proxyEnabled) {
-      stateEl.className = "pill off";
-      stateEl.textContent = "disabled";
-      if (ipEl) ipEl.textContent = "—";
-      if (latencyEl) latencyEl.textContent = "—";
-      if (statusEl && !silent) statusEl.textContent = "Proxy is disabled or has no URL.";
-      return;
-    }
-    if (data.ok) {
-      stateEl.className = "pill on";
-      stateEl.textContent = "connected";
-      if (ipEl) ipEl.textContent = data.egressIp || "unknown";
-      if (latencyEl) latencyEl.textContent = Math.round(data.latencyMs) + " ms";
-      if (statusEl && !silent) statusEl.textContent = "Proxy reachable via " + (data.egressIp || "unknown") + ".";
-    } else {
-      stateEl.className = "pill off";
-      stateEl.textContent = "failed";
-      if (statusEl) { statusEl.textContent = "Not reachable: " + (data.error || data.message || "check failed") + "."; statusEl.style.color = "var(--bad)"; }
-    }
+    applyProxyTestResult(await response.json());
   } catch (error) {
-    const checkedEl2 = document.getElementById("res-proxy-checked");
-    if (checkedEl2) checkedEl2.textContent = new Date().toLocaleTimeString();
-    stateEl.className = "pill off";
-    stateEl.textContent = "failed";
+    const stateEl = document.getElementById("res-proxy-state");
+    const checkedEl = document.getElementById("res-proxy-checked");
+    if (checkedEl) checkedEl.textContent = new Date().toLocaleTimeString();
+    if (stateEl) { stateEl.className = "pill off"; stateEl.textContent = "failed"; }
     if (statusEl) { statusEl.textContent = "Test error: " + (error && error.message ? error.message : String(error)); statusEl.style.color = "var(--bad)"; }
-  } finally {
-    if (testBtn) testBtn.disabled = false;
   }
+}
+
+function runProxyTest() {
+  if (proxyTestInFlight) { proxyTestQueued = true; return proxyTestInFlight; }
+  const testBtn = document.getElementById("res-proxy-test");
+  if (testBtn) testBtn.disabled = true;
+  proxyTestInFlight = runProxyTestOnce().finally(() => {
+    proxyTestInFlight = null;
+    if (testBtn) testBtn.disabled = false;
+    if (proxyTestQueued) { proxyTestQueued = false; void runProxyTest(); }
+  });
+  return proxyTestInFlight;
 }
 
 function updateProxyHostsLabel(data) {
   const hostsEl = document.getElementById("res-proxy-hosts");
   if (!hostsEl || !data || !data.fields) return;
   const hosts = data.fields.residentialProxyHosts;
-  hostsEl.textContent = hosts && hosts.configured ? "Hosts: configured" : "Hosts: default set";
+  hostsEl.textContent = hosts && hosts.configured ? "Hosts: configured" : "Hosts: built-in WAF list";
 }
 
 const resProxyTestBtn = document.getElementById("res-proxy-test");
 if (resProxyTestBtn) {
-  resProxyTestBtn.addEventListener("click", () => void runProxyTest(false));
+  resProxyTestBtn.addEventListener("click", () => void runProxyTest());
 }
-void runProxyTest(true);
 
 loadProxy();
 
