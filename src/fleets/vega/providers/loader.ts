@@ -6,6 +6,7 @@ import type {
   ProviderModules,
   UpstreamProviderEntry,
 } from "../types.js";
+import { withPerCallSignal } from "./signalGuard.js";
 
 export const PROVIDER_MODULES = {
   required: ["posts", "meta", "stream"] as const,
@@ -128,6 +129,17 @@ export async function loadProviderBundle(
     ) {
       throw new Error(
         `${moduleName}.js for ${entry.value} does not export ${exportName}()`,
+      );
+    }
+    const exportsRecord = exportsValue as Record<string, unknown>;
+    if (moduleName === "stream" || moduleName === "posts") {
+      // Vendored modules may attach abort listeners to the shared signal
+      // without removing them (Node warns past a hardcoded 1500-listener cap
+      // that cannot be raised). Wrap the entry point so every call runs
+      // against its own child signal. See signalGuard.ts.
+      exportsRecord[exportName] = withPerCallSignal(
+        moduleName,
+        exportsRecord[exportName] as (args: { signal?: AbortSignal }) => unknown,
       );
     }
     modules[moduleName] = exportsValue;
