@@ -9,6 +9,10 @@ import {
   type JsonConfigValue,
 } from './jsonConfigStore.js';
 
+// Re-exported so startup code can serialize the local runtime config for the
+// Cloudflare settings backup without reaching into the store internals.
+export type RuntimeConfigFileSnapshot = JsonConfigFile<RuntimeConfigField>;
+
 export const DEFAULT_SEGMENT_PROXY_TOKEN_TTL_MS = 3_600_000;
 export const DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS = 21_600_000;
 export const DEFAULT_LOG_SINK = 'stdout';
@@ -283,6 +287,23 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       normalize: normalizeValue,
       ...(options.onWarning ? { onWarning: options.onWarning } : {}),
     });
+  }
+
+  /** Replace local state from a remote (Cloudflare) blob during startup.
+   * The version is bumped so seedFromEnv does not overwrite it afterwards. */
+  replaceFromRemote(remote: Record<string, unknown>): JsonConfigFile<RuntimeConfigField> {
+    const values: RuntimeConfigFile['values'] = {};
+    for (const field of RUNTIME_CONFIG_FIELDS) {
+      if (hasOwn(remote, field)) {
+        values[field] = this.normalizeField(field, remote[field] as JsonConfigValue);
+      }
+    }
+    const state: JsonConfigFile<RuntimeConfigField> = {
+      version: this.get().version + 1,
+      updatedAt: new Date().toISOString(),
+      values,
+    };
+    return this.replace(state);
   }
 
   seedFromEnv(

@@ -145,11 +145,30 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
     return run;
   }
 
+  function serializeRuntimeConfigForRemote(file: {
+    version: number;
+    updatedAt?: string;
+    values: Partial<Record<string, string | number | boolean | null | undefined>>;
+  }): Record<string, unknown> {
+    const section: Record<string, unknown> = {
+      version: file.version,
+      ...(file.updatedAt ? { updatedAt: file.updatedAt } : {}),
+    };
+    for (const [field, value] of Object.entries(file.values)) {
+      if (value !== undefined) section[field] = value;
+    }
+    return section;
+  }
+
   function currentRemoteSnapshot(): RemoteSettingsBlob {
     const proxyStore = ctx.manifestProxy?.store;
+    const runtimeConfig = runtimeConfigStore
+      ? serializeRuntimeConfigForRemote(runtimeConfigStore.get())
+      : undefined;
     return {
       ...overrides.get(),
       ...(proxyStore ? { manifestProxy: proxyStore.get() } : {}),
+      ...(runtimeConfig ? { runtimeConfig } : {}),
     };
   }
 
@@ -379,14 +398,22 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       try {
         runtimeConfigStore.update(parsed.data);
         const status = currentRuntimeConfigStatus();
+        // Back up every runtime config change to the instance Cloudflare row so
+        // it survives container restarts on hosts without a persistent disk.
+        const remoteSaved = await saveRemoteSnapshotBestEffort({
+          route: 'integrations',
+          fields: changed,
+        });
         logger.info('admin.runtime_config_updated', {
           fields: changed,
           version: status?.version ?? runtimeConfigStore.get().version,
+          remoteSaved,
         });
         res.status(200).json({
           ok: true,
           version: status?.version ?? runtimeConfigStore.get().version,
           restartRequired: true,
+          remoteSaved,
           ...(status ? { fields: status.fields } : {}),
         });
       } catch (error) {

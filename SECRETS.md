@@ -263,6 +263,26 @@ Workers**, then set the addresses yourself.
 
 ## Optional: residential proxy (home internet address)
 
+**No Docker?** `scripts/residential-proxy/proxy.mjs` is a zero-dependency Node
+proxy (HTTP forwarding + CONNECT tunneling, credentials via `PROXY_USER` /
+`PROXY_PASS` env vars). It runs anywhere Node runs, including Android Termux:
+
+```bash
+node proxy.mjs   # with PROXY_USER, PROXY_PASS, optional PORT / ALLOW_HOSTS
+```
+
+It also serves live stats on a loopback-only HTTP server (default port `PORT+1`,
+disable with `STATS_PORT=0`): `GET /stats` returns active connections, tunnel
+and request counts, auth failures, byte totals, and top hosts; `GET /egress`
+resolves the public egress IP through the proxy itself.
+
+The gateway's `/admin` page shows residential proxy state (enabled, connected
+or failed, egress IP, latency, host suffixes) with a **Test connection** button,
+and every save is backed up to this instance's Cloudflare settings row, so the
+config survives container restarts on hosts without a persistent disk.
+
+Everything below (admin config, verification, limits) applies the same way.
+
 Some providers block or challenge datacenter IPs. A residential proxy lets the
 SA7, Nuvio, and Vega provider workers make their requests from your home
 internet connection instead, so those sites see a normal home address. It is off

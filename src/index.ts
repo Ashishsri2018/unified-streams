@@ -273,6 +273,28 @@ async function main(): Promise<void> {
           const proxyConfig = manifestProxyStore.replace(proxySection);
           logger.info('manifest_proxy_config.remote_loaded', { version: proxyConfig.version });
         }
+        // Runtime config travels in the same D1 row. Restore it when the local
+        // disk has nothing (fresh container) so admin saves survive restarts.
+        const remoteRuntimeConfig =
+          typeof remote === 'object' && !Array.isArray(remote)
+            ? (remote as Record<string, unknown>).runtimeConfig
+            : undefined;
+        if (
+          remoteRuntimeConfig &&
+          typeof remoteRuntimeConfig === 'object' &&
+          !Array.isArray(remoteRuntimeConfig) &&
+          !runtimeConfigStore.hasFile()
+        ) {
+          const remoteRuntimeConfigRecord = remoteRuntimeConfig as Record<string, unknown>;
+          const restored = runtimeConfigStore.replaceFromRemote(remoteRuntimeConfigRecord);
+          logger.info('runtime_config.remote_loaded', {
+            key: settingsKey,
+            version: restored.version,
+            fields: Object.keys(remoteRuntimeConfigRecord).filter(
+              (key) => key !== 'version' && key !== 'updatedAt',
+            ),
+          });
+        }
         if (migratedFromLegacy) {
           try {
             await remoteSettings.save(remote as RemoteSettingsBlob);

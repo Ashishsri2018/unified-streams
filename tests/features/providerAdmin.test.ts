@@ -503,4 +503,116 @@ describe('provider admin gateway', () => {
       .send({ fleet: 'sa7', id: 'alpha', enabled: false });
     expect(res.status).toBe(403);
   });
+
+  it('backs up runtime config to Cloudflare on every integrations save', async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-runtime-remote-'));
+    try {
+      const runtimeConfigStore = createRuntimeConfigStore({ dataDir: configDir });
+      runtimeConfigStore.load();
+      const saved = vi.fn().mockResolvedValue({ version: 7, updatedAt: '2026-12-05T00:00:00.000Z' });
+      const remote = {
+        isConfigured: () => true,
+        save: saved,
+      } as unknown as RemoteSettingsClient;
+      const app = makeApp('secret-token', remote, undefined, runtimeConfigStore);
+      const login = await request(app)
+        .post('/admin/login')
+        .type('form')
+        .send({ token: 'secret-token' });
+      const cookie = login.headers['set-cookie']?.[0] ?? '';
+
+      const res = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({
+          residentialProxyEnabled: true,
+          residentialProxyUrl: 'http://127.0.0.1:3128',
+          residentialProxyUsername: 'tester',
+          residentialProxyPassword: 'secret-pass',
+          residentialProxyHosts: 'cinevood.plus',
+        });
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.remoteSaved).toBe(true);
+      expect(saved).toHaveBeenCalledTimes(1);
+
+      const snapshot = saved.mock.calls[0][0] as { runtimeConfig?: Record<string, unknown> };
+      expect(snapshot.runtimeConfig).toBeDefined();
+      expect(snapshot.runtimeConfig?.residentialProxyEnabled).toBe(true);
+      expect(snapshot.runtimeConfig?.residentialProxyUrl).toBe('http://127.0.0.1:3128');
+      expect(snapshot.runtimeConfig?.residentialProxyUsername).toBe('tester');
+      expect(snapshot.runtimeConfig?.residentialProxyPassword).toBe('secret-pass');
+      expect(snapshot.runtimeConfig?.residentialProxyHosts).toBe('cinevood.plus');
+      // Secrets must not leak into the HTTP response body.
+      expect(JSON.stringify(res.body)).not.toContain('secret-pass');
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it('restores runtime config from the Cloudflare blob when the local file is gone', () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-runtime-restore-'));
+    try {
+      const store = createRuntimeConfigStore({ dataDir: configDir });
+      store.load();
+      expect(store.hasFile()).toBe(false);
+      const state = store.replaceFromRemote({
+        version: 3,
+        residentialProxyEnabled: true,
+        residentialProxyUrl: 'http://home.example:3128',
+        residentialProxyUsername: 'tester',
+        residentialProxyPassword: 'pw',
+        residentialProxyHosts: 'cinevood.plus',
+        residentialProxyTimeoutMs: 20000,
+        unknownField: 'ignored',
+      });
+      expect(state.version).toBe(1);
+      expect(fs.existsSync(path.join(configDir, 'runtime-config.json'))).toBe(true);
+      const reloaded = createRuntimeConfigStore({ dataDir: configDir });
+      reloaded.load();
+      const values = reloaded.resolve({
+        CLOUDFLARE_WORKER_URL: undefined,
+        CLOUDFLARE_TOKEN: undefined,
+        SEGMENT_PROXY_BASE_URL: undefined,
+        SEGMENT_PROXY_TOKEN_TTL_MS: 3_600_000,
+        MANIFEST_PROXY_TOKEN_TTL_MS: 21_600_000,
+        MANIFEST_PROXY_SECRET: undefined,
+        LOG_SINK: 'stdout',
+        RESIDENTIAL_PROXY_ENABLED: undefined,
+        RESIDENTIAL_PROXY_URL: undefined,
+        RESIDENTIAL_PROXY_USERNAME: undefined,
+        RESIDENTIAL_PROXY_PASSWORD: undefined,
+        RESIDENTIAL_PROXY_HOSTS: undefined,
+        RESIDENTIAL_PROXY_TIMEOUT_MS: 10_000,
+      }).values;
+      expect(values.residentialProxyEnabled).toBe(true);
+      expect(values.residentialProxyUrl).toBe('http://home.example:3128');
+      expect(values.residentialProxyTimeoutMs).toBe(20000);
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it('renders the residential proxy live status block', async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-runtime-ui-'));
+    try {
+      const runtimeConfigStore = createRuntimeConfigStore({ dataDir: configDir });
+      runtimeConfigStore.load();
+      const app = makeApp('secret-token', undefined, undefined, runtimeConfigStore);
+      const login = await request(app)
+        .post('/admin/login')
+        .type('form')
+        .send({ token: 'secret-token' });
+      const cookie = login.headers['set-cookie']?.[0] ?? '';
+      const page = await request(app).get('/admin').set('Cookie', cookie);
+      expect(page.status).toBe(200);
+      expect(page.text).toContain('id="res-proxy-state"');
+      expect(page.text).toContain('id="res-proxy-ip"');
+      expect(page.text).toContain('id="res-proxy-test"');
+      expect(page.text).toContain('runProxyTest');
+      expect(page.text).toContain('/admin/api/outbound-proxy/test');
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  });
 });

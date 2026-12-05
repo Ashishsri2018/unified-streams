@@ -104,7 +104,7 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
     id: 'residential',
     title: 'Residential proxy',
     description:
-      'Stored in <code>DATA_DIR/runtime-config.json</code> with 0600 permissions. Default disabled. Restart the gateway to apply. Recommended home-side setup: run 3proxy or gost behind Tailscale/WireGuard. Use <code>*</code> in host suffixes to proxy every provider request across all fleets.',
+      'Stored in <code>DATA_DIR/runtime-config.json</code> and backed up to this instance\'s Cloudflare settings row on every save, so it survives container restarts without a volume. Default disabled. Restart the gateway to apply. Recommended home-side setup: run 3proxy or gost behind Tailscale/WireGuard. Use <code>*</code> in host suffixes to proxy every provider request across all fleets.',
     prefix: 'residential',
     endpoint: '/admin/api/integrations',
     versionPrefix: 'config',
@@ -137,6 +137,18 @@ function sourceLabel(status: AdminFieldStatus | undefined, type: AdminFieldSpec[
   return type === 'number' && status.value !== undefined ? `${label} (${status.value} ms)` : label;
 }
 
+function renderResidentialStatusBlock(): string {
+  return `<div class="search-bar" id="residential-live" style="margin-bottom:14px">
+    <span class="pill off" id="res-proxy-state">checking...</span>
+    <span class="muted">Egress IP: <strong id="res-proxy-ip">—</strong></span>
+    <span class="muted">Latency: <strong id="res-proxy-latency">—</strong></span>
+    <span class="muted">Checked: <strong id="res-proxy-checked">never</strong></span>
+    <span class="muted" id="res-proxy-hosts"></span>
+    <button type="button" id="res-proxy-test">Test connection</button>
+    <span class="status" id="res-proxy-status"></span>
+  </div>`;
+}
+
 function renderAdminGroup(group: AdminGroupSpec, version: number, statuses: Record<string, AdminFieldStatus | undefined>): string {
   const fields = group.fields
     .map((spec) => {
@@ -160,9 +172,11 @@ function renderAdminGroup(group: AdminGroupSpec, version: number, statuses: Reco
     </div>`;
     })
     .join('');
+  const liveBlock = group.id === 'residential' ? renderResidentialStatusBlock() : '';
   return `<section class="section" id="${group.id}-section">
   <div class="section-head"><h2>${group.title}</h2><span class="muted" id="${group.id}-version">${group.versionPrefix} v${version}</span></div>
   <p class="muted">${group.description}</p>
+  ${liveBlock}
   <div class="credentials">
     ${fields}
   </div>
@@ -837,6 +851,10 @@ async function loadAdminGroup(group) {
     const data = await response.json();
     if (!response.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
     renderAdminGroup(group, data);
+    if (group.id === "residential") {
+      updateProxyHostsLabel(data);
+      void runProxyTest(true);
+    }
   } catch (error) {
     setText(group.id + "-status", group.loadError + ": " + (error && error.message ? error.message : String(error)));
   }
@@ -872,13 +890,21 @@ for (const group of adminGroups) {
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
       renderAdminGroup(group, { version: data.version, fields: data.fields });
+      if (group.id === "residential") {
+        updateProxyHostsLabel({ fields: data.fields });
+        void runProxyTest(true);
+      }
       for (const spec of group.fields) {
         const input = document.getElementById(group.prefix + "-" + spec.field);
         const clear = document.getElementById(group.prefix + "-" + spec.field + "-clear");
         if (input) input.value = "";
         if (clear) clear.checked = false;
       }
-      setText(group.id + "-status", "Saved. Restart the gateway to apply.");
+      setText(group.id + "-status", group.id === "residential"
+        ? (data.remoteSaved === false
+            ? "Saved locally; Cloudflare backup failed or is not configured."
+            : "Saved and backed up to Cloudflare. Applies after the next restart.")
+        : "Saved. Restart the gateway to apply.");
     } catch (error) {
       setText(group.id + "-status", "Save failed: " + (error && error.message ? error.message : String(error)));
     } finally {
@@ -886,6 +912,68 @@ for (const group of adminGroups) {
     }
   });
 }
+
+async function runProxyTest(silent = false) {
+  const stateEl = document.getElementById("res-proxy-state");
+  const ipEl = document.getElementById("res-proxy-ip");
+  const latencyEl = document.getElementById("res-proxy-latency");
+  const checkedEl = document.getElementById("res-proxy-checked");
+  const statusEl = document.getElementById("res-proxy-status");
+  const testBtn = document.getElementById("res-proxy-test");
+  if (!stateEl) return;
+  if (!silent && testBtn) testBtn.disabled = true;
+  if (statusEl) { statusEl.textContent = "Checking..."; statusEl.style.color = "var(--muted)"; }
+  try {
+    const response = await fetch("/admin/api/outbound-proxy/test", {
+      method: "POST",
+      cache: "no-store"
+    });
+    if (response.status === 401) { window.location.href = "/admin"; return; }
+    const data = await response.json();
+    const now = new Date().toLocaleTimeString();
+    if (checkedEl) checkedEl.textContent = now;
+    if (!data.proxyEnabled) {
+      stateEl.className = "pill off";
+      stateEl.textContent = "disabled";
+      if (ipEl) ipEl.textContent = "—";
+      if (latencyEl) latencyEl.textContent = "—";
+      if (statusEl && !silent) statusEl.textContent = "Proxy is disabled or has no URL.";
+      return;
+    }
+    if (data.ok) {
+      stateEl.className = "pill on";
+      stateEl.textContent = "connected";
+      if (ipEl) ipEl.textContent = data.egressIp || "unknown";
+      if (latencyEl) latencyEl.textContent = Math.round(data.latencyMs) + " ms";
+      if (statusEl && !silent) statusEl.textContent = "Proxy reachable via " + (data.egressIp || "unknown") + ".";
+    } else {
+      stateEl.className = "pill off";
+      stateEl.textContent = "failed";
+      if (statusEl) { statusEl.textContent = "Not reachable: " + (data.error || data.message || "check failed") + "."; statusEl.style.color = "var(--bad)"; }
+    }
+  } catch (error) {
+    const checkedEl2 = document.getElementById("res-proxy-checked");
+    if (checkedEl2) checkedEl2.textContent = new Date().toLocaleTimeString();
+    stateEl.className = "pill off";
+    stateEl.textContent = "failed";
+    if (statusEl) { statusEl.textContent = "Test error: " + (error && error.message ? error.message : String(error)); statusEl.style.color = "var(--bad)"; }
+  } finally {
+    if (testBtn) testBtn.disabled = false;
+  }
+}
+
+function updateProxyHostsLabel(data) {
+  const hostsEl = document.getElementById("res-proxy-hosts");
+  if (!hostsEl || !data || !data.fields) return;
+  const hosts = data.fields.residentialProxyHosts;
+  hostsEl.textContent = hosts && hosts.configured ? "Hosts: configured" : "Hosts: default set";
+}
+
+const resProxyTestBtn = document.getElementById("res-proxy-test");
+if (resProxyTestBtn) {
+  resProxyTestBtn.addEventListener("click", () => void runProxyTest(false));
+}
+void runProxyTest(true);
 
 loadProxy();
 

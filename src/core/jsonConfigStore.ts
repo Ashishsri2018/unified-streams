@@ -57,6 +57,17 @@ export class JsonConfigStore<TField extends string> {
     };
   }
 
+  /** Normalize one field through the store's configured normalizer. */
+  normalizeField(field: TField, value: JsonConfigValue | undefined): JsonConfigValue {
+    return this.normalize(field, value);
+  }
+
+  /** Atomically replace the whole file state (used for remote restoration). */
+  replace(next: JsonConfigFile<TField>): JsonConfigFile<TField> {
+    this.persist(next);
+    return this.get();
+  }
+
   load(): JsonConfigFile<TField> {
     this.exists = fs.existsSync(this.filePath);
     if (!this.exists) {
