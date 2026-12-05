@@ -236,8 +236,8 @@ if (STATS_PORT > 0) {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        try { raw.destroy(); } catch {}
-        try { tlsSocket?.destroy(); } catch {}
+        try { raw.destroy(); } catch { /* socket already gone */ }
+        try { tlsSocket?.destroy(); } catch { /* socket already gone */ }
         res.writeHead(body && body.error ? 502 : 200, { 'content-type': 'application/json' });
         res.end(JSON.stringify(body));
       };
