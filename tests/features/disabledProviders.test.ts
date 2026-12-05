@@ -29,52 +29,47 @@ describe('provider policy derivation', () => {
     }
   });
 
-  it('allocates exactly one copy per duplicate group on Railway', () => {
+  it('enables every duplicate copy on Railway (duplicateMode off)', () => {
     const appEnv = loadAppEnv({ INSTANCE_PROFILE: 'railway' });
     const sa7 = policyFrom(deriveFleetEnv(appEnv, 'sa7', 7001));
     const nuvio = policyFrom(deriveFleetEnv(appEnv, 'nuvio', 7002));
     const vega = policyFrom(deriveFleetEnv(appEnv, 'vega', 7003));
 
-    // Nuvio is first in duplicatePriority, so it keeps every nuvio copy.
-    expect(nuvio.disabled).not.toContain('hexion');
-    expect(nuvio.disabled).not.toContain('zyrvael');
-    expect(nuvio.disabled).not.toContain('pynvix');
-
-    // Vega keeps only groups where no earlier fleet has a copy (animesalt)
-    // and loses every nuvio-primary copy.
-    expect(vega.disabled).toEqual(
-      expect.arrayContaining([
-        '4khdhub',
-        'anikoto',
-        'castle',
-        'hdhub4u',
-        'kissKh',
-        'multi',
-        'movieBox',
-        'movieBoxWeb',
-        'animeworld',
-        'showbox',
-      ]),
-    );
-    expect(vega.disabled).not.toContain('animesalt');
-
-    // SA7 keeps no primary copy at all.
-    expect(sa7.disabled).toEqual(
-      expect.arrayContaining([
-        '4khdhub',
-        'animesalt',
-        'anizone',
-        'castle',
-        'hdhub4u',
-        'multimovies',
-        'netmirror',
-        'moviebox',
-        'animeworld',
-      ]),
-    );
-    expect(sa7.disabled).not.toContain('anikoto');
-    expect(sa7.disabled).not.toContain('kisskh');
-    expect(sa7.disabled).not.toContain('showbox');
+    // Railway uses duplicateMode 'off': no copy is denied anywhere,
+    // so every fleet keeps all of its own copies.
+    const groupIds = [
+      'hexion',
+      'zyrvael',
+      '4khdhub',
+      'anikoto',
+      'castle',
+      'hdhub4u',
+      'kissKh',
+      'multi',
+      'movieBox',
+      'movieBoxWeb',
+      'animeworld',
+      'showbox',
+      'animesalt',
+      'anizone',
+      'multimovies',
+      'netmirror',
+      'moviebox',
+      'karnis',
+      'qyrvaen',
+      'fyron',
+      'fastrion',
+      'soryn',
+      'mavonyx',
+      'pynvix',
+      'gravix',
+      'lenyr',
+    ];
+    for (const policy of [nuvio, vega, sa7]) {
+      for (const id of groupIds) {
+        expect(policy.disabled).not.toContain(id);
+      }
+    }
   });
 
   it('keeps every non-primary copy on Beamup', () => {
@@ -111,12 +106,11 @@ describe('provider policy derivation', () => {
     expect(sa7.disabled).not.toContain('moviebox');
   });
 
-  it('applies profile deny lists without duplicates', () => {
+  it('railway has no profile deny lists while beamup keeps its own', () => {
     const appEnv = loadAppEnv({ INSTANCE_PROFILE: 'railway' });
     const nuvio = policyFrom(deriveFleetEnv(appEnv, 'nuvio', 7002));
-    expect(nuvio.disabled).toEqual(
-      expect.arrayContaining(['kethrax', 'lyrin', 'novus', 'vyranel', 'zevran']),
-    );
+    // Railway deny lists were cleared intentionally: nothing is denied here.
+    expect(nuvio.disabled).not.toContain('kethrax');
     expect(nuvio.disabled).not.toContain('sylphera');
 
     const beamupEnv = loadAppEnv({ INSTANCE_PROFILE: 'beamup' });

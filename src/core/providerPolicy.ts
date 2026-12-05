@@ -5,7 +5,7 @@ import { z } from 'zod';
 export const FLEETS = ['sa7', 'nuvio', 'vega'] as const;
 export type FleetName = (typeof FLEETS)[number];
 
-export type DuplicateMode = 'primary' | 'backup';
+export type DuplicateMode = 'primary' | 'backup' | 'off';
 
 export interface FleetDenyPolicy {
   deny: string[];
@@ -57,7 +57,7 @@ const FleetDenySchema = z
   .default({ deny: [] });
 
 const ProfileSchema = z.object({
-  duplicateMode: z.enum(['primary', 'backup']).optional(),
+  duplicateMode: z.enum(['primary', 'backup', 'off']).optional(),
   sa7: FleetDenySchema.optional(),
   nuvio: FleetDenySchema.optional(),
   vega: FleetDenySchema.optional(),
@@ -199,6 +199,8 @@ export function resolveDuplicateDenials(
     if (!primaryFleet) continue;
     const copies = group[fleet] ?? [];
     if (copies.length === 0) continue;
+    // 'off' disables duplicate allocation entirely: every copy stays enabled.
+    if (mode === 'off') continue;
     const isPrimary = fleet === primaryFleet;
     if ((mode === 'primary' && !isPrimary) || (mode === 'backup' && isPrimary)) {
       denied.push(...copies);

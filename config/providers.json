@@ -1,6 +1,10 @@
 {
   "defaultProfile": "railway",
-  "duplicatePriority": ["nuvio", "vega", "sa7"],
+  "duplicatePriority": [
+    "nuvio",
+    "vega",
+    "sa7"
+  ],
   "locked": [
     "torrentio",
     "internetArchive",
@@ -17,93 +21,132 @@
   "adoptUpstreamDisabled": [],
   "duplicates": {
     "4khdhub": {
-      "nuvio": ["hexion"],
-      "vega": ["4khdhub"],
-      "sa7": ["4khdhub"]
+      "nuvio": [
+        "hexion"
+      ],
+      "vega": [
+        "4khdhub"
+      ],
+      "sa7": [
+        "4khdhub"
+      ]
     },
     "anikoto": {
-      "nuvio": ["zyrvael"],
-      "vega": ["anikoto"]
+      "nuvio": [
+        "zyrvael"
+      ],
+      "vega": [
+        "anikoto"
+      ]
     },
     "animesalt": {
-      "vega": ["animesalt"],
-      "sa7": ["animesalt"]
+      "vega": [
+        "animesalt"
+      ],
+      "sa7": [
+        "animesalt"
+      ]
     },
     "anizone": {
-      "nuvio": ["lenyr"],
-      "sa7": ["anizone"]
+      "nuvio": [
+        "lenyr"
+      ],
+      "sa7": [
+        "anizone"
+      ]
     },
     "castle": {
-      "nuvio": ["karnis"],
-      "vega": ["castle"],
-      "sa7": ["castle"]
+      "nuvio": [
+        "karnis"
+      ],
+      "vega": [
+        "castle"
+      ],
+      "sa7": [
+        "castle"
+      ]
     },
     "hdhub4u": {
-      "nuvio": ["qyrvaen"],
-      "vega": ["hdhub4u"],
-      "sa7": ["hdhub4u"]
+      "nuvio": [
+        "qyrvaen"
+      ],
+      "vega": [
+        "hdhub4u"
+      ],
+      "sa7": [
+        "hdhub4u"
+      ]
     },
     "kisskh": {
-      "nuvio": ["fyron"],
-      "vega": ["kissKh"]
+      "nuvio": [
+        "fyron"
+      ],
+      "vega": [
+        "kissKh"
+      ]
     },
     "multimovies": {
-      "nuvio": ["fastrion"],
-      "vega": ["multi"],
-      "sa7": ["multimovies"]
+      "nuvio": [
+        "fastrion"
+      ],
+      "vega": [
+        "multi"
+      ],
+      "sa7": [
+        "multimovies"
+      ]
     },
     "netmirror": {
-      "nuvio": ["soryn"],
-      "sa7": ["netmirror"]
+      "nuvio": [
+        "soryn"
+      ],
+      "sa7": [
+        "netmirror"
+      ]
     },
     "moviebox": {
-      "nuvio": ["mavonyx"],
-      "vega": ["movieBox", "movieBoxWeb"],
-      "sa7": ["moviebox"]
+      "nuvio": [
+        "mavonyx"
+      ],
+      "vega": [
+        "movieBox",
+        "movieBoxWeb"
+      ],
+      "sa7": [
+        "moviebox"
+      ]
     },
     "showbox": {
-      "nuvio": ["pynvix"],
-      "vega": ["showbox"]
+      "nuvio": [
+        "pynvix"
+      ],
+      "vega": [
+        "showbox"
+      ]
     },
     "animeworld": {
-      "nuvio": ["gravix"],
-      "vega": ["animeworld"],
-      "sa7": ["animeworld"]
+      "nuvio": [
+        "gravix"
+      ],
+      "vega": [
+        "animeworld"
+      ],
+      "sa7": [
+        "animeworld"
+      ]
     }
   },
   "profiles": {
     "railway": {
-      "duplicateMode": "primary",
+      "duplicateMode": "off",
       "sa7": {
-        "deny": [
-          "anikage",
-          "kurage",
-          "moviesdrive",
-          "moviesmod",
-          "puretoons",
-          "reanime",
-          "toonstream",
-          "vegamovies",
-          "vidrock"
-        ]
+        "deny": []
       },
       "nuvio": {
-        "deny": ["kethrax", "lyrin", "novus", "vyranel", "zevran"]
+        "deny": []
       },
       "vega": {
-        "deny": [
-          "disneyMirror",
-          "dramacool",
-          "drive",
-          "eonMovies",
-          "gokuHD",
-          "katmovies",
-          "kickAssAnime",
-          "movielinkdb",
-          "netflixMirror",
-          "primeMirror",
-          "rareanimes"
-        ]
+        "deny": []
       }
     },
     "beamup": {
