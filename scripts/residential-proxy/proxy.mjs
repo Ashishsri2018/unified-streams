@@ -91,15 +91,16 @@ function countBytes(socket, direction) {
   socket.on('error', cleanup);
 }
 
-function deny(res, status, message) {
-  res.writeHead(status, { 'content-type': 'text/plain' });
+function deny(res, status, message, extraHeaders) {
+  res.writeHead(status, { 'content-type': 'text/plain', ...(extraHeaders || {}) });
   res.end(message);
 }
 
 const server = createServer((req, res) => {
   if (!authorized(req)) {
     stats.authFailures += 1;
-    return deny(res, 407, 'Proxy authentication required');
+    // Chromium refuses to retry when the 407 challenge omits Proxy-Authenticate.
+    return deny(res, 407, 'Proxy authentication required', { 'proxy-authenticate': 'Basic realm="residential-proxy"' });
   }
 
   // Plain HTTP: absolute-form URL in the request line.
@@ -153,7 +154,11 @@ const server = createServer((req, res) => {
 server.on('connect', (req, clientSocket, head) => {
   if (!authorized(req)) {
     stats.authFailures += 1;
-    clientSocket.write('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+    clientSocket.write(
+      'HTTP/1.1 407 Proxy Authentication Required\r\n' +
+      'Proxy-Authenticate: Basic realm="residential-proxy"\r\n' +
+      '\r\n',
+    );
     return clientSocket.end();
   }
   const [hostname, port] = req.url.split(':');
