@@ -5,18 +5,24 @@ import {
   type StreamFilterConfig,
 } from './filters.js';
 
+// Every field catches its own validation failure and falls back to the default
+// so one bad/missing field never resets the rest of a user's config.
 export const UserConfigSchema = z.object({
-  v: z.literal(2).default(2),
-  minRes: z.number().int().min(240).max(4320).nullable().default(null),
-  maxRes: z.number().int().min(240).max(4320).nullable().default(null),
-  includeUnknownRes: z.boolean().default(true),
-  maxSizeGB: z.number().min(0.1).max(1024).nullable().default(null),
-  includeUnknownSize: z.boolean().default(true),
-  subtitleMode: z.enum(['all', 'none', 'languages']).default('all'),
-  subtitleLangs: z.array(z.string().min(1).max(20)).max(20).default([]),
-  includeUnknownSubtitleLang: z.boolean().default(true),
+  v: z.literal(2).default(2).catch(2),
+  minRes: z.number().int().min(240).max(4320).nullable().default(null).catch(null),
+  maxRes: z.number().int().min(240).max(4320).nullable().default(null).catch(null),
+  includeUnknownRes: z.boolean().default(true).catch(true),
+  maxSizeGB: z.number().min(0.1).max(1024).nullable().default(null).catch(null),
+  includeUnknownSize: z.boolean().default(true).catch(true),
+  subtitleMode: z.enum(['all', 'none', 'languages']).default('all').catch('all'),
+  subtitleLangs: z.array(z.string().min(1).max(20)).max(20).default([]).catch(() => []),
+  includeUnknownSubtitleLang: z.boolean().default(true).catch(true),
   sortBy: z.enum(STREAM_SORT_OPTIONS).catch(DEFAULT_STREAM_SORT),
-  backends: z.array(z.enum(['sa7', 'nuvio', 'vega'])).min(1).default(['sa7', 'nuvio', 'vega']),
+  backends: z
+    .array(z.enum(['sa7', 'nuvio', 'vega']))
+    .min(1)
+    .default(['sa7', 'nuvio', 'vega'])
+    .catch((): Array<'sa7' | 'nuvio' | 'vega'> => ['sa7', 'nuvio', 'vega']),
 });
 
 export type UserConfig = z.infer<typeof UserConfigSchema>;

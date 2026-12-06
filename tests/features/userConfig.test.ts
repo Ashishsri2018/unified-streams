@@ -64,6 +64,32 @@ describe('userConfig encoding and decoding', () => {
     expect(decoded.sortBy).toBe('default');
   });
 
+  it('discards only the invalid fields instead of resetting the whole config', () => {
+    const encoded = Buffer.from(
+      JSON.stringify({
+        v: 2,
+        maxRes: 720,
+        minRes: 'not-a-number',
+        maxSizeGB: 5000,
+        includeUnknownSize: false,
+        subtitleMode: 'bogus',
+        subtitleLangs: ['en', 42],
+        sortBy: 'bogus-order',
+        backends: ['bogus'],
+      }),
+    ).toString('base64url');
+    const decoded = decodeUserConfig(encoded);
+
+    expect(decoded.maxRes).toBe(720);
+    expect(decoded.includeUnknownSize).toBe(false);
+    expect(decoded.minRes).toBeNull();
+    expect(decoded.maxSizeGB).toBeNull();
+    expect(decoded.subtitleMode).toBe('all');
+    expect(decoded.subtitleLangs).toEqual([]);
+    expect(decoded.sortBy).toBe('default');
+    expect(decoded.backends).toEqual(['sa7', 'nuvio', 'vega']);
+  });
+
   it('safely handles invalid JSON and malformed input', () => {
     expect(decodeUserConfig('invalid-base64-string!@#$')).toEqual(DEFAULT_USER_CONFIG);
     expect(decodeUserConfig(undefined)).toEqual(DEFAULT_USER_CONFIG);
