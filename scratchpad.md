@@ -1,52 +1,48 @@
-# Scratchpad — Railway vs Beamup Provider Allocation Mapping
+# Scratchpad — Provider Allocation Mapping (Railway vs Beamup)
 
-## Overview
-Railway (primary) runs one active copy of each multi-copy provider; Beamup (backup) runs the remaining copies (2 for three-copy groups, 1 for two-copy groups), plus slower/zero-yield single-copy providers deactivated on Railway. Hard-disabled everywhere: `torrentio`, `internetarchive`, `youtube`, `brellor`, `durbinlive`, `livetgtv`, `bdix-cf`, `bdix-df`, `bdix-fh`, `jyniq`, `mxplayer`.
+> **Stale as of 2026-12-05.** Railway now runs `duplicateMode: "off"` in
+> `config/providers.json` with empty deny lists: **every** fleet copy of every
+> duplicate group is enabled on Railway, and the Beamup-only single-copy
+> providers below are enabled there too. Only the 11 `locked` providers stay
+> hard-off everywhere. This table is kept for reference only.
 
-## 3-Copy Provider Matrix (Tri-Fleet)
+Hard-disabled everywhere: `torrentio`, `internetarchive`, `youtube`, `brellor`,
+`durbinlive`, `livetgtv`, `bdix-cf`, `bdix-df`, `bdix-fh`, `jyniq`, `mxplayer`.
 
-| Provider Name | Duplicate Group | Railway Active Copy (1) | Beamup Backup Copies (2) | Railway Deactivated IDs |
-| :--- | :--- | :--- | :--- | :--- |
-| **4KHDHub** | `4khdhub` | Nuvio `hexion` | Vega `4khdhub` + SA7 `4khdhub` | `sa7:4khdhub`, `vega:4khdhub` |
-| **Anikoto** | `anikoto` | SA7 `anizen` | Nuvio `zyrvael` + Vega `anikoto` | `nuvio:zyrvael`, `vega:anikoto` |
-| **Castle** | `castle` | SA7 `castle` | Nuvio `karnis` + Vega `castle` | `nuvio:karnis`, `vega:castle` |
-| **HDHub4u** | `hdhub4u` | SA7 `hdhub4u` | Nuvio `qyrvaen` + Vega `hdhub4u` | `nuvio:qyrvaen`, `vega:hdhub4u` |
-| **MoviesDrive** | `moviesdrive` | Nuvio `vornix` | Vega `drive` + SA7 `moviesdrive` | `sa7:moviesdrive`, `vega:drive` |
-| **MultiMovies** | `multimovies` | SA7 `multimovies` | Nuvio `fastrion` + Vega `multi` | `nuvio:fastrion`, `vega:multi` |
-| **NetMirror** | `netmirror` | SA7 `netmirror` | Vega `netflixMirror` + Nuvio `soryn` | `nuvio:soryn`, `vega:netflixMirror` |
-| **MovieBox** | `moviebox` | Vega `movieBoxWeb`/`movieBox` | Nuvio `mavonyx` + SA7 `moviebox` | `sa7:moviebox`, `nuvio:mavonyx` |
-| **AnimeWorld** | `animeworld` | Vega `animeworld` | Nuvio `gravix` + SA7 `animeworld` | `sa7:animeworld`, `nuvio:gravix` |
+Historical allocation (Railway primary kept one copy per group, Beamup ran the
+rest) — Railway copy in the middle column, Beamup copies in the last:
 
-## 2-Copy Provider Matrix (Dual-Fleet)
+## 3-copy groups
+| Group | Railway copy | Beamup copies |
+|---|---|---|
+| `4khdhub` | Nuvio `hexion` | Vega `4khdhub` + SA7 `4khdhub` |
+| `anikoto` | SA7 `anizen` | Nuvio `zyrvael` + Vega `anikoto` |
+| `castle` | SA7 `castle` | Nuvio `karnis` + Vega `castle` |
+| `hdhub4u` | SA7 `hdhub4u` | Nuvio `qyrvaen` + Vega `hdhub4u` |
+| `moviesdrive` | Nuvio `vornix` | Vega `drive` + SA7 `moviesdrive` |
+| `multimovies` | SA7 `multimovies` | Nuvio `fastrion` + Vega `multi` |
+| `netmirror` | SA7 `netmirror` | Vega `netflixMirror` + Nuvio `soryn` |
+| `moviebox` | Vega `movieBoxWeb`/`movieBox` | Nuvio `mavonyx` + SA7 `moviebox` |
+| `animeworld` | Vega `animeworld` | Nuvio `gravix` + SA7 `animeworld` |
 
-| Provider Name | Duplicate Group | Railway Active Copy (1) | Beamup Backup Copy (1) | Railway Deactivated ID |
-| :--- | :--- | :--- | :--- | :--- |
-| **AniKage** | `anikage` | Nuvio `xylos` | SA7 `anikage` | `sa7:anikage` |
-| **AnimeSalt** | `animesalt` | SA7 `animesalt` | Vega `animesalt` | `vega:animesalt` |
-| **AniZone** | `anizone` | Nuvio `lenyr` | SA7 `anizone` | `sa7:anizone` |
-| **KatMoviesHd**| `katmovies` | Nuvio `qorva` | Vega `katmovies` | `vega:katmovies` |
-| **KissKh** | `kisskh` | Vega `kissKh` | Nuvio `fyron` | `nuvio:fyron` |
-| **MovieLinkBD**| `movielinkdb`| Nuvio `jhaeros` | Vega `movielinkdb` | `vega:movielinkdb` |
-| **MoviesMod** | `moviesmod` | Vega `mod` | SA7 `moviesmod` | `sa7:moviesmod` |
-| **Reanime** | `reanime` | Nuvio `praxiel` | SA7 `reanime` | `sa7:reanime` |
-| **ShowBox** | `showbox` | Vega `showbox` | Nuvio `pynvix` | `nuvio:pynvix` |
-| **PlayIMDb** | `playimdb` | SA7 `playimdb` | Nuvio `zevran` | `nuvio:zevran` |
-| **VegaMovies** | `vegamovies` | Vega `vega` | SA7 `vegamovies` | `sa7:vegamovies` |
-| **VidRock** | `vidrock` | Nuvio `evyrith` | SA7 `vidrock` | `sa7:vidrock` |
+## 2-copy groups
+| Group | Railway copy | Beamup copy |
+|---|---|---|
+| `anikage` | Nuvio `xylos` | SA7 `anikage` |
+| `animesalt` | SA7 `animesalt` | Vega `animesalt` |
+| `anizone` | Nuvio `lenyr` | SA7 `anizone` |
+| `katmovies` | Nuvio `qorva` | Vega `katmovies` |
+| `kisskh` | Vega `kissKh` | Nuvio `fyron` |
+| `movielinkdb` | Nuvio `jhaeros` | Vega `movielinkdb` |
+| `moviesmod` | Vega `mod` | SA7 `moviesmod` |
+| `reanime` | Nuvio `praxiel` | SA7 `reanime` |
+| `showbox` | Vega `showbox` | Nuvio `pynvix` |
+| `playimdb` | SA7 `playimdb` | Nuvio `zevran` |
+| `vegamovies` | Vega `vega` | SA7 `vegamovies` |
+| `vidrock` | Nuvio `evyrith` | SA7 `vidrock` |
 
-## Single-Copy Providers Deactivated on Railway -> Active on Beamup
-
-| Provider Name | Fleet & ID | Status / Role on Beamup |
-| :--- | :--- | :--- |
-| **Kurage** | `sa7:kurage` | Active on Beamup |
-| **PureToons** | `sa7:puretoons` | Active on Beamup |
-| **ToonStream** | `sa7:toonstream` | Active on Beamup |
-| **BanglaPlex** | `nuvio:lyrin` | Active on Beamup |
-| **Dulo** | `nuvio:novus` | Active on Beamup |
-| **AnimeCube** | `nuvio:vyranel` | Active on Beamup |
-| **vixsrc** | `nuvio:kethrax` | Active on Beamup |
-| **DramaCool** | `vega:dramacool` | Active on Beamup |
-| **EonMovies** | `vega:eonMovies` | Active on Beamup |
-| **GokuHD** | `vega:gokuHD` | Active on Beamup |
-| **KickAssAnime** | `vega:kickAssAnime` | Active on Beamup |
-| **Rareanimes** | `vega:rareanimes` | Active on Beamup |
+## Formerly Beamup-only (now enabled on Railway too)
+`sa7:kurage`, `sa7:puretoons`, `sa7:toonstream`, `nuvio:lyrin` (BanglaPlex),
+`nuvio:novus` (Dulo), `nuvio:vyranel` (AnimeCube), `nuvio:kethrax` (vixsrc),
+`vega:dramacool`, `vega:eonMovies`, `vega:gokuHD`, `vega:kickAssAnime`,
+`vega:rareanimes`.

@@ -108,6 +108,7 @@ npm run typecheck
 
 - Architecture and internals: [architecture.md](architecture.md)
 - History, decisions, known issues: [memory.md](memory.md), [known-issues.md](known-issues.md)
+- Provider allocation mapping between deployments: [scratchpad.md](scratchpad.md)
 - All keys and settings: [SECRETS.md](SECRETS.md)
 - Default settings: `config/defaults.env`; per-deployment defaults:
   `config/instances/<profile>.env`
