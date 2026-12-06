@@ -287,6 +287,10 @@ async function main(): Promise<void> {
         ) {
           const remoteRuntimeConfigRecord = remoteRuntimeConfig as Record<string, unknown>;
           const restored = runtimeConfigStore.replaceFromRemote(remoteRuntimeConfigRecord);
+          // The env was derived before this restore, so re-apply it here;
+          // otherwise workers on a fresh container start without the restored
+          // proxy/Cloudflare settings until the next restart.
+          applyRuntimeConfigToEnv(env, runtimeConfigStore.resolve(env));
           logger.info('runtime_config.remote_loaded', {
             key: settingsKey,
             version: restored.version,
