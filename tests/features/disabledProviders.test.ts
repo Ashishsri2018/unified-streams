@@ -179,9 +179,10 @@ describe('provider policy derivation', () => {
 
   it('applies the Railway profile timeouts', () => {
     const appEnv = loadAppEnv({ INSTANCE_PROFILE: 'railway' });
-    expect(Number(appEnv.BACKEND_TIMEOUT_MS)).toBe(34000);
-    expect(Number(appEnv.GLOBAL_DEADLINE_MS)).toBe(38000);
+    expect(Number(appEnv.BACKEND_TIMEOUT_MS)).toBe(45000);
+    expect(Number(appEnv.GLOBAL_DEADLINE_MS)).toBe(50000);
     expect(Number(appEnv.SEARCH_CONCURRENCY)).toBe(40);
-    expect(Number(appEnv.SEARCH_TIMEOUT_MS)).toBe(20000);
+    expect(Number(appEnv.SEARCH_TIMEOUT_MS)).toBe(30000);
+    expect(Number(appEnv.HTTP_TIMEOUT_MS)).toBe(25000);
   });
 });

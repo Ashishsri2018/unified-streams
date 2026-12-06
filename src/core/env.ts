@@ -385,6 +385,9 @@ export function deriveFleetEnv(
     outEnv.SEARCH_TIMEOUT_MS = String(Math.min(env.SEARCH_TIMEOUT_MS, workerDeadlineMs));
     outEnv.META_TIMEOUT_MS = String(Math.min(15000, workerDeadlineMs));
     outEnv.STREAM_TIMEOUT_MS = String(Math.min(20000, workerDeadlineMs));
+    // Slow residential-proxy hops need more than the Vega default (15s);
+    // forward the gateway value like the Nuvio worker so operators can tune it.
+    outEnv.HTTP_TIMEOUT_MS = String(env.HTTP_TIMEOUT_MS);
     outEnv.SETTLE_MS = '0';
     outEnv.EMPTY_FENCE_MS = '0';
 

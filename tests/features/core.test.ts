@@ -73,6 +73,12 @@ describe('provider policy and concurrency', () => {
     expect(deriveFleetEnv(appEnv, 'vega', 7003).GITHUB_TOKEN).toBe('ghp_test_token_123');
   });
 
+  it('forwards HTTP_TIMEOUT_MS to nuvio and vega workers', () => {
+    const appEnv = loadAppEnv({ HTTP_TIMEOUT_MS: '25000' });
+    expect(deriveFleetEnv(appEnv, 'nuvio', 7002).HTTP_TIMEOUT_MS).toBe('25000');
+    expect(deriveFleetEnv(appEnv, 'vega', 7003).HTTP_TIMEOUT_MS).toBe('25000');
+  });
+
   it('derives distinct role tokens from APP_SECRET', () => {
     const appEnv = loadAppEnv({ APP_SECRET: 'test_app_secret_value_1234567890' });
     expect(appEnv.ADMIN_TOKEN).toMatch(/^[0-9a-f]{64}$/);
