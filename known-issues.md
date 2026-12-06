@@ -16,10 +16,10 @@ Detail lives in the code, tests and `memory.md`.
 - **Stream sorting (12-02, accepted):** `UserConfig.sortBy` controls the final stream order (`default`, resolution high/low, size large/small). Sorting runs after filtering and dedupe so duplicate selection still prefers Nuvio over Vega/SA7, and then the output cap applies. Streams with unknown resolution or size always sort last; ties keep the default order. The sort only reorders survivors and never removes streams.
 - **Absolute anime numbering (11-22, accepted):** four-digit episodes match, but `S01E1100` labels are rejected for later seasons; seasonless titles still match.
 - **AniChan `xandril` (11-21, open):** no anime gating, 60-point substring scoring and loose season regex cause wrong-title/arc matches; deny it or gate by metadata.
-- **Torrent dedupe (11-20, latent):** `infoHash` and `magnet:` forms get different keys; key on `infoHash` + `fileIdx` first.
+- **Torrent dedupe (12-06, fixed):** `canonicalizeStreamKey` and `getStreamDedupeKey` now share the `infohash:<hash>:<fileIdx>` scheme, so a magnet and an `infoHash`-only stream for the same torrent file collapse. Non-magnet URLs (debrid/CDN) still key by URL. Caveat: 32-char base32 btih magnets are lowercased as-is, so they do not match the 40-char hex form of the same hash.
 - **Rotated tokens (11-24, accepted):** generic `token`/`t`/`s` params are kept for selector semantics, so JWT-style duplicates survive.
-- **Invalid filter field (11-20, open):** one bad field in `decodeUserConfig` resets all valid fields.
-- **External quality/size (11-20, open):** `normalizeStreamItem` drops metadata, so filters treat archives as unknown.
+- **Invalid filter field (12-06, fixed):** every `UserConfigSchema` field has its own `.catch()` fallback, so one bad field no longer resets the whole config.
+- **External quality/size (12-06, fixed):** `normalizeStreamItem` now spreads provider metadata onto external streams (`infoHash`, `fileIdx`, `size`, `quality`, `subtitles`, ...) while still stripping `url` and playback-only hints; `inferSizeBytes` also reads `behaviorHints.videoSize`.
 - **`yieldRate` (11-22, accepted):** query-mix dependent; use `responseRate` for availability.
 
 ## Provider patches

@@ -13,6 +13,7 @@ export interface StreamQualityInput {
   size?: number | string;
   behaviorHints?: {
     bingeGroup?: string;
+    videoSize?: number;
     [key: string]: unknown;
   };
   [key: string]: unknown;
@@ -124,6 +125,12 @@ export function inferSizeBytes(input: unknown): number | null {
   if (typeof s.size === 'string') {
     const parsed = parseSizeBytes(s.size);
     if (parsed !== null) return parsed;
+  }
+
+  // Stremio providers report exact byte counts as behaviorHints.videoSize.
+  const hintedSize = s.behaviorHints?.videoSize;
+  if (typeof hintedSize === 'number' && Number.isFinite(hintedSize) && hintedSize > 0) {
+    return Math.round(hintedSize);
   }
 
   const text = `${s.title || ''} ${s.description || ''}`.trim();

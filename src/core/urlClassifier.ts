@@ -193,12 +193,21 @@ export function isExternalUrl(rawUrl: string, hint?: StreamTextHint): boolean {
   return isWebPage(rawUrl, hint);
 }
 
+/** Lowercased BitTorrent info hash from a magnet URL, or null when absent. */
+export function extractMagnetInfoHash(rawUrl: string): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!/^magnet:\?/i.test(trimmed)) return null;
+  const match = trimmed.match(/xt=urn:btih:([a-zA-Z0-9]+)/i);
+  return match ? match[1]!.toLowerCase() : null;
+}
+
 export function normalizeStreamKey(rawUrl: string): string {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
   if (/^magnet:\?/i.test(trimmed)) {
-    const match = trimmed.match(/xt=urn:btih:([a-zA-Z0-9]+)/i);
-    return match ? `magnet:${match[1]!.toLowerCase()}` : trimmed.toLowerCase();
+    const hash = extractMagnetInfoHash(trimmed);
+    return hash ? `magnet:${hash}` : trimmed.toLowerCase();
   }
   try {
     const parsed = new URL(trimmed);
@@ -251,14 +260,16 @@ function isVolatileSignatureParam(name: string, value: string, params: URLSearch
  * Dedupe key for gateway merging. Unlike `normalizeStreamKey`, this drops
  * rotated signed-URL parameters so re-signed copies of the same file collapse.
  * Params that select a rendition or track (`quality`, `q`, `url`, `token`, ...)
- * are preserved, and the original URL is never modified.
+ * are preserved, and the original URL is never modified. Magnets use the
+ * `infohash:` scheme so they collide with infoHash-only streams; callers that
+ * know a `fileIdx` must append it (see `getStreamDedupeKey`).
  */
 export function canonicalizeStreamKey(rawUrl: string): string {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
   if (/^magnet:\?/i.test(trimmed)) {
-    const match = trimmed.match(/xt=urn:btih:([a-zA-Z0-9]+)/i);
-    return match ? `magnet:${match[1]!.toLowerCase()}` : trimmed.toLowerCase();
+    const hash = extractMagnetInfoHash(trimmed);
+    return hash ? `infohash:${hash}` : trimmed.toLowerCase();
   }
   try {
     const parsed = new URL(trimmed);

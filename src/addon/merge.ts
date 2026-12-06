@@ -7,7 +7,13 @@ import {
   inferResolution,
   inferSizeBytes,
 } from './filters.js';
-import { isBlockerUrl, isArchiveUrl, isExternalUrl, canonicalizeStreamKey } from './classifier.js';
+import {
+  isBlockerUrl,
+  isArchiveUrl,
+  isExternalUrl,
+  canonicalizeStreamKey,
+  extractMagnetInfoHash,
+} from './classifier.js';
 import { normalizeDrm } from '../core/drm.js';
 import { getContainerRank } from '../core/streamQuality.js';
 import {
@@ -142,14 +148,19 @@ function normalizeStreamItem(stream: StremioStream, fleet: string): StremioStrea
     const restHints = { ...behaviorHints };
     delete restHints.proxyHeaders;
     delete restHints.notWebReady;
-    return {
+    // Keep provider-attached metadata (infoHash, fileIdx, size, quality,
+    // subtitles, ...) so filters and clients still see it on external links.
+    const externalStream: StremioStream = {
+      ...stream,
       name,
       title,
-      description: stream.description,
       externalUrl: primaryUrl,
       behaviorHints: restHints,
-      ...(drm ? { drm } : {}),
     };
+    delete externalStream.url;
+    if (drm) externalStream.drm = drm;
+    else delete externalStream.drm;
+    return externalStream;
   }
 
   if (title && title.startsWith('🖥️ ')) {
@@ -193,10 +204,15 @@ function sortStreams(streams: StremioStream[], sortBy: StreamSort | undefined): 
 
 function getStreamDedupeKey(stream: StremioStream): string {
   const url = stream.url || stream.externalUrl;
+  const fileIdx = stream.fileIdx ?? 0;
+  // Magnets and infoHash-only streams describe the same torrent: use one scheme
+  // so they dedupe, including which file inside a multi-file torrent.
+  const magnetHash = url ? extractMagnetInfoHash(url) : null;
+  if (magnetHash) return `infohash:${magnetHash}:${fileIdx}`;
+  // Non-magnet URLs still key by URL: debrid/CDN links identify the file.
   if (url) return canonicalizeStreamKey(url);
-  if (stream.infoHash) {
-    return `infohash:${stream.infoHash.toLowerCase()}:${stream.fileIdx ?? 0}`;
-  }
+  const infoHash = stream.infoHash?.trim().toLowerCase();
+  if (infoHash) return `infohash:${infoHash}:${fileIdx}`;
   return '';
 }
 

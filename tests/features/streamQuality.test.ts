@@ -81,6 +81,8 @@ describe('streamQuality core module', () => {
       expect(inferSizeBytes({ size: '1.2 GB' })).toBe(Math.round(1.2 * 1024 ** 3));
       expect(inferSizeBytes({ title: 'Movie 1080p [3.2 GB]' })).toBe(Math.round(3.2 * 1024 ** 3));
       expect(inferSizeBytes({ description: 'Size: 800 MB' })).toBe(800 * 1024 ** 2);
+      expect(inferSizeBytes({ behaviorHints: { videoSize: 1234567 } })).toBe(1234567);
+      expect(inferSizeBytes({ behaviorHints: { videoSize: 0 } })).toBeNull();
       expect(inferSizeBytes({})).toBeNull();
     });
   });

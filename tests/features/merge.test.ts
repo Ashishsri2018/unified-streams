@@ -44,6 +44,11 @@ describe('classifier and merger', () => {
 
     const key2 = canonicalizeStreamKey('https://cdn.example.com/dir/');
     expect(key2).toBe('https://cdn.example.com/dir');
+
+    // Magnets share the infoHash-only stream scheme so they can dedupe.
+    expect(canonicalizeStreamKey('magnet:?xt=urn:btih:ABCDEF1234567890&dn=Movie')).toBe(
+      'infohash:abcdef1234567890',
+    );
   });
 
   it('drops rotated signing params from the dedupe key but keeps selectors', () => {
@@ -280,6 +285,81 @@ describe('classifier and merger', () => {
     expect(merged[0].behaviorHints).toEqual({ bingeGroup: 'sa7:provider-1080p' });
   });
 
+  it('preserves provider metadata on external archive streams', () => {
+    const defaultFilters: StreamFilterConfig = {
+      minRes: null,
+      maxRes: null,
+      includeUnknownRes: true,
+      maxSizeGB: null,
+      includeUnknownSize: true,
+      subtitleMode: 'all',
+      subtitleLangs: [],
+      includeUnknownSubtitleLang: true,
+    };
+
+    const inputs: FleetStreamsInput[] = [
+      {
+        fleet: 'nuvio',
+        streams: [
+          {
+            name: 'Nuvio',
+            title: 'Season pack',
+            url: 'https://example.com/files/season1.zip',
+            size: 2 * 1024 ** 3,
+            infoHash: 'abcdef1234567890',
+            fileIdx: 3,
+            quality: '1080p',
+            behaviorHints: {
+              bingeGroup: 'season-pack',
+              proxyHeaders: { request: { Referer: 'https://example.com/' } },
+              notWebReady: true,
+            },
+          },
+        ],
+      },
+    ];
+
+    const merged = mergeAndFilterStreams(inputs, defaultFilters, 10);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].url).toBeUndefined();
+    expect(merged[0].externalUrl).toBe('https://example.com/files/season1.zip');
+    expect(merged[0].size).toBe(2 * 1024 ** 3);
+    expect(merged[0].infoHash).toBe('abcdef1234567890');
+    expect(merged[0].fileIdx).toBe(3);
+    expect(merged[0].quality).toBe('1080p');
+    expect(merged[0].behaviorHints).toEqual({ bingeGroup: 'nuvio:season-pack' });
+  });
+
+  it('applies size filters to external archives using preserved size', () => {
+    const filters: StreamFilterConfig = {
+      minRes: null,
+      maxRes: null,
+      includeUnknownRes: true,
+      maxSizeGB: 1,
+      includeUnknownSize: true,
+      subtitleMode: 'all',
+      subtitleLangs: [],
+      includeUnknownSubtitleLang: true,
+    };
+
+    const inputs: FleetStreamsInput[] = [
+      {
+        fleet: 'nuvio',
+        streams: [
+          {
+            title: 'Oversized archive',
+            externalUrl: 'https://example.com/files/season1.zip',
+            size: 2 * 1024 ** 3,
+          },
+        ],
+      },
+    ];
+
+    const result = mergeAndFilterStreamsWithReport(inputs, filters, 10);
+    expect(result.streams).toHaveLength(0);
+    expect(result.filteredByFleet[0]?.reasons[0]?.code).toBe('size-above-max');
+  });
+
   it('routes zip/archive files to externalUrl with 🔲 and 🖥️ markers', () => {
     const defaultFilters: StreamFilterConfig = {
       minRes: null,
@@ -358,6 +438,72 @@ describe('classifier and merger', () => {
 
     const merged = mergeAndFilterStreams(inputs, defaultFilters, 10);
     expect(merged[0].title).toBe('Hash MP4');
+  });
+
+  it('deduplicates an infoHash stream against the same magnet URL', () => {
+    const defaultFilters: StreamFilterConfig = {
+      minRes: null,
+      maxRes: null,
+      includeUnknownRes: true,
+      maxSizeGB: null,
+      includeUnknownSize: true,
+      subtitleMode: 'all',
+      subtitleLangs: [],
+      includeUnknownSubtitleLang: true,
+    };
+
+    const inputs: FleetStreamsInput[] = [
+      {
+        fleet: 'sa7',
+        streams: [{ title: 'InfoHash copy', infoHash: 'ABCDEF1234567890', fileIdx: 0 }],
+      },
+      {
+        fleet: 'vega',
+        streams: [
+          { title: 'Magnet copy', url: 'magnet:?xt=urn:btih:abcdef1234567890&dn=Movie' },
+        ],
+      },
+    ];
+
+    const merged = mergeAndFilterStreams(inputs, defaultFilters, 100);
+    expect(merged).toHaveLength(1);
+  });
+
+  it('keeps torrent copies with a different fileIdx or infoHash', () => {
+    const defaultFilters: StreamFilterConfig = {
+      minRes: null,
+      maxRes: null,
+      includeUnknownRes: true,
+      maxSizeGB: null,
+      includeUnknownSize: true,
+      subtitleMode: 'all',
+      subtitleLangs: [],
+      includeUnknownSubtitleLang: true,
+    };
+
+    const inputs: FleetStreamsInput[] = [
+      {
+        fleet: 'sa7',
+        streams: [{ title: 'Pack file 1', infoHash: 'ABCDEF1234567890', fileIdx: 1 }],
+      },
+      {
+        fleet: 'vega',
+        streams: [
+          {
+            title: 'Pack file 2',
+            url: 'magnet:?xt=urn:btih:abcdef1234567890&dn=Pack',
+            fileIdx: 2,
+          },
+        ],
+      },
+      {
+        fleet: 'nuvio',
+        streams: [{ title: 'Other torrent', url: 'magnet:?xt=urn:btih:9999999999999999' }],
+      },
+    ];
+
+    const merged = mergeAndFilterStreams(inputs, defaultFilters, 100);
+    expect(merged).toHaveLength(3);
   });
 
   it('keeps duplicate URLs from the highest-priority fleet (nuvio > vega > sa7)', () => {

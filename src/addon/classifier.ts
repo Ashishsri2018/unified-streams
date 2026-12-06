@@ -17,5 +17,6 @@ export {
   isExternalUrl,
   normalizeStreamKey,
   canonicalizeStreamKey,
+  extractMagnetInfoHash,
 } from '../core/urlClassifier.js';
 export type { StreamTextHint } from '../core/urlClassifier.js';
