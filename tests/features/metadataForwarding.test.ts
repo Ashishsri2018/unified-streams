@@ -195,6 +195,48 @@ describe('Metadata Forwarding between Gateway and Loopback Workers', () => {
     expect(meta?.imdbId).toBe('tt0409591');
   });
 
+  it('treats an empty Cinemeta payload as a miss and falls back to TMDB /find', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('cinemeta.test/meta/series/tt9999999.json')) {
+        return Promise.resolve({ ok: true, json: async () => ({}) });
+      }
+      if (url.includes('tmdb.test/3/find/tt9999999')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ movie_results: [], tv_results: [{ id: 424242 }] }),
+        });
+      }
+      if (url.includes('tmdb.test/3/tv/424242')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            name: 'Live Only Show',
+            first_air_date: '2024-01-01',
+            external_ids: { imdb_id: 'tt9999999' },
+          }),
+        });
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const resolver = new MetadataResolver('https://cinemeta.test', 'tmdb-key', undefined, {
+      tmdbUrl: 'https://tmdb.test/3',
+    });
+    const meta = await resolver.resolveImdb('series', 'tt9999999');
+
+    expect(meta).toMatchObject({
+      title: 'Live Only Show',
+      year: 2024,
+      type: 'series',
+      imdbId: 'tt9999999',
+      tmdbId: 424242,
+    });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'https://cinemeta.test/meta/series/tt9999999.json',
+    );
+  });
+
   it('forwards both IMDb and TMDB ids and shares the cache between them', async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes('cinemeta.test/meta/movie/tt1375666.json')) {
