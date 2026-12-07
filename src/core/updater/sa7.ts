@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { readTarGz } from '../tarball.js';
 
-const UPSTREAM_REPO = 'SA7ANI/cb-providers';
+export const SA7_UPSTREAM_REPO = 'SA7ANI/cb-providers';
 const PROVIDER_PATH = /^providers\/[A-Za-z0-9._-]+\.js$/;
 const MAX_MANIFEST_CHARS = 2_000_000;
 const MAX_PROVIDER_CHARS = 5_000_000;
@@ -27,6 +27,8 @@ export type FetchLike = (
 export interface Sa7UpdateOptions {
   dataDir: string;
   sha: string;
+  /** Upstream owner/repo; must match the repository the scheduler head-checks. */
+  source?: string;
   githubToken?: string;
   fetchImpl?: FetchLike;
   concurrency?: number;
@@ -166,12 +168,13 @@ async function fetchRawSource(
 async function fetchArchiveSource(
   fetchImpl: FetchLike,
   options: {
+    repo: string;
     sha: string;
     token?: string;
     timeoutMs: number;
   },
 ): Promise<Sa7SourceData> {
-  const url = `https://codeload.github.com/${UPSTREAM_REPO}/tar.gz/${options.sha}`;
+  const url = `https://codeload.github.com/${options.repo}/tar.gz/${options.sha}`;
   const archive = await fetchBuffer(fetchImpl, url, {
     token: options.token,
     timeoutMs: options.timeoutMs,
@@ -272,6 +275,7 @@ export async function updateSa7Providers(options: Sa7UpdateOptions): Promise<Sa7
   const token = options.githubToken;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
+  const repo = options.source ?? SA7_UPSTREAM_REPO;
   const fleetDir = path.join(options.dataDir, 'sa7');
   const root = path.join(fleetDir, 'cb-providers');
 
@@ -282,7 +286,7 @@ export async function updateSa7Providers(options: Sa7UpdateOptions): Promise<Sa7
 
   const staging = path.join(fleetDir, `.cb-providers.tmp-${process.pid}-${Date.now()}`);
   const backup = path.join(fleetDir, `.cb-providers.old-${process.pid}-${Date.now()}`);
-  const baseUrl = `https://raw.githubusercontent.com/${UPSTREAM_REPO}/${options.sha}`;
+  const baseUrl = `https://raw.githubusercontent.com/${repo}/${options.sha}`;
 
   await fs.mkdir(path.join(staging, 'providers'), { recursive: true });
 
@@ -298,6 +302,7 @@ export async function updateSa7Providers(options: Sa7UpdateOptions): Promise<Sa7
     } else {
       try {
         source = await fetchArchiveSource(fetchImpl, {
+          repo,
           sha: options.sha,
           token,
           timeoutMs: options.archiveTimeoutMs ?? DEFAULT_ARCHIVE_TIMEOUT_MS,

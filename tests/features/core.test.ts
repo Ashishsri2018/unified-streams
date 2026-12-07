@@ -79,6 +79,33 @@ describe('provider policy and concurrency', () => {
     expect(deriveFleetEnv(appEnv, 'vega', 7003).HTTP_TIMEOUT_MS).toBe('25000');
   });
 
+  it('forwards NUVIO_SOURCE and NUVIO_BRANCH to the nuvio worker', () => {
+    const appEnv = loadAppEnv({ NUVIO_SOURCE: 'eclipsia/nuvio-plugin', NUVIO_BRANCH: 'pages' });
+    const nuvioEnv = deriveFleetEnv(appEnv, 'nuvio', 7002);
+    expect(nuvioEnv.NUVIO_SOURCE).toBe('eclipsia/nuvio-plugin');
+    expect(nuvioEnv.NUVIO_BRANCH).toBe('pages');
+  });
+
+  it('omits NUVIO_BRANCH so the nuvio worker resolves the repo default branch', () => {
+    const appEnv = loadAppEnv({ NUVIO_BRANCH: '   ' });
+    expect(deriveFleetEnv(appEnv, 'nuvio', 7002).NUVIO_BRANCH).toBeUndefined();
+  });
+
+  it('forwards VEGA_SOURCE and VEGA_BRANCH to the vega worker', () => {
+    const appEnv = loadAppEnv({
+      VEGA_SOURCE: 'owner/vega',
+      VEGA_BRANCH: 'trunk',
+    });
+    const vegaEnv = deriveFleetEnv(appEnv, 'vega', 7003);
+    expect(vegaEnv.PROVIDER_SOURCE).toBe('owner/vega');
+    expect(vegaEnv.PROVIDER_BRANCH).toBe('trunk');
+  });
+
+  it('omits VEGA_BRANCH so the vega worker resolves the repo default branch', () => {
+    const appEnv = loadAppEnv({ VEGA_BRANCH: '' });
+    expect(deriveFleetEnv(appEnv, 'vega', 7003).PROVIDER_BRANCH).toBeUndefined();
+  });
+
   it('derives distinct role tokens from APP_SECRET', () => {
     const appEnv = loadAppEnv({ APP_SECRET: 'test_app_secret_value_1234567890' });
     expect(appEnv.ADMIN_TOKEN).toMatch(/^[0-9a-f]{64}$/);

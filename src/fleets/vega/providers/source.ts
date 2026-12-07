@@ -65,6 +65,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isSafeBranchName(value: string): boolean {
+  if (value.length === 0 || value.length > 200) return false;
+  return value.split("/").every(
+    (segment) =>
+      segment.length > 0 &&
+      segment !== "." &&
+      segment !== ".." &&
+      /^[A-Za-z0-9_.-]+$/.test(segment),
+  );
+}
+
 export class SourceClient {
   private readonly repo: string;
   private readonly branch: string;
@@ -77,6 +88,7 @@ export class SourceClient {
   private readonly apiBase: string;
   private readonly rawBase: string;
   private readonly codeloadBase: string;
+  private resolvedBranch: string | null = null;
 
   constructor(options: SourceClientOptions) {
     this.repo = options.repo;
@@ -103,7 +115,7 @@ export class SourceClient {
       "repos",
       encodePath(this.repo),
       "commits",
-      encodeURIComponent(this.branch),
+      encodeURIComponent(await this.getBranch()),
     );
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
@@ -138,7 +150,7 @@ export class SourceClient {
   }
 
   async fetchArchive(sha: string | null): Promise<Buffer> {
-    const ref = sha ?? this.branch;
+    const ref = sha ?? (await this.getBranch());
     const codeloadUrl = sha
       ? joinBase(this.codeloadBase, encodePath(this.repo), "tar.gz", encodeURIComponent(sha))
       : joinBase(
@@ -211,7 +223,8 @@ export class SourceClient {
         encodedPath,
       );
     } else {
-      const branchPath = this.branch
+      const branch = await this.getBranch();
+      const branchPath = branch
         .split("/")
         .filter((segment) => segment.length > 0)
         .map((segment) => encodeURIComponent(segment))
@@ -269,6 +282,62 @@ export class SourceClient {
     } catch {
       throw new Error(`Invalid JSON in ${filePath}`);
     }
+  }
+
+  private async getBranch(): Promise<string> {
+    if (this.branch) return this.branch;
+    if (this.resolvedBranch) return this.resolvedBranch;
+    const resolved = await this.resolveDefaultBranch();
+    this.resolvedBranch = resolved;
+    return resolved;
+  }
+
+  /**
+   * Resolves the repository's default branch once so a repo that renames it
+   * (or uses `master`) is followed without pinning PROVIDER_BRANCH.
+   */
+  private async resolveDefaultBranch(): Promise<string> {
+    const url = joinBase(this.apiBase, "repos", encodePath(this.repo));
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "vega-stremio-addon",
+    };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+
+    try {
+      const { response, body } = await this.request(url, { headers }, "github-repo");
+      if (response.ok) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(stripBom(body.toString("utf8")));
+        } catch {
+          parsed = null;
+        }
+        const branch = isRecord(parsed) && typeof parsed.default_branch === "string"
+          ? parsed.default_branch.trim()
+          : "";
+        if (branch && isSafeBranchName(branch)) {
+          this.logger.info("source_branch_resolved", { repo: this.repo, branch });
+          return branch;
+        }
+        this.logger.warn("source_branch_invalid", {
+          repo: this.repo,
+          status: response.status,
+        });
+      } else {
+        this.logger.warn("source_branch_failed", {
+          repo: this.repo,
+          status: response.status,
+        });
+      }
+    } catch (error) {
+      this.logger.warn("source_branch_failed", {
+        repo: this.repo,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    this.logger.warn("source_branch_fallback", { repo: this.repo, branch: "main" });
+    return "main";
   }
 
   private async request(

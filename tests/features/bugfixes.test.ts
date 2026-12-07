@@ -16,6 +16,8 @@ import { logger } from '../../src/core/logger.js';
 vi.mock('../../src/core/updater/fetchers.js', () => ({
   fetchGitHubHead: vi.fn(),
   fetchCodebergHead: vi.fn(),
+  fetchGitHubDefaultBranch: vi.fn(),
+  fetchCodebergDefaultBranch: vi.fn(),
 }));
 
 vi.mock('../../src/core/updater/sa7.js', () => ({
@@ -23,7 +25,11 @@ vi.mock('../../src/core/updater/sa7.js', () => ({
 }));
 
 import { UpdaterScheduler } from '../../src/core/updater/scheduler.js';
-import { fetchGitHubHead, fetchCodebergHead } from '../../src/core/updater/fetchers.js';
+import {
+  fetchGitHubHead,
+  fetchCodebergHead,
+  fetchGitHubDefaultBranch,
+} from '../../src/core/updater/fetchers.js';
 import { updateSa7Providers } from '../../src/core/updater/sa7.js';
 
 describe('review fixes', () => {
@@ -156,6 +162,9 @@ describe('review fixes', () => {
       minHours: 20,
       maxHours: 24,
       updateOnStart: true,
+      sa7Source: 'SA7ANI/cb-providers',
+      nuvioSource: 'eclipsia/nuvio-plugin',
+      vegaSource: 'Zenda-Cross/vega-providers',
     });
     scheduler.start();
 
@@ -175,6 +184,7 @@ describe('review fixes', () => {
   });
 
   it('enforces snapshot SHA verification after every fleet reload', async () => {
+    vi.mocked(fetchGitHubDefaultBranch).mockResolvedValue('main');
     vi.mocked(fetchGitHubHead).mockResolvedValue({ sha });
     vi.mocked(fetchCodebergHead).mockResolvedValue({ sha });
     vi.mocked(updateSa7Providers).mockResolvedValue({
@@ -189,7 +199,10 @@ describe('review fixes', () => {
     } as unknown as WorkerClient;
     const scheduler = new UpdaterScheduler(
       { sa7: worker, nuvio: worker, vega: worker },
-      { dataDir: tmpDir, minHours: 20, maxHours: 24, updateOnStart: false },
+      { dataDir: tmpDir, minHours: 20, maxHours: 24, updateOnStart: false,
+        sa7Source: 'SA7ANI/cb-providers',
+        nuvioSource: 'eclipsia/nuvio-plugin',
+        vegaSource: 'Zenda-Cross/vega-providers' },
     );
 
     expect(await scheduler.checkFleet('nuvio')).toBe(false);

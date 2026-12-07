@@ -31,6 +31,9 @@ describe('in-process updater scheduler', () => {
       minHours: 20,
       maxHours: 24,
       updateOnStart: false,
+      sa7Source: 'SA7ANI/cb-providers',
+      nuvioSource: 'eclipsia/nuvio-plugin',
+      vegaSource: 'Zenda-Cross/vega-providers',
     });
 
     scheduler.start();

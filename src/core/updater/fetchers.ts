@@ -168,6 +168,102 @@ export async function fetchGitHubHead(
   }
 }
 
+function isSafeBranchName(value: string): boolean {
+  if (value.length === 0 || value.length > 200) return false;
+  return value.split('/').every((segment) =>
+    segment.length > 0 &&
+    segment !== '.' &&
+    segment !== '..' &&
+    /^[A-Za-z0-9_.-]+$/.test(segment),
+  );
+}
+
+export async function fetchGitHubDefaultBranch(
+  repo: string,
+  token?: string,
+  timeoutMs = 10000,
+): Promise<string | null> {
+  const url = `https://api.github.com/repos/${repo}`;
+  const headers: Record<string, string> = {
+    'accept': 'application/vnd.github.v3+json',
+    'user-agent': 'unified-streams-updater',
+  };
+  if (token) headers['authorization'] = `Bearer ${token}`;
+
+  const res = await fetchHeadWithRetry(
+    url,
+    headers,
+    timeoutMs,
+    { repo, endpoint: 'github.repo' },
+    { failureLevel: 'debug' },
+  );
+  if (!res?.ok) return null;
+
+  try {
+    const json = (await res.json()) as { default_branch?: string };
+    const branch = typeof json.default_branch === 'string' ? json.default_branch.trim() : '';
+    if (!branch || !isSafeBranchName(branch)) {
+      logger.warn('updater.branch.invalid', {
+        repo,
+        endpoint: 'github.repo',
+        status: res.status,
+      });
+      return null;
+    }
+    return branch;
+  } catch (err) {
+    logger.warn('updater.branch.failed', {
+      repo,
+      endpoint: 'github.repo',
+      status: res.status,
+      error: errorMessage(err),
+    });
+    return null;
+  }
+}
+
+export async function fetchCodebergDefaultBranch(
+  repo: string,
+  timeoutMs = 10000,
+): Promise<string | null> {
+  const url = `https://codeberg.org/api/v1/repos/${repo}`;
+  const headers: Record<string, string> = {
+    'accept': 'application/json',
+    'user-agent': 'unified-streams-updater',
+  };
+
+  const res = await fetchHeadWithRetry(
+    url,
+    headers,
+    timeoutMs,
+    { repo, endpoint: 'codeberg.repo' },
+    { failureLevel: 'debug' },
+  );
+  if (!res?.ok) return null;
+
+  try {
+    const json = (await res.json()) as { default_branch?: string };
+    const branch = typeof json.default_branch === 'string' ? json.default_branch.trim() : '';
+    if (!branch || !isSafeBranchName(branch)) {
+      logger.warn('updater.branch.invalid', {
+        repo,
+        endpoint: 'codeberg.repo',
+        status: res.status,
+      });
+      return null;
+    }
+    return branch;
+  } catch (err) {
+    logger.warn('updater.branch.failed', {
+      repo,
+      endpoint: 'codeberg.repo',
+      status: res.status,
+      error: errorMessage(err),
+    });
+    return null;
+  }
+}
+
 export async function fetchCodebergHead(
   repo: string,
   branch = 'main',

@@ -1,5 +1,10 @@
 import { UpdaterStateStore } from './state.js';
-import { fetchGitHubHead, fetchCodebergHead } from './fetchers.js';
+import {
+  fetchGitHubHead,
+  fetchCodebergHead,
+  fetchGitHubDefaultBranch,
+  fetchCodebergDefaultBranch,
+} from './fetchers.js';
 import { updateSa7Providers } from './sa7.js';
 import { WorkerClient } from '../workerClient.js';
 import { WorkerSnapshot } from '../telemetry.js';
@@ -19,6 +24,16 @@ export interface SchedulerOptions {
   maxHours: number;
   githubToken?: string;
   updateOnStart: boolean;
+  /** SA7 upstream owner/repo used for head checks and the raw/archive downloads. */
+  sa7Source: string;
+  /** Nuvio upstream owner/repo; must match the worker's NUVIO_SOURCE. */
+  nuvioSource: string;
+  /** Vega upstream owner/repo; must match the worker's PROVIDER_SOURCE. */
+  vegaSource: string;
+  /** Explicit branches; when unset each repo's default branch is resolved. */
+  sa7Branch?: string | null;
+  nuvioBranch?: string | null;
+  vegaBranch?: string | null;
 }
 
 export class UpdaterScheduler {
@@ -28,6 +43,7 @@ export class UpdaterScheduler {
   private readonly timers = new Map<Fleet, NodeJS.Timeout>();
   private readonly refreshing = new Set<Fleet>();
   private readonly retryCounts = new Map<Fleet, number>();
+  private readonly resolvedBranches = new Map<Fleet, string>();
 
   constructor(
     workers: Record<'sa7' | 'nuvio' | 'vega', WorkerClient>,
@@ -154,19 +170,27 @@ export class UpdaterScheduler {
       const cached = { etag: current.etag, sha: current.sha };
       let remoteHead: { sha: string; etag?: string } | null = null;
       if (fleet === 'sa7') {
+        const branch = await this.resolveBranch('sa7');
         remoteHead = await fetchGitHubHead(
-          'SA7ANI/cb-providers',
-          'main',
+          this.options.sa7Source,
+          branch,
           this.options.githubToken,
           undefined,
           cached,
         );
       } else if (fleet === 'nuvio') {
-        remoteHead = await fetchCodebergHead('eclipsia/nuvio-plugin', 'main', undefined, cached);
+        const branch = await this.resolveBranch('nuvio');
+        remoteHead = await fetchCodebergHead(
+          this.options.nuvioSource,
+          branch,
+          undefined,
+          cached,
+        );
       } else {
+        const branch = await this.resolveBranch('vega');
         remoteHead = await fetchGitHubHead(
-          'Zenda-Cross/vega-providers',
-          'main',
+          this.options.vegaSource,
+          branch,
           this.options.githubToken,
           undefined,
           cached,
@@ -212,6 +236,42 @@ export class UpdaterScheduler {
     }
   }
 
+  private repoFor(fleet: Fleet): string {
+    if (fleet === 'sa7') return this.options.sa7Source;
+    if (fleet === 'nuvio') return this.options.nuvioSource;
+    return this.options.vegaSource;
+  }
+
+  private configuredBranchFor(fleet: Fleet): string | undefined {
+    const configured =
+      fleet === 'sa7'
+        ? this.options.sa7Branch
+        : fleet === 'nuvio'
+          ? this.options.nuvioBranch
+          : this.options.vegaBranch;
+    const trimmed = configured?.trim();
+    return trimmed ? trimmed : undefined;
+  }
+
+  private async resolveBranch(fleet: Fleet): Promise<string> {
+    const configured = this.configuredBranchFor(fleet);
+    if (configured) return configured;
+    const cached = this.resolvedBranches.get(fleet);
+    if (cached) return cached;
+
+    const repo = this.repoFor(fleet);
+    const resolved =
+      fleet === 'nuvio'
+        ? await fetchCodebergDefaultBranch(repo)
+        : await fetchGitHubDefaultBranch(repo, this.options.githubToken);
+    if (!resolved) {
+      logger.warn('updater.branch.fallback', { fleet, repo, branch: 'main' });
+    }
+    const branch = resolved ?? 'main';
+    this.resolvedBranches.set(fleet, branch);
+    return branch;
+  }
+
   private async installUpdate(
     fleet: 'sa7' | 'nuvio' | 'vega',
     sha: string,
@@ -220,6 +280,7 @@ export class UpdaterScheduler {
       const result = await updateSa7Providers({
         dataDir: this.options.dataDir,
         sha,
+        source: this.options.sa7Source,
         githubToken: this.options.githubToken,
       });
       logger.info('updater.download.completed', {

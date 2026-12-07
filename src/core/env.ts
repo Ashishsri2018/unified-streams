@@ -103,6 +103,46 @@ export const EnvSchema = z.object({
   GRAMCINEMA_TOKEN: z.string().optional(),
   KARTOONS_TOKEN: z.string().optional(),
   GITHUB_TOKEN: z.string().optional(),
+  NUVIO_SOURCE: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, 'must be owner/repo')
+    .optional(),
+  // Empty string means "resolve the repo's default branch automatically".
+  NUVIO_BRANCH: z.preprocess(
+    (val) => {
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed === '' ? undefined : trimmed;
+    },
+    z.string().min(1).optional(),
+  ),
+  SA7_SOURCE: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, 'must be owner/repo')
+    .optional(),
+  SA7_BRANCH: z.preprocess(
+    (val) => {
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed === '' ? undefined : trimmed;
+    },
+    z.string().min(1).optional(),
+  ),
+  VEGA_SOURCE: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, 'must be owner/repo')
+    .optional(),
+  VEGA_BRANCH: z.preprocess(
+    (val) => {
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed === '' ? undefined : trimmed;
+    },
+    z.string().min(1).optional(),
+  ),
   CLOUDFLARE_WORKER_URL: OptionalHttpsOrigin,
   CLOUDFLARE_TOKEN: z.string().optional(),
   MANIFEST_PROXY_SECRET: z.string().optional(),
@@ -362,6 +402,9 @@ export function deriveFleetEnv(
     const srcBundled = path.resolve(process.cwd(), 'src/fleets/nuvio/snapshot');
     outEnv.NUVIO_BUNDLED_DIR = fs.existsSync(distBundled) ? distBundled : srcBundled;
     outEnv.NUVIO_CACHE_DIR = fleetDataDir;
+    // Omitted NUVIO_BRANCH lets the worker resolve the repo's default branch.
+    if (env.NUVIO_SOURCE) outEnv.NUVIO_SOURCE = env.NUVIO_SOURCE;
+    if (env.NUVIO_BRANCH) outEnv.NUVIO_BRANCH = env.NUVIO_BRANCH;
     outEnv.SCRAPER_CONCURRENCY = String(env.SCRAPER_CONCURRENCY);
     outEnv.SCRAPER_TIMEOUT_MS = String(workerDeadlineMs);
     outEnv.HTTP_TIMEOUT_MS = String(env.HTTP_TIMEOUT_MS);
@@ -406,6 +449,9 @@ export function deriveFleetEnv(
     outEnv.SEARCH_TIMEOUT_MS = String(Math.min(env.SEARCH_TIMEOUT_MS, workerDeadlineMs));
     outEnv.META_TIMEOUT_MS = String(Math.min(15000, workerDeadlineMs));
     outEnv.STREAM_TIMEOUT_MS = String(Math.min(20000, workerDeadlineMs));
+    // Omitted PROVIDER_BRANCH lets the worker resolve the repo's default branch.
+    if (env.VEGA_SOURCE) outEnv.PROVIDER_SOURCE = env.VEGA_SOURCE;
+    if (env.VEGA_BRANCH) outEnv.PROVIDER_BRANCH = env.VEGA_BRANCH;
     // Slow residential-proxy hops need more than the Vega default (15s);
     // forward the gateway value like the Nuvio worker so operators can tune it.
     outEnv.HTTP_TIMEOUT_MS = String(env.HTTP_TIMEOUT_MS);

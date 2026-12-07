@@ -129,6 +129,7 @@ export class CodebergClient {
   private readonly archiveTimeoutMs: number;
   private readonly apiBase: string;
   private readonly webBase: string;
+  private resolvedBranch: string | null = null;
 
   constructor(options: CodebergClientOptions) {
     this.source = options.source;
@@ -143,12 +144,13 @@ export class CodebergClient {
   }
 
   async resolveHead(): Promise<string> {
+    const branch = await this.getBranch();
     const branchUrl = joinBase(
       this.apiBase,
       "repos",
       encodePath(this.source),
       "branches",
-      encodeURIComponent(this.branch),
+      encodeURIComponent(branch),
     );
     try {
       const { response, body } = await this.requestWithRetry(branchUrl, "head");
@@ -177,7 +179,7 @@ export class CodebergClient {
       "repos",
       encodePath(this.source),
       "commits",
-    )}?sha=${encodeURIComponent(this.branch)}&limit=1`;
+    )}?sha=${encodeURIComponent(branch)}&limit=1`;
     const { response, body } = await this.requestWithRetry(commitsUrl, "head");
     if (!response.ok) {
       throw new CodebergHttpError(
@@ -203,6 +205,7 @@ export class CodebergClient {
   }
 
   async fetchArchive(sha: string | null): Promise<Buffer> {
+    const branch = sha ? null : await this.getBranch();
     const url = sha
       ? joinBase(
           this.apiBase,
@@ -215,7 +218,7 @@ export class CodebergClient {
           this.webBase,
           encodePath(this.source),
           "archive",
-          `${encodePath(this.branch)}.tar.gz`,
+          `${encodePath(branch ?? "")}.tar.gz`,
         );
     const { response, body } = await this.requestWithRetry(url, "archive", {
       timeoutMs: this.archiveTimeoutMs,
@@ -247,7 +250,8 @@ export class CodebergClient {
         encodedPath,
       );
     } else {
-      const branchPath = this.branch
+      const branch = await this.getBranch();
+      const branchPath = branch
         .split("/")
         .filter((segment) => segment.length > 0)
         .map((segment) => encodeURIComponent(segment))
@@ -283,6 +287,60 @@ export class CodebergClient {
     } catch {
       throw new Error(`Invalid JSON in ${filePath}`);
     }
+  }
+
+  private async getBranch(): Promise<string> {
+    if (this.branch) return this.branch;
+    if (this.resolvedBranch) return this.resolvedBranch;
+    const resolved = await this.resolveDefaultBranch();
+    this.resolvedBranch = resolved;
+    return resolved;
+  }
+
+  /**
+   * Resolves the repository's default branch once so a repo that switches its
+   * default (e.g. eclipsia/nuvio-plugin now defaults to `pages`) is followed
+   * without pinning NUVIO_BRANCH.
+   */
+  private async resolveDefaultBranch(): Promise<string> {
+    const url = joinBase(this.apiBase, "repos", encodePath(this.source));
+    try {
+      const { response, body } = await this.requestWithRetry(url, "repo");
+      if (response.ok) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(stripBom(body.toString("utf8")));
+        } catch {
+          parsed = null;
+        }
+        const branch = isRecord(parsed) && typeof parsed.default_branch === "string"
+          ? parsed.default_branch.trim()
+          : "";
+        if (branch && isSafePath(branch)) {
+          this.logger.info("codeberg_branch_resolved", {
+            source: this.source,
+            branch,
+          });
+          return branch;
+        }
+        this.logger.warn("codeberg_branch_invalid", {
+          source: this.source,
+          status: response.status,
+        });
+      } else {
+        this.logger.warn("codeberg_branch_failed", {
+          source: this.source,
+          status: response.status,
+        });
+      }
+    } catch (error) {
+      this.logger.warn("codeberg_branch_failed", {
+        source: this.source,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    this.logger.warn("codeberg_branch_fallback", { source: this.source, branch: "main" });
+    return "main";
   }
 
   private async requestWithRetry(

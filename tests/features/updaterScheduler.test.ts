@@ -5,6 +5,8 @@ import path from 'node:path';
 vi.mock('../../src/core/updater/fetchers.js', () => ({
   fetchGitHubHead: vi.fn(),
   fetchCodebergHead: vi.fn(),
+  fetchGitHubDefaultBranch: vi.fn(),
+  fetchCodebergDefaultBranch: vi.fn(),
 }));
 
 vi.mock('../../src/core/updater/sa7.js', () => ({
@@ -12,13 +14,21 @@ vi.mock('../../src/core/updater/sa7.js', () => ({
 }));
 
 import { UpdaterScheduler } from '../../src/core/updater/scheduler.js';
-import { fetchGitHubHead, fetchCodebergHead } from '../../src/core/updater/fetchers.js';
+import {
+  fetchGitHubHead,
+  fetchCodebergHead,
+  fetchCodebergDefaultBranch,
+  fetchGitHubDefaultBranch,
+} from '../../src/core/updater/fetchers.js';
 import { updateSa7Providers } from '../../src/core/updater/sa7.js';
 import { WorkerClient } from '../../src/core/workerClient.js';
 
 describe('updater scheduler fleet updates', () => {
   const tmpDir = path.join(process.cwd(), '.data-test-updater-scheduler');
   const sha = 'c'.repeat(40);
+  const SA7_SOURCE = 'SA7ANI/cb-providers';
+  const NUVIO_SOURCE = 'eclipsia/nuvio-plugin';
+  const VEGA_SOURCE = 'Zenda-Cross/vega-providers';
 
   function makeWorkers(reloadResult: boolean, health = vi.fn().mockResolvedValue({ ok: true })) {
     const reload = vi.fn().mockResolvedValue(reloadResult);
@@ -54,6 +64,9 @@ describe('updater scheduler fleet updates', () => {
       dataDir: tmpDir,
       minHours: 20,
       maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
       updateOnStart: false,
     });
 
@@ -61,6 +74,7 @@ describe('updater scheduler fleet updates', () => {
     expect(updateSa7Providers).toHaveBeenCalledWith({
       dataDir: tmpDir,
       sha,
+      source: SA7_SOURCE,
       githubToken: undefined,
     });
     expect(reload).toHaveBeenCalledTimes(1);
@@ -98,6 +112,9 @@ describe('updater scheduler fleet updates', () => {
       dataDir: tmpDir,
       minHours: 20,
       maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
       updateOnStart: false,
     });
 
@@ -128,6 +145,9 @@ describe('updater scheduler fleet updates', () => {
       dataDir: tmpDir,
       minHours: 20,
       maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
       updateOnStart: false,
     });
 
@@ -157,6 +177,9 @@ describe('updater scheduler fleet updates', () => {
       dataDir: tmpDir,
       minHours: 20,
       maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
       updateOnStart: false,
     });
 
@@ -165,6 +188,105 @@ describe('updater scheduler fleet updates', () => {
     const status = scheduler.getStatus('vega');
     expect(status.sha).toBeNull();
     expect(status.lastError).toContain('still reports snapshot');
+
+    scheduler.stop();
+  });
+
+  it('resolves the repository default branch for nuvio head checks', async () => {
+    vi.mocked(fetchCodebergDefaultBranch).mockResolvedValue('pages');
+    vi.mocked(fetchCodebergHead).mockResolvedValue({ sha });
+
+    const { workers } = makeWorkers(true);
+    const scheduler = new UpdaterScheduler(workers, {
+      dataDir: tmpDir,
+      minHours: 20,
+      maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
+      updateOnStart: false,
+    });
+
+    expect(await scheduler.checkFleet('nuvio')).toBe(true);
+    expect(fetchCodebergDefaultBranch).toHaveBeenCalledWith(NUVIO_SOURCE);
+    expect(fetchCodebergHead).toHaveBeenCalledWith(NUVIO_SOURCE, 'pages', undefined, {
+      etag: null,
+      sha: null,
+    });
+
+    // The resolved default branch is cached for later checks.
+    await scheduler.checkFleet('nuvio');
+    expect(fetchCodebergDefaultBranch).toHaveBeenCalledTimes(1);
+
+    scheduler.stop();
+  });
+
+  it('resolves default branches for SA7 and Vega head checks', async () => {
+    vi.mocked(fetchGitHubDefaultBranch).mockResolvedValue('trunk');
+    vi.mocked(fetchGitHubHead).mockResolvedValue({ sha });
+    vi.mocked(updateSa7Providers).mockResolvedValue({
+      changed: true,
+      sha,
+      providerCount: 2,
+      root: path.join(tmpDir, 'sa7', 'cb-providers'),
+    });
+
+    const { workers } = makeWorkers(true);
+    const scheduler = new UpdaterScheduler(workers, {
+      dataDir: tmpDir,
+      minHours: 20,
+      maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
+      updateOnStart: false,
+    });
+
+    expect(await scheduler.checkFleet('sa7')).toBe(true);
+    expect(fetchGitHubDefaultBranch).toHaveBeenCalledWith(SA7_SOURCE, undefined);
+    expect(fetchGitHubHead).toHaveBeenCalledWith(
+      SA7_SOURCE,
+      'trunk',
+      undefined,
+      undefined,
+      { etag: null, sha: null },
+    );
+
+    vi.mocked(fetchGitHubDefaultBranch).mockClear();
+    expect(await scheduler.checkFleet('vega')).toBe(true);
+    expect(fetchGitHubDefaultBranch).toHaveBeenCalledWith(VEGA_SOURCE, undefined);
+    expect(fetchGitHubHead).toHaveBeenLastCalledWith(
+      VEGA_SOURCE,
+      'trunk',
+      undefined,
+      undefined,
+      { etag: null, sha: null },
+    );
+
+    scheduler.stop();
+  });
+
+  it('uses an explicit NUVIO_BRANCH without resolving the default branch', async () => {
+    vi.mocked(fetchCodebergHead).mockResolvedValue({ sha });
+
+    const { workers } = makeWorkers(true);
+    const scheduler = new UpdaterScheduler(workers, {
+      dataDir: tmpDir,
+      minHours: 20,
+      maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
+      nuvioBranch: 'main',
+      updateOnStart: false,
+    });
+
+    expect(await scheduler.checkFleet('nuvio')).toBe(true);
+    expect(fetchCodebergDefaultBranch).not.toHaveBeenCalled();
+    expect(fetchCodebergHead).toHaveBeenCalledWith(NUVIO_SOURCE, 'main', undefined, {
+      etag: null,
+      sha: null,
+    });
 
     scheduler.stop();
   });
@@ -187,6 +309,9 @@ describe('updater scheduler fleet updates', () => {
       dataDir: tmpDir,
       minHours: 20,
       maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
       updateOnStart: true,
     });
 
@@ -199,6 +324,7 @@ describe('updater scheduler fleet updates', () => {
     expect(updateSa7Providers).toHaveBeenCalledWith({
       dataDir: tmpDir,
       sha,
+      source: SA7_SOURCE,
       githubToken: undefined,
     });
 

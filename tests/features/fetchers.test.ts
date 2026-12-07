@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fetchCodebergHead, fetchGitHubHead } from '../../src/core/updater/fetchers.js';
+import { fetchCodebergDefaultBranch, fetchCodebergHead, fetchGitHubDefaultBranch, fetchGitHubHead } from '../../src/core/updater/fetchers.js';
 import { logger } from '../../src/core/logger.js';
 
 describe('updater fetchers', () => {
@@ -86,6 +86,84 @@ describe('updater fetchers', () => {
 
       const head = await fetchCodebergHead('eclipsia/nuvio-plugin', 'main');
       expect(head).toBeNull();
+    });
+  });
+
+  describe('fetchCodebergDefaultBranch', () => {
+    it('resolves the repository default branch', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+        expect(String(url)).toBe('https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin');
+        return new Response(JSON.stringify({ name: 'nuvio-plugin', default_branch: 'pages' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+
+      await expect(fetchCodebergDefaultBranch('eclipsia/nuvio-plugin')).resolves.toBe('pages');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns null when the repository metadata request fails', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        return new Response('not found', { status: 404 });
+      });
+
+      await expect(fetchCodebergDefaultBranch('eclipsia/missing')).resolves.toBeNull();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects an invalid default branch value', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        return new Response(JSON.stringify({ default_branch: '../evil' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+
+      await expect(fetchCodebergDefaultBranch('eclipsia/nuvio-plugin')).resolves.toBeNull();
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        'updater.branch.invalid',
+        expect.objectContaining({ repo: 'eclipsia/nuvio-plugin' }),
+      );
+    });
+  });
+
+  describe('fetchGitHubDefaultBranch', () => {
+    it('resolves the repository default branch', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+        expect(String(url)).toBe('https://api.github.com/repos/SA7ANI/cb-providers');
+        return new Response(JSON.stringify({ default_branch: 'master' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+
+      await expect(fetchGitHubDefaultBranch('SA7ANI/cb-providers')).resolves.toBe('master');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns null when the repository metadata request fails', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        return new Response('not found', { status: 404 });
+      });
+
+      await expect(fetchGitHubDefaultBranch('Zenda-Cross/missing')).resolves.toBeNull();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects an invalid default branch value', async () => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        return new Response(JSON.stringify({ default_branch: 'bad branch' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+
+      await expect(fetchGitHubDefaultBranch('Zenda-Cross/vega-providers')).resolves.toBeNull();
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        'updater.branch.invalid',
+        expect.objectContaining({ repo: 'Zenda-Cross/vega-providers' }),
+      );
     });
   });
 

@@ -31,6 +31,42 @@ function config(): AppConfig {
 }
 
 describe("Vega archive downloads", () => {
+  it("resolves the repository default branch when none is configured", async () => {
+    const sha = "abc1234def5678";
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://api.test/repos/owner/repo") {
+        return new Response(JSON.stringify({ default_branch: "master" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      expect(url).toBe("https://api.test/repos/owner/repo/commits/master");
+      return new Response(JSON.stringify({ sha }), {
+        status: 200,
+        headers: { "content-type": "application/json", etag: 'W/"vega-etag"' },
+      });
+    });
+    const client = new SourceClient({
+      repo: "owner/repo",
+      branch: "",
+      logger: logger(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      apiBaseUrl: "https://api.test",
+    });
+
+    await expect(client.resolveHead()).resolves.toEqual({
+      notModified: false,
+      sha,
+      etag: 'W/"vega-etag"',
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    // The resolved branch is cached after the first lookup.
+    await client.resolveHead();
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
   it("fetches a tarball from codeload in one request", async () => {
     const archive = await createTarGz({
       "vega-providers-abc/manifest.json": "[]",

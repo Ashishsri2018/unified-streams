@@ -104,7 +104,7 @@ const schema = z.object({
     .trim()
     .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/repo")
     .default("Zenda-Cross/vega-providers"),
-  PROVIDER_BRANCH: z.string().trim().min(1).default("main"),
+  PROVIDER_BRANCH: z.string().trim().default(""),
   PROVIDER_SHA: z
     .string()
     .trim()

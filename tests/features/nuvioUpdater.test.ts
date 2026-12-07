@@ -63,6 +63,64 @@ describe("Codeberg head resolution", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it("resolves the repository default branch when none is configured", async () => {
+    const sha = "edab4fb64216e12228d94cbd5da629f9f4acb42134e6d623054da90d1b01ae86";
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin") {
+        return new Response(JSON.stringify({ default_branch: "pages" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      expect(url).toBe(
+        "https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin/branches/pages",
+      );
+      return new Response(JSON.stringify({ name: "pages", commit: { id: sha } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const client = new CodebergClient({
+      source: "eclipsia/nuvio-plugin",
+      branch: "",
+      logger: logger(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(client.resolveHead()).resolves.toBe(sha);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    // The resolved branch is cached after the first lookup.
+    await client.resolveHead();
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("falls back to main when the default branch cannot be resolved", async () => {
+    const sha = "a63b59bf7ddd1fe9f6d8d53f76ed587bbebe0a51a56aca6facde5c01ed353096";
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin") {
+        return new Response("forbidden", { status: 403 });
+      }
+      expect(url).toBe(
+        "https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin/branches/main",
+      );
+      return new Response(JSON.stringify({ name: "main", commit: { id: sha } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const client = new CodebergClient({
+      source: "eclipsia/nuvio-plugin",
+      branch: "",
+      logger: logger(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(client.resolveHead()).resolves.toBe(sha);
+  });
+
   it("falls back to the commits endpoint when the branch endpoint is unavailable", async () => {
     const sha = "a63b59bf7ddd1fe9f6d8d53f76ed587bbebe0a51a56aca6facde5c01ed353096";
     const fetchImpl = vi.fn(async (input: string | URL | Request) => {

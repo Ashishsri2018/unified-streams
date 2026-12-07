@@ -191,6 +191,12 @@ async function main(): Promise<void> {
     maxHours: env.UPDATE_INTERVAL_MAX_HOURS,
     githubToken: env.GITHUB_TOKEN,
     updateOnStart: env.UPDATE_ON_START,
+    nuvioSource: env.NUVIO_SOURCE ?? 'eclipsia/nuvio-plugin',
+    nuvioBranch: env.NUVIO_BRANCH ?? null,
+    sa7Source: env.SA7_SOURCE ?? 'SA7ANI/cb-providers',
+    sa7Branch: env.SA7_BRANCH ?? null,
+    vegaSource: env.VEGA_SOURCE ?? 'Zenda-Cross/vega-providers',
+    vegaBranch: env.VEGA_BRANCH ?? null,
   });
 
   const overridesStore = createProviderOverridesStore({

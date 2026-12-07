@@ -51,7 +51,7 @@ const schema = z.object({
     .trim()
     .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/repo")
     .default("eclipsia/nuvio-plugin"),
-  NUVIO_BRANCH: z.string().trim().min(1).default("main"),
+  NUVIO_BRANCH: z.string().trim().default(""),
   NUVIO_SHA: z
     .string()
     .trim()
