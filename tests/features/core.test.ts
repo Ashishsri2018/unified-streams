@@ -144,6 +144,27 @@ describe('provider policy and concurrency', () => {
     expect(parsed2.kv.febboxCookie).toBe('ui=raw_jwt_cookie_token_456');
   });
 
+  it('derives nuvio env with pynvix uiToken from FEBBOX_UI_COOKIE', () => {
+    const appEnv = loadAppEnv({
+      FEBBOX_UI_COOKIE: 'ui=test_jwt_cookie_token_123',
+      SCRAPER_SETTINGS_JSON: JSON.stringify({
+        pynvix: { apiBase: 'https://proxy.example/api/media' },
+      }),
+    });
+    const nuvioEnv = deriveFleetEnv(appEnv, 'nuvio', 7002);
+    expect(nuvioEnv.SCRAPER_SETTINGS_JSON).toBeDefined();
+    const parsed = JSON.parse(nuvioEnv.SCRAPER_SETTINGS_JSON);
+    expect(parsed.pynvix.uiToken).toBe('ui=test_jwt_cookie_token_123');
+    expect(parsed.pynvix.apiBase).toBe('https://proxy.example/api/media');
+
+    const appEnv2 = loadAppEnv({
+      FEBBOX_UI_COOKIE: 'raw_jwt_cookie_token_456',
+    });
+    const nuvioEnv2 = deriveFleetEnv(appEnv2, 'nuvio', 7002);
+    const parsed2 = JSON.parse(nuvioEnv2.SCRAPER_SETTINGS_JSON);
+    expect(parsed2.pynvix.uiToken).toBe('ui=raw_jwt_cookie_token_456');
+  });
+
   it('derives vega env with kartoons session from KARTOONS_TOKEN', () => {
     const appEnv = loadAppEnv({
       KARTOONS_TOKEN: 'test_kartoons_jwt_token_123',
@@ -179,10 +200,17 @@ describe('provider policy and concurrency', () => {
             kartoons_device_session: { token: 'legacy', deviceId: 'd1' },
           },
         },
-        nuvio: { fjoral: { cinemaTvToken: 'legacy_provider' } },
+        nuvio: {
+          fjoral: { cinemaTvToken: 'legacy_provider' },
+          pynvix: {
+            uiToken: 'legacy_ui_provider',
+            uiTokens: 'legacy_ui_provider_2',
+          },
+        },
       }),
       SCRAPER_SETTINGS_JSON: JSON.stringify({
         fjoral: { cinemaTvToken: 'legacy_scraper', enable720p: false },
+        pynvix: { uiToken: 'legacy_ui_scraper', uiTokens: 'legacy_ui_scraper_2' },
       }),
     });
 
@@ -195,6 +223,8 @@ describe('provider policy and concurrency', () => {
     const nuvio = JSON.parse(nuvioEnv.SCRAPER_SETTINGS_JSON);
     expect(nuvio.fjoral.cinemaTvToken).toBeUndefined();
     expect(nuvio.fjoral.enable720p).toBe(false);
+    expect(nuvio.pynvix.uiToken).toBeUndefined();
+    expect(nuvio.pynvix.uiTokens).toBeUndefined();
   });
 
   it('derives nuvio env with cinemaTvToken from GRAMCINEMA_TOKEN', () => {

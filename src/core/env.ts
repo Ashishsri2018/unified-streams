@@ -247,12 +247,23 @@ export function resolveGramCinemaToken(env: Pick<AppEnv, 'GRAMCINEMA_TOKEN'>): s
   return normalizeGramCinemaToken(env.GRAMCINEMA_TOKEN);
 }
 
+export function normalizeFebBoxUiCookie(raw: string | undefined): string {
+  const cookie = (raw ?? '').trim();
+  if (!cookie || cookie.startsWith('ui=')) return cookie;
+  return `ui=${cookie}`;
+}
+
 function stripLegacyScraperCredentials(
   settings: Record<string, Record<string, unknown>>,
 ): void {
   const fjoral = settings.fjoral;
   if (fjoral && typeof fjoral === 'object' && !Array.isArray(fjoral)) {
     delete (fjoral as Record<string, unknown>).cinemaTvToken;
+  }
+  const pynvix = settings.pynvix;
+  if (pynvix && typeof pynvix === 'object' && !Array.isArray(pynvix)) {
+    delete (pynvix as Record<string, unknown>).uiToken;
+    delete (pynvix as Record<string, unknown>).uiTokens;
   }
 }
 
@@ -364,6 +375,16 @@ export function deriveFleetEnv(
       };
     }
     stripLegacyScraperCredentials(scraperSettings);
+    const febboxUiCookie = normalizeFebBoxUiCookie(env.FEBBOX_UI_COOKIE);
+    if (febboxUiCookie) {
+      const existingPynvix = scraperSettings.pynvix;
+      scraperSettings.pynvix = {
+        ...(existingPynvix && typeof existingPynvix === 'object' && !Array.isArray(existingPynvix)
+          ? existingPynvix
+          : {}),
+        uiToken: febboxUiCookie,
+      };
+    }
     const gramCinemaToken = resolveGramCinemaToken(env);
     if (gramCinemaToken) {
       const existingFjoral = scraperSettings.fjoral;
@@ -404,11 +425,9 @@ export function deriveFleetEnv(
     ) {
       delete (legacyKartoonsSession as Record<string, unknown>).token;
     }
-    if (env.FEBBOX_UI_COOKIE) {
-      const cookie = env.FEBBOX_UI_COOKIE.trim();
-      if (cookie) {
-        vegaSettings.kv.febboxCookie = cookie.startsWith('ui=') ? cookie : `ui=${cookie}`;
-      }
+    const febboxUiCookie = normalizeFebBoxUiCookie(env.FEBBOX_UI_COOKIE);
+    if (febboxUiCookie) {
+      vegaSettings.kv.febboxCookie = febboxUiCookie;
     }
     if (env.KARTOONS_TOKEN) {
       let rawToken = env.KARTOONS_TOKEN.trim();
