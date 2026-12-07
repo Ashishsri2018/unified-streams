@@ -7,6 +7,23 @@ export interface ProvidersPageOptions {
   scriptNonce: string;
 }
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      default:
+        return '&#39;';
+    }
+  });
+}
+
 export function getProvidersCss(): string {
   return `${UI_CSS}
 .brand { display: flex; gap: 14px; align-items: center; }
@@ -106,22 +123,22 @@ export function renderProvidersPage(options: ProvidersPageOptions): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#101114" />
-<title>${options.addonName} - Working providers</title>
-<style nonce="${options.scriptNonce}">${css}</style>
+<title>${escapeHtml(options.addonName)} - Working providers</title>
+<style nonce="${escapeHtml(options.scriptNonce)}">${css}</style>
 </head>
 <body>
 <main>
   <header>
     <div class="brand">
-      <img class="logo" src="${options.logoUrl}" alt="${options.addonName} Logo" />
+      <img class="logo" src="${escapeHtml(options.logoUrl)}" alt="${escapeHtml(options.addonName)} Logo" />
       <div>
         <h1>Working providers</h1>
         <p class="subtitle">Providers that returned at least one stream since the addon started.</p>
       </div>
     </div>
     <div class="actions">
-      <a class="button" href="${options.configureUrl}#sources">Open source catalog</a>
-      <a class="button" href="${options.configureUrl}">Configure</a>
+      <a class="button" href="${escapeHtml(options.configureUrl)}#sources">Open source catalog</a>
+      <a class="button" href="${escapeHtml(options.configureUrl)}">Configure</a>
       <button type="button" id="providers-refresh">Refresh</button>
     </div>
   </header>
@@ -136,7 +153,7 @@ export function renderProvidersPage(options: ProvidersPageOptions): string {
 
   <p class="footer">JSON: <a href="/health">/health</a> · This page refreshes every 15 seconds.</p>
 </main>
-<script nonce="${options.scriptNonce}">${scripts}</script>
+<script nonce="${escapeHtml(options.scriptNonce)}">${scripts}</script>
 </body>
 </html>`;
 }

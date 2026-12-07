@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { writeFileAtomicSync } from './atomicFile.js';
 
 export const FLEETS = ['sa7', 'nuvio', 'vega'] as const;
 export type FleetName = (typeof FLEETS)[number];
@@ -83,7 +84,15 @@ export class ProviderOverridesStore {
   }
 
   get(): ProviderOverridesFile {
-    return this.state;
+    return {
+      version: this.state.version,
+      ...(this.state.updatedAt ? { updatedAt: this.state.updatedAt } : {}),
+      fleets: {
+        sa7: { ...this.state.fleets.sa7 },
+        nuvio: { ...this.state.fleets.nuvio },
+        vega: { ...this.state.fleets.vega },
+      },
+    };
   }
 
   getVersion(): number {
@@ -91,23 +100,28 @@ export class ProviderOverridesStore {
   }
 
   getFleet(fleet: FleetName): Record<string, boolean> {
-    return this.state.fleets[fleet] ?? {};
+    return { ...(this.state.fleets[fleet] ?? {}) };
   }
 
   load(): ProviderOverridesFile {
     if (!fs.existsSync(this.filePath)) {
       this.state = emptyProviderOverrides();
-      return this.state;
+      return this.get();
     }
     try {
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf-8')) as unknown;
       this.state = parseProviderOverrides(raw);
+      try {
+        fs.chmodSync(this.filePath, 0o600);
+      } catch {
+        // Best-effort permission tightening for pre-existing files.
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.onWarning?.(`provider overrides ignored: ${message}`);
       this.state = emptyProviderOverrides();
     }
-    return this.state;
+    return this.get();
   }
 
   setOverride(fleet: FleetName, id: string, enabled: boolean | null): ProviderOverridesFile {
@@ -143,13 +157,9 @@ export class ProviderOverridesStore {
   }
 
   private persist(next: ProviderOverridesFile): ProviderOverridesFile {
-    const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    const temp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, 'utf-8');
-    fs.renameSync(temp, this.filePath);
+    writeFileAtomicSync(this.filePath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
     this.state = next;
-    return next;
+    return this.get();
   }
 }
 

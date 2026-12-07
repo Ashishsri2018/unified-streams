@@ -12,6 +12,9 @@ import { normalizeVixsrcStream, stripVixsrcH } from "./kethraxFetch.js";
 
 const ON_SETTINGS_TIMEOUT_MS = 3000;
 
+const cryptoGlobal = globalThis as typeof globalThis & { CryptoJS?: typeof CryptoJS };
+cryptoGlobal.CryptoJS ??= CryptoJS;
+
 export interface ScraperNetworkContext {
   tracker: NetworkTracker;
   signal?: AbortSignal;
@@ -47,6 +50,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export const MAX_PROVIDER_RESPONSE_BYTES = 16 * 1024 * 1024;
+export const MAX_SAFE_RANGE_PROBE_BYTES = 1024 * 1024;
 const BINARY_PROVIDER_CONTENT_TYPE =
   /^(?:video|audio|image|font)\/|(?:octet-stream|zip|rar|7z|gzip|x-tar|pdf)/i;
 const TEXTUAL_PROVIDER_CONTENT_TYPE =
@@ -63,7 +67,44 @@ export class ProviderResponseLimitError extends Error {
 
 export interface ProviderResponseGuardOptions {
   maxBytes?: number;
+  rangeHeader?: string | null;
   onOverflow?: (error: ProviderResponseLimitError) => void;
+}
+
+function boundedRangeBytes(rangeHeader: string | null | undefined): number | null {
+  const match = /^bytes=(\d+)-(\d+)$/i.exec(String(rangeHeader || "").trim());
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
+  const bytes = end - start + 1;
+  return bytes > 0 && bytes <= MAX_SAFE_RANGE_PROBE_BYTES ? bytes : null;
+}
+
+function isSafeRangeProbe(response: Response, rangeHeader: string | null | undefined): boolean {
+  if (boundedRangeBytes(rangeHeader) == null) return false;
+  if (response.status !== 206) return false;
+  const rawLength = response.headers.get("content-length");
+  const contentLength = rawLength == null || rawLength === "" ? NaN : Number(rawLength);
+  return (
+    Number.isFinite(contentLength) &&
+    contentLength >= 0 &&
+    contentLength <= MAX_SAFE_RANGE_PROBE_BYTES
+  );
+}
+
+function requestHeader(
+  input: Parameters<typeof fetch>[0],
+  init: Parameters<typeof fetch>[1],
+  name: string,
+): string | null {
+  try {
+    if (init?.headers) return new Headers(init.headers).get(name);
+    if (input instanceof Request) return input.headers.get(name);
+  } catch {
+    // Ignore malformed header bags; the request itself will surface the error.
+  }
+  return null;
 }
 
 function safeUrlHost(rawUrl: string): string {
@@ -103,6 +144,7 @@ export function guardProviderResponse(
   const contentLength = rawLength == null || rawLength === "" ? NaN : Number(rawLength);
   const finalUrl = response.url || requestedUrl || "";
   const host = safeUrlHost(finalUrl);
+  const safeRangeProbe = isSafeRangeProbe(response, options.rangeHeader);
 
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     void response.body?.cancel().catch(() => undefined);
@@ -110,14 +152,14 @@ export function guardProviderResponse(
       `blocked oversized response (${contentLength} bytes, ${contentType || "unknown type"}) from ${host}`,
     );
   }
-  if (isBinaryContentType(contentType)) {
+  if (isBinaryContentType(contentType) && !safeRangeProbe) {
     void response.body?.cancel().catch(() => undefined);
     throw new ProviderResponseLimitError(`blocked binary response (${contentType}) from ${host}`);
   }
   const isMediaPath =
     MEDIA_OR_ARCHIVE_PATH.test(safeUrlPath(finalUrl)) ||
     MEDIA_OR_ARCHIVE_PATH.test(safeUrlPath(requestedUrl));
-  if (isMediaPath) {
+  if (isMediaPath && !safeRangeProbe) {
     void response.body?.cancel().catch(() => undefined);
     throw new ProviderResponseLimitError(`blocked media/archive response from ${host}`);
   }
@@ -205,6 +247,7 @@ export function createProviderFetch(
       }
       const response = await fetchImpl(rewritten, requestInit);
       const guarded = guardProviderResponse(response, url, {
+        rangeHeader: requestHeader(rewritten, init, "range"),
         onOverflow: (error) => {
           if (tracker) {
             tracker.record({

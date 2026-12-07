@@ -36,7 +36,7 @@ settings and download history safe when the app restarts, so leave it in place.
 ## Run it from source
 
 ```bash
-npm install
+npm ci
 npm run build
 DATA_DIR=./data npm start
 ```
@@ -99,7 +99,7 @@ After the app is running, you can also change most settings later from the
 ## For developers
 
 ```bash
-npm install
+npm ci
 npm run dev          # run with automatic reloads
 npm run test:feature # run the feature tests
 npm run lint
@@ -108,7 +108,6 @@ npm run typecheck
 
 - Architecture and internals: [architecture.md](architecture.md)
 - History, decisions, known issues: [memory.md](memory.md), [known-issues.md](known-issues.md)
-- Provider allocation mapping between deployments: [scratchpad.md](scratchpad.md)
 - All keys and settings: [SECRETS.md](SECRETS.md)
 - Default settings: `config/defaults.env`; per-deployment defaults:
   `config/instances/<profile>.env`

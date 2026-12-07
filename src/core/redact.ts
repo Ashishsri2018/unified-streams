@@ -60,40 +60,43 @@ export function redactObject<T>(obj: T, seen: WeakSet<object> = new WeakSet()): 
     return '[Circular]' as unknown as T;
   }
   seen.add(obj);
-
-  if (Array.isArray(obj)) {
-    return obj.map((item) => redactObject(item, seen)) as unknown as T;
-  }
-
-  const output: Record<string, unknown> = {};
-  const sensitiveKeys = new Set([
-    'password',
-    'token',
-    'secret',
-    'apikey',
-    'api_key',
-    'cookie',
-    'cookies',
-    'authorization',
-    'internal_token',
-    'github_token',
-    'tmdb_api_key',
-    // DRM metadata carries decryption keys; never let it reach logs.
-    'drm',
-    'clearkeys',
-    'keyid',
-  ]);
-
-  for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-    const lowerKey = key.toLowerCase();
-    if (sensitiveKeys.has(lowerKey)) {
-      output[key] = '[REDACTED]';
-    } else if (typeof value === 'string' && (lowerKey.includes('url') || lowerKey.includes('link'))) {
-      output[key] = sanitizeUrl(value);
-    } else {
-      output[key] = redactObject(value, seen);
+  try {
+    if (Array.isArray(obj)) {
+      return obj.map((item) => redactObject(item, seen)) as unknown as T;
     }
-  }
 
-  return output as T;
+    const output: Record<string, unknown> = {};
+    const sensitiveKeys = new Set([
+      'password',
+      'token',
+      'secret',
+      'apikey',
+      'api_key',
+      'cookie',
+      'cookies',
+      'authorization',
+      'internal_token',
+      'github_token',
+      'tmdb_api_key',
+      // DRM metadata carries decryption keys; never let it reach logs.
+      'drm',
+      'clearkeys',
+      'keyid',
+    ]);
+
+    for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+      const lowerKey = key.toLowerCase();
+      if (sensitiveKeys.has(lowerKey)) {
+        output[key] = '[REDACTED]';
+      } else if (typeof value === 'string' && (lowerKey.includes('url') || lowerKey.includes('link'))) {
+        output[key] = sanitizeUrl(value);
+      } else {
+        output[key] = redactObject(value, seen);
+      }
+    }
+
+    return output as T;
+  } finally {
+    seen.delete(obj);
+  }
 }

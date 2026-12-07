@@ -283,6 +283,17 @@ export function isLockedProvider(id: string, locked: readonly string[]): boolean
  * Workers evaluate: locked -> admin override -> disabled (profile + duplicate).
  * Keep this in one place so all three fleets agree.
  */
+const disabledCache = new WeakMap<ProviderPolicyPayload, Set<string>>();
+
+function disabledSet(payload: ProviderPolicyPayload): Set<string> {
+  let set = disabledCache.get(payload);
+  if (!set) {
+    set = new Set(payload.disabled.map(normalizeId));
+    disabledCache.set(payload, set);
+  }
+  return set;
+}
+
 export function isProviderEnabledByPolicy(
   id: string,
   payload: ProviderPolicyPayload,
@@ -295,6 +306,6 @@ export function isProviderEnabledByPolicy(
   if (Object.prototype.hasOwnProperty.call(payload.overrides, '*')) {
     return payload.overrides['*'] === true;
   }
-  const disabled = new Set(payload.disabled.map(normalizeId));
+  const disabled = disabledSet(payload);
   return !disabled.has('*') && !disabled.has(key);
 }

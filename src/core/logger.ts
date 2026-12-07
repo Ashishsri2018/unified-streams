@@ -99,14 +99,15 @@ export class Logger {
     });
   }
 
-  configure(options: Partial<LoggerOptions>, sinks: LogSink[]): void {
-    this.queue.dispose();
+  async configure(options: Partial<LoggerOptions>, sinks: LogSink[]): Promise<void> {
+    const previous = this.queue;
     this.options = { ...this.options, ...options };
     this.queue = new LogQueue(sinks, {
       maxSize: this.options.queueMax,
       batchSize: this.options.batchSize,
       flushIntervalMs: this.options.flushMs,
     });
+    await previous.close();
   }
 
   getQueueMetrics() {
@@ -124,7 +125,7 @@ export class Logger {
 
 export const logger = new Logger();
 
-export function configureLoggerFromEnv(env: AppEnv): void {
+export async function configureLoggerFromEnv(env: AppEnv): Promise<void> {
   const sinks: LogSink[] =
     env.LOG_SINK === 'cloudflare' && env.CLOUDFLARE_WORKER_URL
       ? [
@@ -135,7 +136,7 @@ export function configureLoggerFromEnv(env: AppEnv): void {
         ]
       : [new StdoutSink(env.LOG_FORMAT === 'pretty')];
 
-  logger.configure(
+  await logger.configure(
     {
       minLevel: env.LOG_LEVEL,
       sampleRate: env.LOG_SAMPLE_RATE,

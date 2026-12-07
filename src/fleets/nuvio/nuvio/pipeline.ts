@@ -372,6 +372,8 @@ export class StreamPipeline {
     const cached = this.cache.get(cacheKey);
     if (cached) {
       if (cached.expiresAt > Date.now()) {
+        this.cache.delete(cacheKey);
+        this.cache.set(cacheKey, cached);
         this.cacheStats.hits += 1;
         this.logSummary(request, startedAt, "hit", false, {
           streams: cached.streams,

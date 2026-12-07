@@ -260,12 +260,13 @@ export async function handleHealth(
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Access-Control-Allow-Origin', '*');
 
-  const report = await buildHealthReport(ctx, startedAt);
-  const httpStatus = report.status === 'error' ? 503 : 200;
   if (req.method === 'HEAD') {
-    res.status(httpStatus).end();
+    res.status(200).end();
     return;
   }
+
+  const report = await buildHealthReport(ctx, startedAt);
+  const httpStatus = report.status === 'error' ? 503 : 200;
   res.status(httpStatus).json(report);
 }
 

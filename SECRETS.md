@@ -63,7 +63,7 @@ gh secret set NAME --repo OWNER/REPO
 | `FEBBOX_UI_COOKIE` | Your Febbox login | Optional | febbox.com |
 | `GRAMCINEMA_TOKEN` | Your GramCinema login | Optional | bollywood.eu.org |
 | `KARTOONS_TOKEN` | Your Kartoons login | Optional | Kartoons app |
-| `GITHUB_TOKEN` | Lets the app ask GitHub for updates more often | Optional | GitHub settings |
+| `GITHUB_TOKEN` | Lets the app ask GitHub for updates more often | Optional | Set on the server directly (not a GitHub Actions secret) |
 | Cloudflare values | Extra logging and video helpers | Optional | Cloudflare (see below) |
 | Residential proxy | Makes blocked providers see your home internet address | Optional | Run a small proxy on your home machine (see below) |
 
@@ -163,7 +163,8 @@ GitHub secrets (setup command) or later on the `/admin` page.
 - **How to get it:** GitHub → Settings → Developer settings → Personal access
   tokens.
 - **Where to put it:** the server's own settings only (not `/admin`, not the
-  setup command). If you skip it, update checks still work, just less often.
+  setup command, and not a GitHub Actions secret; the deploy workflows do not
+  copy it). If you skip it, update checks still work, just less often.
 
 ## Optional: Cloudflare extras
 

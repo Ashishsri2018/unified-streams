@@ -194,16 +194,21 @@ let browserPromise: Promise<Browser> | null = null;
 
 export async function launchChromium(): Promise<Browser> {
   if (!browserPromise) {
-    browserPromise = (async () => {
+    const pending = (async () => {
       const { chromium } = await import('playwright');
-      return chromium.launch({
+      const browser = await chromium.launch({
         headless: true,
         args: ['--no-sandbox', '--disable-dev-shm-usage'],
       });
+      browser.on('disconnected', () => {
+        if (browserPromise === pending) browserPromise = null;
+      });
+      return browser;
     })().catch((error: unknown) => {
       browserPromise = null;
       throw error;
     });
+    browserPromise = pending;
   }
   return browserPromise;
 }

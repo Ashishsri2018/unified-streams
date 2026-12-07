@@ -101,6 +101,11 @@ function safeSendJson(
   sendJson(res, status, body, requestId);
 }
 
+function methodNotAllowed(res: http.ServerResponse, allow: string, requestId: string): void {
+  res.setHeader('allow', allow);
+  safeSendJson(res, 405, { error: 'Method Not Allowed' }, requestId);
+}
+
 export function createInternalServer(host: string, instance: FleetInstance): http.Server {
   const { internalToken, handlers } = instance;
   return http.createServer(async (req, res) => {
@@ -144,19 +149,23 @@ export function createInternalServer(host: string, instance: FleetInstance): htt
 
     try {
       if (pathname === '/internal/health') {
+        if (req.method !== 'GET') return methodNotAllowed(res, 'GET, HEAD, OPTIONS', requestId);
         return await handlers.health(req, res, requestId);
       }
       if (pathname.startsWith('/internal/stream/')) {
+        if (req.method !== 'GET') return methodNotAllowed(res, 'GET, HEAD, OPTIONS', requestId);
         return await handlers.stream(req, res, pathname, requestId);
       }
-      if (pathname === '/internal/providers' && req.method === 'GET' && handlers.providers) {
-        return await handlers.providers(req, res, requestId);
+      if (pathname === '/internal/providers') {
+        if (req.method !== 'GET') return methodNotAllowed(res, 'GET, HEAD, OPTIONS', requestId);
+        if (handlers.providers) return await handlers.providers(req, res, requestId);
+        return safeSendJson(res, 404, { error: 'Not Found' }, requestId);
       }
-      if (
-        pathname === '/internal/providers/selection' &&
-        req.method === 'POST' &&
-        handlers.selectProviders
-      ) {
+      if (pathname === '/internal/providers/selection') {
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST, OPTIONS', requestId);
+        if (!handlers.selectProviders) {
+          return safeSendJson(res, 404, { error: 'Not Found' }, requestId);
+        }
         let body: unknown;
         try {
           body = await readJsonBody(req);
@@ -166,7 +175,8 @@ export function createInternalServer(host: string, instance: FleetInstance): htt
         }
         return await handlers.selectProviders(req, res, requestId, body);
       }
-      if (pathname === '/internal/reload' && req.method === 'POST') {
+      if (pathname === '/internal/reload') {
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST, OPTIONS', requestId);
         return await handlers.reload(req, res, requestId);
       }
     } catch (error) {
@@ -191,8 +201,17 @@ export function listen(server: http.Server, port: number, host: string): Promise
   });
 }
 
-export function closeServer(server: http.Server): Promise<void> {
+export function closeServer(server: http.Server, timeoutMs = 5000): Promise<void> {
   return new Promise((resolve) => {
-    server.close(() => resolve());
+    const timer = setTimeout(() => {
+      server.closeAllConnections();
+      resolve();
+    }, timeoutMs);
+    timer.unref();
+    server.close(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+    server.closeIdleConnections();
   });
 }

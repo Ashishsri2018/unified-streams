@@ -86,11 +86,12 @@ export class TmdbClient implements TmdbApi {
     type: MediaType,
     tmdbId: number,
     season?: number,
+    signal?: AbortSignal,
   ): Promise<CinemetaMeta | null> {
     const key = `${type}:${tmdbId}`;
     let meta: CinemetaMeta | null = this.metaCache.get(key) ?? null;
     if (!meta) {
-      meta = await this.fetchMeta(type, tmdbId);
+      meta = await this.fetchMeta(type, tmdbId, signal);
       if (meta) this.metaCache.set(key, meta);
     }
     if (!meta) return null;
@@ -98,7 +99,7 @@ export class TmdbClient implements TmdbApi {
       return meta;
     }
 
-    const names = await this.fetchSeasonNames(tmdbId, season);
+    const names = await this.fetchSeasonNames(tmdbId, season, signal);
     if (names.size === 0 || !meta.videos) return meta;
     return {
       ...meta,
@@ -115,14 +116,18 @@ export class TmdbClient implements TmdbApi {
     this.seasonCache.clear();
   }
 
-  private async fetchMeta(type: MediaType, tmdbId: number): Promise<CinemetaMeta | null> {
+  private async fetchMeta(
+    type: MediaType,
+    tmdbId: number,
+    signal?: AbortSignal,
+  ): Promise<CinemetaMeta | null> {
     const path = type === "movie" ? "movie" : "tv";
     const query = new URLSearchParams({
       api_key: this.apiKey,
       language: this.language,
     });
     if (type === "series") query.set("append_to_response", "external_ids");
-    const payload = await this.fetchJson(`${this.baseUrl}/${path}/${tmdbId}?${query}`);
+    const payload = await this.fetchJson(`${this.baseUrl}/${path}/${tmdbId}?${query}`, signal);
     if (!isRecord(payload)) return null;
 
     const name = trimString(type === "movie" ? payload.title : payload.name);
@@ -151,7 +156,11 @@ export class TmdbClient implements TmdbApi {
     return meta;
   }
 
-  private async fetchSeasonNames(tmdbId: number, season: number): Promise<Map<number, string>> {
+  private async fetchSeasonNames(
+    tmdbId: number,
+    season: number,
+    signal?: AbortSignal,
+  ): Promise<Map<number, string>> {
     const key = `${tmdbId}:${season}`;
     const cached = this.seasonCache.get(key);
     if (cached) return cached;
@@ -162,6 +171,7 @@ export class TmdbClient implements TmdbApi {
     });
     const payload = await this.fetchJson(
       `${this.baseUrl}/tv/${tmdbId}/season/${season}?${query}`,
+      signal,
     );
     const names = new Map<number, string>();
     if (!isRecord(payload)) return names;
@@ -179,16 +189,19 @@ export class TmdbClient implements TmdbApi {
     return names;
   }
 
-  private async fetchJson(url: string): Promise<unknown> {
+  private async fetchJson(url: string, externalSignal?: AbortSignal): Promise<unknown> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       timer.unref?.();
+      const signal = externalSignal
+        ? AbortSignal.any([controller.signal, externalSignal])
+        : controller.signal;
       try {
         const response = await withTimeout(
           Promise.resolve().then(() =>
             this.fetchImpl(url, {
-              signal: controller.signal,
+              signal,
               headers: { accept: "application/json" },
             }),
           ),

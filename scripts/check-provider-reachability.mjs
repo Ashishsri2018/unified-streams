@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import { parseCsv } from './csv.mjs';
 
 const DEFAULT_CSV = 'config/provider-audit.csv';
 const DEFAULT_CONCURRENCY = 8;
@@ -87,49 +88,6 @@ Options:
   -h, --help           Show this help
 
 The report is written to stdout as CSV. Diagnostics go to stderr.`);
-}
-
-function parseCsv(content) {
-  const lines = content.split(/\r?\n/).filter((line) => line.trim().length > 0);
-  if (lines.length === 0) {
-    throw new Error('CSV is empty');
-  }
-
-  const header = splitCsvLine(lines[0]);
-  const rows = [];
-  for (let i = 1; i < lines.length; i++) {
-    const parts = splitCsvLine(lines[i]);
-    const row = {};
-    for (let h = 0; h < header.length; h++) {
-      row[header[h]] = parts[h] ?? '';
-    }
-    rows.push(row);
-  }
-  return { header, rows };
-}
-
-function splitCsvLine(line) {
-  const parts = [];
-  let inQuotes = false;
-  let current = '';
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === ',' && !inQuotes) {
-      parts.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current.trim());
-  return parts;
 }
 
 function normalizeHost(value) {

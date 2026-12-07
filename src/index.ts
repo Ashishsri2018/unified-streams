@@ -143,7 +143,7 @@ async function main(): Promise<void> {
   const seededRuntimeConfigFields = runtimeConfigStore.seedFromEnv(env);
   applyRuntimeConfigToEnv(env, runtimeConfigStore.resolve(env));
 
-  configureLoggerFromEnv(env);
+  await configureLoggerFromEnv(env);
 
   if (seededCredentialFields.length > 0) {
     logger.info('provider_credentials.seeded', { fields: seededCredentialFields });
@@ -386,17 +386,40 @@ async function main(): Promise<void> {
   });
 
   let shuttingDown = false;
+  const withTimeout = async (work: Promise<void>, timeoutMs: number): Promise<void> => {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        work,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info('gateway.shutting_down', { signal });
     scheduler.stop();
     await new Promise<void>((resolve) => {
-      server.close(() => resolve());
+      const timer = setTimeout(() => {
+        server.closeAllConnections();
+        resolve();
+      }, 5000);
+      timer.unref();
+      server.close(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+      server.closeIdleConnections();
     });
-    await stopFleets();
+    await withTimeout(stopFleets(), 5000);
     uninstallConsoleGuard();
-    await logger.close();
+    await withTimeout(logger.close(), 2000);
     process.exit(0);
   };
 

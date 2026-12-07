@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { writeFileAtomicSync } from './atomicFile.js';
 
 export const MANIFEST_PROXY_MODES = ['manifest', 'full'] as const;
 export type ManifestProxyMode = (typeof MANIFEST_PROXY_MODES)[number];
@@ -309,6 +310,11 @@ export class ManifestProxyStore {
     try {
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf-8')) as unknown;
       this.state = parseManifestProxyConfig(raw);
+      try {
+        fs.chmodSync(this.filePath, 0o600);
+      } catch {
+        // Best-effort permission tightening for pre-existing files.
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.onWarning?.(`manifest proxy config ignored: ${message}`);
@@ -419,11 +425,7 @@ export class ManifestProxyStore {
   }
 
   private persist(next: ManifestProxyConfigFile): ManifestProxyConfigFile {
-    const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    const temp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, 'utf-8');
-    fs.renameSync(temp, this.filePath);
+    writeFileAtomicSync(this.filePath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
     this.state = next;
     return next;
   }

@@ -1515,10 +1515,12 @@ export class Updater {
     }
     try {
       await fs.rename(staging, destination);
+      await fsyncDir(path.dirname(destination));
       return backup;
     } catch (error) {
       if (backup) {
         await fs.rename(backup, destination).catch(() => undefined);
+        await fsyncDir(path.dirname(destination));
       }
       throw error;
     }

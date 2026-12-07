@@ -51,10 +51,10 @@ describe('scripts/healthcheck.mjs', () => {
     await stopServer();
   });
 
-  it('uses a HEAD liveness probe and passes on HTTP 200', async () => {
+  it('uses a GET readiness probe and passes on HTTP 200', async () => {
     const port = await startServer();
     expect(await runCheck(port)).toBe(0);
-    expect(observedMethods).toEqual(['HEAD']);
+    expect(observedMethods).toEqual(['GET']);
   });
 
   it('passes on HTTP 200 even when the body reports an error status', async () => {

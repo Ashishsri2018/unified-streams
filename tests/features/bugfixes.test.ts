@@ -64,10 +64,9 @@ describe('review fixes', () => {
     }
   });
 
-  it('returns 503 from GET and HEAD /health when every fleet is unreachable', async () => {
-    const downWorker = {
-      getHealth: vi.fn().mockResolvedValue({ error: 'ECONNREFUSED' }),
-    } as unknown as WorkerClient;
+  it('returns 503 from GET /health but never fans out for HEAD /health', async () => {
+    const getHealth = vi.fn().mockResolvedValue({ error: 'ECONNREFUSED' });
+    const downWorker = { getHealth } as unknown as WorkerClient;
     const ctx: StreamHandlerContext = {
       cache: new GatewayStreamCache(),
       workers: { sa7: downWorker, nuvio: downWorker, vega: downWorker },
@@ -84,8 +83,12 @@ describe('review fixes', () => {
     expect(get.body.status).toBe('error');
     expect(get.body.ok).toBe(false);
 
+    const callsAfterGet = getHealth.mock.calls.length;
+    expect(callsAfterGet).toBe(3);
+
     const head = await request(app).head('/health');
-    expect(head.status).toBe(503);
+    expect(head.status).toBe(200);
+    expect(getHealth.mock.calls.length).toBe(callsAfterGet);
   });
 
   it('uses the configured TMDB base URL and sanitizes TMDB years', async () => {

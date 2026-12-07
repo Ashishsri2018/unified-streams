@@ -37,16 +37,16 @@ export class JikanClient {
     if (signal?.aborted) throw signal.reason ?? new Error('aborted');
     const minIntervalMs = Math.ceil(1000 / this.maxRps);
     let now = Date.now();
-    let waitMs = 0;
+    for (;;) {
+      let waitMs = 0;
+      const last = this.requestTimes[this.requestTimes.length - 1];
+      if (last !== undefined) waitMs = Math.max(waitMs, minIntervalMs - (now - last));
 
-    const last = this.requestTimes[this.requestTimes.length - 1];
-    if (last !== undefined) waitMs = Math.max(waitMs, minIntervalMs - (now - last));
-
-    this.prune(now);
-    if (this.requestTimes.length >= this.maxRpm) {
-      waitMs = Math.max(waitMs, (this.requestTimes[0] ?? now) + 60_000 - now);
-    }
-    if (waitMs > 0) {
+      this.prune(now);
+      if (this.requestTimes.length >= this.maxRpm) {
+        waitMs = Math.max(waitMs, (this.requestTimes[0] ?? now) + 60_000 - now);
+      }
+      if (waitMs <= 0) break;
       await new Promise<void>((resolve, reject) => {
         if (signal?.aborted) {
           reject(signal.reason ?? new Error('aborted'));
@@ -67,6 +67,9 @@ export class JikanClient {
     }
 
     this.prune(now);
+    if (this.requestTimes.length >= this.maxRpm) {
+      throw new Error('Jikan rate limit queue did not drain');
+    }
     this.requestTimes.push(now);
   }
 

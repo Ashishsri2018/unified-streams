@@ -79,16 +79,13 @@ function topHosts(limit = 10) {
     .map(([host, count]) => ({ host, count }));
 }
 
-function countBytes(socket, direction) {
-  // Best effort: sum 'data' events on the socket pair.
-  const counter = direction === 'up' ? 'bytesUp' : 'bytesDown';
-  const onData = (chunk) => {
-    stats[counter] += chunk.length;
-  };
-  socket.on('data', onData);
-  const cleanup = () => socket.removeListener('data', onData);
-  socket.on('close', cleanup);
-  socket.on('error', cleanup);
+function countSocketBytes(socket) {
+  // Count from the upstream socket itself instead of adding extra 'data'
+  // listeners, which would switch a piped stream into flowing mode.
+  socket.once('close', () => {
+    stats.bytesUp += socket.bytesWritten || 0;
+    stats.bytesDown += socket.bytesRead || 0;
+  });
 }
 
 function deny(res, status, message, extraHeaders) {
@@ -137,8 +134,7 @@ const server = createServer((req, res) => {
         .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
         .join('\r\n')}\r\n\r\n`,
     );
-    countBytes(upstream, 'up');
-    countBytes(res, 'down');
+    countSocketBytes(upstream);
     upstream.pipe(res);
     req.pipe(upstream);
   });
@@ -183,8 +179,7 @@ server.on('connect', (req, clientSocket, head) => {
   const upstream = net.connect(Number(port || 443), hostname, () => {
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
     if (head.length) upstream.write(head);
-    countBytes(clientSocket, 'down');
-    countBytes(upstream, 'up');
+    countSocketBytes(upstream);
     upstream.pipe(clientSocket);
     clientSocket.pipe(upstream);
   });

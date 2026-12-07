@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseCsv } from './csv.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -10,37 +11,6 @@ const POLICY_PATH = path.join(rootDir, 'config', 'providers.json');
 const AUDIT_PATH = path.join(rootDir, 'config', 'provider-audit.csv');
 const FLEETS = ['sa7', 'nuvio', 'vega'];
 const DUPLICATE_MODES = ['primary', 'backup', 'off'];
-
-function parseCsv(content) {
-  const lines = content.split('\n').filter((l) => l.trim().length > 0);
-  const header = lines[0].split(',');
-  const rows = [];
-  for (let i = 1; i < lines.length; i++) {
-    // Simple CSV parser supporting quotes
-    const line = lines[i];
-    const parts = [];
-    let inQuotes = false;
-    let current = '';
-    for (let c = 0; c < line.length; c++) {
-      const ch = line[c];
-      if (ch === '"') {
-        inQuotes = !inQuotes;
-      } else if (ch === ',' && !inQuotes) {
-        parts.push(current.trim());
-        current = '';
-      } else {
-        current += ch;
-      }
-    }
-    parts.push(current.trim());
-    const row = {};
-    for (let h = 0; h < header.length; h++) {
-      row[header[h].trim()] = parts[h] || '';
-    }
-    rows.push(row);
-  }
-  return rows;
-}
 
 function fail(message) {
   throw new Error(message);
@@ -165,7 +135,7 @@ function verifyPolicy() {
 
   const auditByFleet = { sa7: new Set(), nuvio: new Set(), vega: new Set() };
   if (fs.existsSync(AUDIT_PATH)) {
-    const auditRows = parseCsv(fs.readFileSync(AUDIT_PATH, 'utf-8'));
+    const { rows: auditRows } = parseCsv(fs.readFileSync(AUDIT_PATH, 'utf-8'));
     if (auditRows.length === 0) fail('provider-audit.csv is empty');
     for (const fleet of FLEETS) {
       if (!(fleet in auditRows[0])) {

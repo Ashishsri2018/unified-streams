@@ -15,6 +15,9 @@ const MAX_TOKEN_LENGTH = 4096;
 const MAX_URL_LENGTH = 4096;
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 500;
+
+const inFlightByRuntime = new WeakMap<GramCinemaRefreshRuntime, Map<string, Promise<RefreshResult>>>();
 
 /**
  * Stream lists can be cached by clients for a long time, so refresh tokens must
@@ -206,9 +209,35 @@ async function fetchFreshLink(
   runtime: GramCinemaRefreshRuntime,
   now: number,
 ): Promise<RefreshResult> {
-  const cached = runtime.cache?.get(fileId);
-  if (cached && cached.expiresAt > now) return { ok: true, url: cached.url };
+  const cache = runtime.cache;
+  const cached = cache?.get(fileId);
+  if (cached && cached.expiresAt > now) {
+    cache?.delete(fileId);
+    cache?.set(fileId, cached);
+    return { ok: true, url: cached.url };
+  }
+  if (cached) cache?.delete(fileId);
 
+  let inFlight = inFlightByRuntime.get(runtime);
+  if (!inFlight) {
+    inFlight = new Map();
+    inFlightByRuntime.set(runtime, inFlight);
+  }
+  const existing = inFlight.get(fileId);
+  if (existing) return existing;
+
+  const pending = fetchFreshLinkUncached(fileId, runtime, now).finally(() => {
+    if (inFlight.get(fileId) === pending) inFlight.delete(fileId);
+  });
+  inFlight.set(fileId, pending);
+  return pending;
+}
+
+async function fetchFreshLinkUncached(
+  fileId: string,
+  runtime: GramCinemaRefreshRuntime,
+  now: number,
+): Promise<RefreshResult> {
   const fetchImpl = runtime.fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), runtime.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -234,10 +263,23 @@ async function fetchFreshLink(
 
     // genLink calls count against the GramCinema account's daily limit. Keep a
     // short per-process cache so range requests and retries reuse one link.
-    runtime.cache?.set(fileId, {
-      url: freshUrl,
-      expiresAt: now + Math.max(60_000, runtime.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS),
-    });
+    const cache = runtime.cache;
+    if (cache) {
+      if (cache.size >= MAX_CACHE_ENTRIES) {
+        for (const [key, value] of cache) {
+          if (value.expiresAt <= now) cache.delete(key);
+        }
+        while (cache.size >= MAX_CACHE_ENTRIES) {
+          const oldest = cache.keys().next().value;
+          if (oldest === undefined) break;
+          cache.delete(oldest);
+        }
+      }
+      cache.set(fileId, {
+        url: freshUrl,
+        expiresAt: now + Math.max(60_000, runtime.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS),
+      });
+    }
     return { ok: true, url: freshUrl };
   } catch (error) {
     if (controller.signal.aborted) return { ok: false, reason: 'timeout' };

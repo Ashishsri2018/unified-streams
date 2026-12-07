@@ -120,22 +120,22 @@ export async function checkProxyHealth(
   if (!agent) {
     return { ok: false, latencyMs: Date.now() - startedAt };
   }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('proxy health timeout')), config.timeoutMs);
+  timer.unref?.();
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error('proxy health timeout')), config.timeoutMs);
-    timer.unref?.();
     const response = await fetch(checkUrl, {
       dispatcher: agent as never,
       signal: controller.signal,
     });
-    clearTimeout(timer);
     const data = await response.json() as { ip?: string };
     const latencyMs = Date.now() - startedAt;
-    agent.close().catch(() => undefined);
     return { ok: true, egressIp: data.ip, latencyMs };
   } catch {
-    agent.close().catch(() => undefined);
     return { ok: false, latencyMs: Date.now() - startedAt };
+  } finally {
+    clearTimeout(timer);
+    agent.close().catch(() => undefined);
   }
 }
 

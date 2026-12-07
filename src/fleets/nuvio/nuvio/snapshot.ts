@@ -38,6 +38,8 @@ import { readTarGz } from "../../../core/tarball.js";
 import { mapLimit, mapLimitSettled, randomInt, sleep } from "../util/concurrency.js";
 import {
   ensureDir,
+  fileExists,
+  fsyncDir,
   listDirs,
   readJsonFile,
   removeDir,
@@ -856,20 +858,42 @@ export class SnapshotManager {
   private async persist(sha: string, data: SnapshotData): Promise<void> {
     const destination = this.snapshotDir(sha);
     const staging = `${destination}${TEMP_MARKER}${randomInt(0, 0x7fffffff).toString(36)}`;
+    let backup: string | null = null;
     await removeDir(staging);
     await ensureDir(staging);
     try {
       for (const [filename, buffer] of data.files) {
         const target = path.join(staging, filename);
         await ensureDir(path.dirname(target));
-        await fs.writeFile(target, buffer);
+        await writeFileAtomic(target, buffer);
       }
       await writeFileAtomic(path.join(staging, "manifest.json"), data.manifestBytes);
-      await removeDir(destination);
+      await fsyncDir(staging);
+      if (await fileExists(destination)) {
+        backup = `${destination}${TEMP_MARKER}old-${randomInt(0, 0x7fffffff).toString(36)}`;
+        await fs.rename(destination, backup);
+      }
       await fs.rename(staging, destination);
+      await fsyncDir(this.config.cacheDir);
     } catch (error) {
       await removeDir(staging).catch(() => undefined);
+      if (backup) {
+        await fs.rename(backup, destination).catch((restoreError: unknown) => {
+          this.logger.warn("nuvio_snapshot_restore_failed", {
+            sha,
+            error: errorMessage(restoreError),
+          });
+        });
+      }
       throw error;
+    }
+    if (backup) {
+      await removeDir(backup).catch((error: unknown) => {
+        this.logger.warn("nuvio_snapshot_backup_cleanup_failed", {
+          sha,
+          error: errorMessage(error),
+        });
+      });
     }
   }
 

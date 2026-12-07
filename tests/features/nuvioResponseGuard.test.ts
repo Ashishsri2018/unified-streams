@@ -13,8 +13,9 @@ function makeResponse(
   url: string,
   headers: Record<string, string>,
   body: BodyInit = '<html>ok</html>',
+  status = 200,
 ): Response {
-  const response = new Response(body, { status: 200, headers });
+  const response = new Response(body, { status, headers });
   Object.defineProperty(response, 'url', { value: url, configurable: true });
   return response;
 }
@@ -35,6 +36,41 @@ describe('Nuvio provider response guard', () => {
     const response = makeResponse(url, { 'content-type': 'application/octet-stream' });
 
     expect(() => guardProviderResponse(response, url)).toThrow(/blocked binary response/);
+  });
+
+  it('allows a small bounded 206 range probe for binary media', () => {
+    const url = 'https://cdn.example/Steps.2026.1080p.WEB-DL.mkv?sig=1';
+    const response = makeResponse(
+      url,
+      { 'content-type': 'application/octet-stream', 'content-length': '100' },
+      new Uint8Array(100),
+      206,
+    );
+
+    expect(() =>
+      guardProviderResponse(response, url, { rangeHeader: 'bytes=0-99' }),
+    ).not.toThrow();
+  });
+
+  it('blocks range probes that are open-ended, oversized, or not a 206', () => {
+    const url = 'https://cdn.example/Steps.2026.1080p.WEB-DL.mkv?sig=1';
+    const headers = { 'content-type': 'application/octet-stream', 'content-length': '100' };
+
+    expect(() =>
+      guardProviderResponse(makeResponse(url, headers, new Uint8Array(100), 206), url, {
+        rangeHeader: 'bytes=0-',
+      }),
+    ).toThrow(/blocked binary response/);
+    expect(() =>
+      guardProviderResponse(makeResponse(url, headers, new Uint8Array(100), 206), url, {
+        rangeHeader: 'bytes=0-1048577',
+      }),
+    ).toThrow(/blocked binary response/);
+    expect(() =>
+      guardProviderResponse(makeResponse(url, headers, new Uint8Array(100)), url, {
+        rangeHeader: 'bytes=0-99',
+      }),
+    ).toThrow(/blocked binary response/);
   });
 
   it('blocks media files by final redirect path', () => {

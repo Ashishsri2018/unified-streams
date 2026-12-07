@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import type { LookupFunction } from 'node:net';
 import type { Request, Response } from 'express';
+import { Agent } from 'undici';
 import {
   findManifestProxyEntry,
   isPrivateHostname,
@@ -490,6 +492,50 @@ function defaultLookupHost(hostname: string): Promise<string[]> {
   return dns.lookup(hostname, { all: true, verbatim: true }).then((rows) => rows.map((row) => row.address));
 }
 
+function assertPublicAddresses(addresses: readonly string[]): boolean {
+  return addresses.length > 0 && addresses.every((address) => !isPrivateHostname(address));
+}
+
+/**
+ * Pin the connection to an address that passed the same private-address check.
+ * Calling dns.lookup for validation and letting fetch resolve again would leave
+ * a DNS-rebinding window between the two lookups.
+ */
+function pinnedLookup(lookupHost: (hostname: string) => Promise<string[]>): LookupFunction {
+  return (hostname, options, callback) => {
+    void lookupHost(hostname.replace(/^\[|\]$/g, '')).then(
+      (addresses) => {
+        if (!assertPublicAddresses(addresses)) {
+          callback(
+            Object.assign(new Error('blocked private address'), { code: 'EACCES' }),
+            '',
+            4,
+          );
+          return;
+        }
+        const family = options.family === 4 || options.family === 6 ? options.family : 0;
+        const candidates = addresses
+          .map((address) => ({ address, family: address.includes(':') ? 6 : 4 }))
+          .filter((entry) => family === 0 || entry.family === family);
+        if (candidates.length === 0) {
+          callback(
+            Object.assign(new Error('no address with the requested family'), { code: 'ENOTFOUND' }),
+            '',
+            4,
+          );
+          return;
+        }
+        if (options.all) {
+          callback(null, candidates);
+          return;
+        }
+        callback(null, candidates[0].address, candidates[0].family);
+      },
+      (error: NodeJS.ErrnoException) => callback(error, '', 4),
+    );
+  };
+}
+
 async function assertPublicUrl(
   rawUrl: string,
   lookupHost: (hostname: string) => Promise<string[]>,
@@ -507,9 +553,7 @@ async function assertPublicUrl(
   if (isPrivateHostname(url.hostname)) return false;
   const lookupName = url.hostname.replace(/^\[|\]$/g, '');
   try {
-    const addresses = await lookupHost(lookupName);
-    if (addresses.length === 0) return false;
-    return addresses.every((address) => !isPrivateHostname(address));
+    return assertPublicAddresses(await lookupHost(lookupName));
   } catch {
     return false;
   }
@@ -527,6 +571,7 @@ async function fetchManifest(
 ): Promise<FetchResult> {
   const lookupHost = runtime.lookupHost ?? defaultLookupHost;
   const fetchImpl = runtime.fetchImpl ?? fetch;
+  const agent = runtime.fetchImpl ? null : new Agent({ connect: { lookup: pinnedLookup(lookupHost) } });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), runtime.timeoutMs ?? FETCH_TIMEOUT_MS);
   try {
@@ -549,11 +594,15 @@ async function fetchManifest(
         },
         redirect: 'manual',
         signal: controller.signal,
+        ...(agent ? { dispatcher: agent as never } : {}),
       });
 
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get('location');
-        if (!location) return { ok: false, reason: 'upstream' };
+        if (!location) {
+          await response.body?.cancel().catch(() => undefined);
+          return { ok: false, reason: 'upstream' };
+        }
         let nextUrl: string;
         try {
           nextUrl = new URL(location, currentUrl).toString();
@@ -561,15 +610,21 @@ async function fetchManifest(
           return { ok: false, reason: 'upstream' };
         }
         if (!findManifestProxyEntry(nextUrl, runtime.store.getEntries())) {
+          await response.body?.cancel().catch(() => undefined);
           return { ok: false, reason: 'upstream' };
         }
+        await response.body?.cancel().catch(() => undefined);
         currentUrl = nextUrl;
         continue;
       }
 
-      if (!response.ok) return { ok: false, reason: 'upstream' };
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        return { ok: false, reason: 'upstream' };
+      }
       const declaredLength = Number(response.headers.get('content-length') ?? '0');
       if (Number.isFinite(declaredLength) && declaredLength > MAX_MANIFEST_BYTES) {
+        await response.body?.cancel().catch(() => undefined);
         return { ok: false, reason: 'upstream' };
       }
       const buffer = Buffer.from(await response.arrayBuffer());
@@ -595,6 +650,7 @@ async function fetchManifest(
     return { ok: false, reason: 'upstream' };
   } finally {
     clearTimeout(timer);
+    if (agent) await agent.close().catch(() => undefined);
   }
 }
 

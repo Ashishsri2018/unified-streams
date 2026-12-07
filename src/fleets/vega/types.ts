@@ -394,7 +394,7 @@ export interface TmdbStreamRequest {
 export type StreamRequest = ImdbStreamRequest | TmdbStreamRequest;
 
 export interface CinemetaApi {
-  getMeta(type: MediaType, imdbId: string): Promise<CinemetaMeta | null>;
+  getMeta(type: MediaType, imdbId: string, signal?: AbortSignal): Promise<CinemetaMeta | null>;
   getCacheStats?(): {
     hits: number;
     misses: number;
@@ -411,6 +411,7 @@ export interface TmdbApi {
     type: MediaType,
     tmdbId: number,
     season?: number,
+    signal?: AbortSignal,
   ): Promise<CinemetaMeta | null>;
 }
 

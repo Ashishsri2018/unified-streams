@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeFileAtomicSync } from '../atomicFile.js';
 import { WorkerSnapshot } from '../telemetry.js';
 
 export interface UpdaterState {
@@ -46,9 +47,7 @@ export class UpdaterStateStore {
   update(patch: Partial<UpdaterState>): void {
     this.state = { ...this.state, ...patch };
     try {
-      const dir = path.dirname(this.filePath);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(this.filePath, JSON.stringify(this.state, null, 2), 'utf-8');
+      writeFileAtomicSync(this.filePath, JSON.stringify(this.state, null, 2));
     } catch {
       // Ignore write failures in read-only setups
     }

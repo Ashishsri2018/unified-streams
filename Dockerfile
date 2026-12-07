@@ -15,7 +15,11 @@ COPY src ./src
 COPY scripts ./scripts
 RUN npm run build
 
-# Stage 3: Runtime
+# Stage 3: Production dependencies
+FROM build AS prod-deps
+RUN npm prune --omit=dev --no-audit --no-fund
+
+# Stage 4: Runtime
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     PORT=7000 \
@@ -33,7 +37,7 @@ RUN mkdir -p /data/tmp \
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY --from=prod-deps /app/node_modules ./node_modules
 RUN npx playwright install --with-deps chromium \
     && npm cache clean --force \
     && chown -R node:node /opt/ms-playwright \

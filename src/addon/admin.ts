@@ -425,7 +425,17 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
 
   router.post(
     '/api/outbound-proxy/test',
-    async (_req, res) => {
+    async (req, res) => {
+      if (!sameOrigin(req)) {
+        logger.warn('admin.origin_rejected', {
+          origin: req.header('origin')?.slice(0, 200),
+          host: req.header('host'),
+          forwardedHost: req.header('x-forwarded-host'),
+          route: 'outbound-proxy-test',
+        });
+        res.status(403).json({ ok: false, error: 'Forbidden' });
+        return;
+      }
       if (!runtimeConfigStore) {
         res.status(503).json({ ok: false, error: 'runtime config store is not configured' });
         return;

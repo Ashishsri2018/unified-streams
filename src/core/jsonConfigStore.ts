@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import path from 'node:path';
+import { writeFileAtomicSync } from './atomicFile.js';
 
 export type JsonConfigValue = string | number | boolean | null;
 
@@ -107,24 +107,12 @@ export class JsonConfigStore<TField extends string> {
   }
 
   private persist(next: JsonConfigFile<TField>): void {
-    const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true });
     const payload: Record<string, unknown> = { version: next.version };
     if (next.updatedAt) payload.updatedAt = next.updatedAt;
     for (const field of this.fields) {
       if (hasOwn(next.values, field)) payload[field] = next.values[field];
     }
-    const temp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(temp, `${JSON.stringify(payload, null, 2)}\n`, {
-      encoding: 'utf-8',
-      mode: 0o600,
-    });
-    fs.renameSync(temp, this.filePath);
-    try {
-      fs.chmodSync(this.filePath, 0o600);
-    } catch {
-      // The temp file mode already limits access on POSIX systems.
-    }
+    writeFileAtomicSync(this.filePath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
     this.state = next;
     this.exists = true;
   }

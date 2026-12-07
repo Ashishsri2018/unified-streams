@@ -15,6 +15,21 @@ function resolveSettingsKey(url: URL): string | null {
   return SETTINGS_KEY_PATTERN.test(key) ? key : null;
 }
 
+async function tokenMatches(authHeader: string, token: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [actual, expected] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(authHeader)),
+    crypto.subtle.digest('SHA-256', encoder.encode(`Bearer ${token}`)),
+  ]);
+  const left = new Uint8Array(actual);
+  const right = new Uint8Array(expected);
+  let diff = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    diff |= left[index]! ^ right[index]!;
+  }
+  return diff === 0;
+}
+
 interface SettingsRow {
   value_json: string;
   version: number;
@@ -49,7 +64,7 @@ export default {
       return new Response('Ingest token not configured', { status: 503 });
     }
     const authHeader = req.headers.get('authorization') || '';
-    if (authHeader !== `Bearer ${env.AUTH_TOKEN}`) {
+    if (!(await tokenMatches(authHeader, env.AUTH_TOKEN))) {
       return new Response('Unauthorized', { status: 401 });
     }
 

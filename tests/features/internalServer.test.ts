@@ -103,6 +103,27 @@ describe('shared internal fleet server', () => {
     expect(calls).toEqual(['providers', 'select:{"overrides":{"alpha":false},"version":2}']);
   });
 
+  it('rejects unsupported methods without invoking handlers', async () => {
+    const port = await start('');
+
+    const health = await fetch(`http://127.0.0.1:${port}/internal/health`, { method: 'POST' });
+    expect(health.status).toBe(405);
+    expect(health.headers.get('allow')).toBe('GET, HEAD, OPTIONS');
+
+    const reload = await fetch(`http://127.0.0.1:${port}/internal/reload`);
+    expect(reload.status).toBe(405);
+    expect(reload.headers.get('allow')).toBe('POST, OPTIONS');
+
+    const catalog = await fetch(`http://127.0.0.1:${port}/internal/providers`, { method: 'POST' });
+    expect(catalog.status).toBe(405);
+    expect(catalog.headers.get('allow')).toBe('GET, HEAD, OPTIONS');
+
+    const selection = await fetch(`http://127.0.0.1:${port}/internal/providers/selection`);
+    expect(selection.status).toBe(405);
+    expect(selection.headers.get('allow')).toBe('POST, OPTIONS');
+    expect(calls).toEqual([]);
+  });
+
   it('handles HEAD without invoking handlers and OPTIONS/404 directly', async () => {
     const port = await start('');
 

@@ -4,6 +4,7 @@ export type ProviderTelemetryState = 'closed' | 'open' | 'half-open';
 export interface ProviderTelemetryOptions {
   failureThreshold?: number;
   cooldownMs?: number;
+  probeTimeoutMs?: number;
   breaker?: boolean;
   now?: () => number;
 }
@@ -42,6 +43,7 @@ interface TelemetryState {
   openedAt: number | null;
   consecutiveFailures: number;
   probeInFlight: boolean;
+  probeStartedAt: number | null;
   calls: number;
   ok: number;
   responded: number;
@@ -58,6 +60,7 @@ interface TelemetryState {
 
 const DEFAULT_FAILURE_THRESHOLD = 3;
 const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
+const DEFAULT_PROBE_TIMEOUT_MS = 2 * 60 * 1000;
 
 function clampInt(value: number | undefined, fallback: number, min: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
@@ -77,6 +80,7 @@ function clampLatency(value: number | undefined): number {
 export class ProviderTelemetry {
   private readonly failureThreshold: number;
   private readonly cooldownMs: number;
+  private readonly probeTimeoutMs: number;
   private readonly breakerEnabled: boolean;
   private readonly now: () => number;
   private readonly providers = new Map<string, TelemetryState>();
@@ -88,6 +92,7 @@ export class ProviderTelemetry {
       1,
     );
     this.cooldownMs = clampInt(options.cooldownMs, DEFAULT_COOLDOWN_MS, 0);
+    this.probeTimeoutMs = clampInt(options.probeTimeoutMs, DEFAULT_PROBE_TIMEOUT_MS, 1);
     this.breakerEnabled = options.breaker !== false;
     this.now = options.now ?? Date.now;
   }
@@ -105,6 +110,7 @@ export class ProviderTelemetry {
       if (time - (state.openedAt ?? time) >= this.cooldownMs) {
         state.state = 'half-open';
         state.probeInFlight = true;
+        state.probeStartedAt = time;
         state.calls += 1;
         return true;
       }
@@ -114,10 +120,16 @@ export class ProviderTelemetry {
 
     if (state.state === 'half-open') {
       if (state.probeInFlight) {
-        state.skipped += 1;
-        return false;
+        const probeAge = state.probeStartedAt === null ? Infinity : time - state.probeStartedAt;
+        if (probeAge < this.probeTimeoutMs) {
+          state.skipped += 1;
+          return false;
+        }
+        // A probe that never recorded an outcome must not wedge the breaker
+        // closed forever. Allow a fresh probe after the lease expires.
       }
       state.probeInFlight = true;
+      state.probeStartedAt = time;
       state.calls += 1;
       return true;
     }
@@ -138,6 +150,7 @@ export class ProviderTelemetry {
       state.skipped += 1;
       state.calls = Math.max(0, state.calls - 1);
       state.probeInFlight = false;
+      state.probeStartedAt = null;
       return;
     }
 
@@ -165,6 +178,7 @@ export class ProviderTelemetry {
     state.consecutiveFailures += 1;
     state.lastError = errorMessage(details.error);
     state.probeInFlight = false;
+    state.probeStartedAt = null;
 
     if (
       state.state === 'half-open' ||
@@ -222,6 +236,7 @@ export class ProviderTelemetry {
         openedAt: null,
         consecutiveFailures: 0,
         probeInFlight: false,
+        probeStartedAt: null,
         calls: 0,
         ok: 0,
         responded: 0,
@@ -259,12 +274,14 @@ export class ProviderTelemetry {
     state.openedAt = null;
     state.consecutiveFailures = 0;
     state.probeInFlight = false;
+    state.probeStartedAt = null;
   }
 
   private open(state: TelemetryState, time: number): void {
     state.state = 'open';
     state.openedAt = time;
     state.probeInFlight = false;
+    state.probeStartedAt = null;
   }
 
   private entry(state: TelemetryState, time: number): ProviderTelemetryEntry {

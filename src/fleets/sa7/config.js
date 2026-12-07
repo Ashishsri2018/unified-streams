@@ -65,8 +65,29 @@ function parsePolicy(raw) {
   }
 }
 
+function parseScraperSettings(raw) {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+
+function installScraperSettings(settings) {
+  if (typeof globalThis !== 'undefined') {
+    globalThis.SCRAPER_SETTINGS = settings;
+  }
+  return settings;
+}
+
 function createConfig(env = process.env) {
   const policy = parsePolicy(env.PROVIDER_POLICY_JSON);
+  const scraperSettings = installScraperSettings(
+    parseScraperSettings(env.PROVIDER_SETTINGS_JSON),
+  );
   return {
     host: env.HOST || '0.0.0.0',
     port: Number(env.PORT || 7000),
@@ -106,6 +127,7 @@ function createConfig(env = process.env) {
     residentialProxyPassword: env.RESIDENTIAL_PROXY_PASSWORD || '',
     residentialProxyHosts: env.RESIDENTIAL_PROXY_HOSTS || '',
     residentialProxyTimeoutMs: envInt(env, 'RESIDENTIAL_PROXY_TIMEOUT_MS', 10000, 1000),
+    scraperSettings,
   };
 }
 

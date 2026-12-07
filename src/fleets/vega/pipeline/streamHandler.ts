@@ -694,19 +694,20 @@ export class StreamPipeline implements StreamHandlerApi {
     try {
       const loadMeta = async (): Promise<CinemetaMeta | null> => {
         if (this.tmdb && tmdbId !== undefined && request.type === "series") {
-          const tmdbMeta = await this.tmdb.getMeta(request.type, tmdbId, request.season);
+          const tmdbMeta = await this.tmdb.getMeta(request.type, tmdbId, request.season, signal);
           if (tmdbMeta) return tmdbMeta;
-          if (imdbId) return this.cinemeta.getMeta(request.type, imdbId);
+          if (imdbId) return this.cinemeta.getMeta(request.type, imdbId, signal);
           return null;
         }
         if (imdbId) {
-          return this.cinemeta.getMeta(request.type, imdbId);
+          return this.cinemeta.getMeta(request.type, imdbId, signal);
         }
         if (!this.tmdb || tmdbId === undefined) return null;
         return this.tmdb.getMeta(
           request.type,
           tmdbId,
           request.type === "series" ? request.season : undefined,
+          signal,
         );
       };
       const metaPromise = withTimeout(
@@ -1020,6 +1021,7 @@ export class StreamPipeline implements StreamHandlerApi {
       Date.now() + Math.max(1, this.config.searchTimeoutMs),
       ctx.deadlineAt,
     );
+    let lastError: unknown;
 
     for (const query of ctx.info.variants) {
       if (ctx.stopped) return { posts: [] };
@@ -1032,7 +1034,7 @@ export class StreamPipeline implements StreamHandlerApi {
 
       const remaining = deadlineAt - Date.now();
       if (remaining <= 0) {
-        return { posts: [], error: new TimeoutError("search timeout") };
+        return { posts: [], error: lastError ?? new TimeoutError("search timeout") };
       }
 
       try {
@@ -1064,6 +1066,7 @@ export class StreamPipeline implements StreamHandlerApi {
         }
         if (posts.length > 0) return { posts };
       } catch (error) {
+        lastError = error;
         if (!ctx.stopped && Date.now() < ctx.deadlineAt) {
           this.logger.warn("pipeline.provider_failed", {
             provider: providerValue,
@@ -1072,11 +1075,10 @@ export class StreamPipeline implements StreamHandlerApi {
             detail: redactErrorDetail(error),
           });
         }
-        return { posts: [], error };
       }
     }
 
-    return { posts: [] };
+    return lastError === undefined ? { posts: [] } : { posts: [], error: lastError };
   }
 
   private async resolveCandidate(

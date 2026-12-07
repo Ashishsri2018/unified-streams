@@ -45,7 +45,7 @@ All runtimes share one Node heap; the loopback contract keeps `WorkerClient` una
 ## 4. Strict rules
 - Gateway is the only public interface; workers bind exclusively to `127.0.0.1` and expose only `/internal/health`, `/internal/stream`, `/internal/reload`, `/internal/providers`, `/internal/providers/selection`.
 - No worker stream caching; gateway cache alone (180s full, 30s partial, never empty).
-- HEAD on every public route returns the same status/headers without fan-out or full bodies; `/subtitles*` is 404.
+- HEAD on every public route returns the same status/headers without fan-out or full bodies, except `/health`: HEAD is a 200 liveness probe with no fleet probing while GET reports real fleet status (503 when a fleet is down); `/subtitles*` is 404.
 - All upstream failures return HTTP 200 with `{ "streams": [] }`, never 5xx. No `any` type; split functions over 150 lines. No client/user rate limiting.
 
 ## 5. Deployment and profiles

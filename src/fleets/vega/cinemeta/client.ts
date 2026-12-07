@@ -50,12 +50,16 @@ export class CinemetaClient implements CinemetaApi {
     );
   }
 
-  async getMeta(type: MediaType, imdbId: string): Promise<CinemetaMeta | null> {
+  async getMeta(
+    type: MediaType,
+    imdbId: string,
+    signal?: AbortSignal,
+  ): Promise<CinemetaMeta | null> {
     const key = `${type}:${imdbId}`;
     const cached = this.cache.get(key);
     if (cached) return cached;
 
-    const meta = await this.fetchMeta(type, imdbId);
+    const meta = await this.fetchMeta(type, imdbId, signal);
     if (meta) this.cache.set(key, meta);
     return meta;
   }
@@ -73,17 +77,24 @@ export class CinemetaClient implements CinemetaApi {
     this.cache.set(key, meta);
   }
 
-  private async fetchMeta(type: MediaType, imdbId: string): Promise<CinemetaMeta | null> {
+  private async fetchMeta(
+    type: MediaType,
+    imdbId: string,
+    externalSignal?: AbortSignal,
+  ): Promise<CinemetaMeta | null> {
     const url = `${this.baseUrl}/meta/${type}/${encodeURIComponent(imdbId)}.json`;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       timer.unref?.();
+      const signal = externalSignal
+        ? AbortSignal.any([controller.signal, externalSignal])
+        : controller.signal;
       try {
         const response = await withTimeout(
           Promise.resolve().then(() =>
             this.fetchImpl(url, {
-              signal: controller.signal,
+              signal,
               headers: { accept: "application/json" },
             }),
           ),
