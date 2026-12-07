@@ -30,9 +30,27 @@ interface CacheEntry<T> {
   isPartial: boolean;
 }
 
+interface InFlight<T> {
+  promise: Promise<{ value: T; isPartial: boolean }>;
+  controller: AbortController;
+  waiters: number;
+  settled: boolean;
+}
+
+export interface CoalesceResult<T> {
+  value: T;
+  isPartial: boolean;
+  hit: boolean;
+  coalesced: boolean;
+}
+
+export interface CoalesceOptions {
+  signal?: AbortSignal;
+}
+
 export class GatewayStreamCache<T extends { streams: unknown[] }> {
   private map = new Map<string, CacheEntry<T>>();
-  private inFlight = new Map<string, Promise<{ value: T; isPartial: boolean }>>();
+  private inFlight = new Map<string, InFlight<T>>();
   private stats: CacheStats;
   private readonly fullTtlMs: number;
   private readonly partialTtlMs: number;
@@ -109,32 +127,93 @@ export class GatewayStreamCache<T extends { streams: unknown[] }> {
     return true;
   }
 
-  async coalesce(key: string, fn: () => Promise<{ value: T; isPartial: boolean }>): Promise<{ value: T; isPartial: boolean; hit: boolean }> {
+  /**
+   * Share one upstream run between concurrent callers. The run is aborted only
+   * when every waiter has disconnected, so one canceled Stremio request cannot
+   * fail the others that are still waiting on the same key.
+   */
+  async coalesce(
+    key: string,
+    fn: (signal: AbortSignal) => Promise<{ value: T; isPartial: boolean }>,
+    options: CoalesceOptions = {},
+  ): Promise<CoalesceResult<T>> {
     const cached = this.get(key);
     if (cached.hit) {
-      return { value: cached.value, isPartial: cached.isPartial, hit: true };
+      return { value: cached.value, isPartial: cached.isPartial, hit: true, coalesced: false };
     }
 
-    const running = this.inFlight.get(key);
-    if (running) {
-      this.stats.coalesced++;
-      const res = await running;
-      return { value: res.value, isPartial: res.isPartial, hit: true };
+    const signal = options.signal;
+    if (signal?.aborted) {
+      throw signal.reason ?? new Error('client disconnected');
     }
 
-    const promise = (async () => {
-      try {
-        const result = await fn();
-        this.set(key, result.value, result.isPartial);
-        return result;
-      } finally {
-        this.inFlight.delete(key);
+    const coalesced = this.inFlight.has(key);
+    let entry = this.inFlight.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const created: InFlight<T> = {
+        controller,
+        waiters: 0,
+        settled: false,
+        promise: undefined as unknown as Promise<{ value: T; isPartial: boolean }>,
+      };
+      created.promise = (async () => {
+        try {
+          const result = await fn(controller.signal);
+          this.set(key, result.value, result.isPartial);
+          return result;
+        } finally {
+          created.settled = true;
+          if (this.inFlight.get(key) === created) this.inFlight.delete(key);
+        }
+      })();
+      this.inFlight.set(key, created);
+      entry = created;
+    }
+
+    const active = entry;
+    active.waiters += 1;
+    let released = false;
+    let rejectOnAbort: ((reason: unknown) => void) | undefined;
+    const aborted = signal
+      ? new Promise<never>((_resolve, reject) => {
+          rejectOnAbort = reject;
+        })
+      : undefined;
+    const release = (abort: boolean): void => {
+      if (released) return;
+      released = true;
+      active.waiters -= 1;
+      if (abort && active.waiters === 0 && !active.settled) {
+        active.controller.abort(signal?.reason ?? new Error('all clients disconnected'));
       }
-    })();
+    };
+    const onAbort = (): void => {
+      release(true);
+      rejectOnAbort?.(signal?.reason ?? new Error('client disconnected'));
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+      // Close the race where the signal aborts between the initial check and
+      // listener registration.
+      if (signal.aborted) onAbort();
+    }
 
-    this.inFlight.set(key, promise);
-    const result = await promise;
-    return { value: result.value, isPartial: result.isPartial, hit: false };
+    if (coalesced) this.stats.coalesced++;
+    try {
+      const result = aborted
+        ? await Promise.race([active.promise, aborted])
+        : await active.promise;
+      return {
+        value: result.value,
+        isPartial: result.isPartial,
+        hit: coalesced,
+        coalesced,
+      };
+    } finally {
+      release(false);
+      signal?.removeEventListener('abort', onAbort);
+    }
   }
 
   getStats(): CacheStats {

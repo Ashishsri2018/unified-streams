@@ -111,6 +111,23 @@ describe('updater fetchers', () => {
       expect(head?.etag).toBe('W/"gh-etag"');
     });
 
+    it('sends If-None-Match and reuses the cached sha on 304', async () => {
+      const cachedSha = 'aaaabbbbccccddddeeeeffff0000111122223333';
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        const headers = init?.headers as Record<string, string>;
+        expect(headers?.['if-none-match']).toBe('W/"gh-etag"');
+        return new Response(null, { status: 304, headers: { etag: 'W/"gh-etag"' } });
+      });
+
+      const head = await fetchGitHubHead('test/repo', 'main', undefined, 10000, {
+        etag: 'W/"gh-etag"',
+        sha: cachedSha,
+      });
+      expect(head?.sha).toBe(cachedSha);
+      expect(head?.etag).toBe('W/"gh-etag"');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
     it('returns null when GitHub API fails without retrying permanent statuses', async () => {
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
         return new Response('404', { status: 404 });

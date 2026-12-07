@@ -620,7 +620,7 @@ describe('manifest proxy route', () => {
       const response = await request(app).head(`/proxy/manifest?t=${encodeURIComponent(token)}`);
       expect(response.status).toBe(200);
       expect(response.text).toBeFalsy();
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(fetchImpl).not.toHaveBeenCalled();
     } finally {
       cleanup();
     }

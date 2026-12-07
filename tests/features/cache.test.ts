@@ -58,6 +58,81 @@ describe('gateway stream cache', () => {
     expect(stats.coalesced).toBe(2);
   });
 
+  it('keeps coalesced followers running when the leader disconnects', async () => {
+    const cache = new GatewayStreamCache<{ streams: unknown[] }>();
+    const leader = new AbortController();
+    const follower = new AbortController();
+    let upstreamAborted = false;
+    let release!: () => void;
+
+    const fetcher = (signal: AbortSignal) =>
+      new Promise<{ value: { streams: unknown[] }; isPartial: boolean }>((resolve) => {
+        signal.addEventListener('abort', () => {
+          upstreamAborted = true;
+        });
+        release = () =>
+          resolve({ value: { streams: [{ url: 'https://test/shared.mp4' }] }, isPartial: false });
+      });
+
+    const first = cache.coalesce('abort-key', fetcher, { signal: leader.signal });
+    const second = cache.coalesce('abort-key', fetcher, { signal: follower.signal });
+
+    leader.abort();
+    await expect(first).rejects.toBeTruthy();
+    expect(upstreamAborted).toBe(false);
+
+    release();
+    const result = await second;
+    expect(result.value.streams).toHaveLength(1);
+    expect(result.coalesced).toBe(true);
+    expect(upstreamAborted).toBe(false);
+  });
+
+  it('aborts the shared upstream run only after every waiter disconnects', async () => {
+    const cache = new GatewayStreamCache<{ streams: unknown[] }>();
+    const firstClient = new AbortController();
+    const secondClient = new AbortController();
+    let upstreamSignal: AbortSignal | undefined;
+
+    const fetcher = (signal: AbortSignal) =>
+      new Promise<{ value: { streams: unknown[] }; isPartial: boolean }>((_resolve, reject) => {
+        upstreamSignal = signal;
+        signal.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), {
+          once: true,
+        });
+      });
+
+    const first = cache.coalesce('abort-all', fetcher, { signal: firstClient.signal });
+    const second = cache.coalesce('abort-all', fetcher, { signal: secondClient.signal });
+
+    firstClient.abort();
+    expect(upstreamSignal?.aborted).toBe(false);
+
+    secondClient.abort();
+    expect(upstreamSignal?.aborted).toBe(true);
+    await expect(first).rejects.toBeTruthy();
+    await expect(second).rejects.toBeTruthy();
+  });
+
+  it('rejects an already-aborted caller without starting upstream work', async () => {
+    const cache = new GatewayStreamCache<{ streams: unknown[] }>();
+    const caller = new AbortController();
+    let invoked = false;
+    caller.abort(new Error('client disconnected'));
+
+    await expect(
+      cache.coalesce(
+        'already-aborted',
+        async () => {
+          invoked = true;
+          return { value: { streams: [] }, isPartial: false };
+        },
+        { signal: caller.signal },
+      ),
+    ).rejects.toThrow('client disconnected');
+    expect(invoked).toBe(false);
+  });
+
   it('preserves the partial flag on fresh and coalesced responses', async () => {
     const cache = new GatewayStreamCache<{ streams: unknown[] }>();
     const fetcher = async () => {

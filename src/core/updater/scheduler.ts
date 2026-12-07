@@ -150,16 +150,29 @@ export class UpdaterScheduler {
 
     logger.info('updater.started', { fleet });
     try {
-      let remoteHead: { sha: string } | null = null;
+      const current = this.stateStores[fleet].get();
+      const cached = { etag: current.etag, sha: current.sha };
+      let remoteHead: { sha: string; etag?: string } | null = null;
       if (fleet === 'sa7') {
-        remoteHead = await fetchGitHubHead('SA7ANI/cb-providers', 'main', this.options.githubToken);
+        remoteHead = await fetchGitHubHead(
+          'SA7ANI/cb-providers',
+          'main',
+          this.options.githubToken,
+          undefined,
+          cached,
+        );
       } else if (fleet === 'nuvio') {
-        remoteHead = await fetchCodebergHead('eclipsia/nuvio-plugin', 'main');
+        remoteHead = await fetchCodebergHead('eclipsia/nuvio-plugin', 'main', undefined, cached);
       } else {
-        remoteHead = await fetchGitHubHead('Zenda-Cross/vega-providers', 'main', this.options.githubToken);
+        remoteHead = await fetchGitHubHead(
+          'Zenda-Cross/vega-providers',
+          'main',
+          this.options.githubToken,
+          undefined,
+          cached,
+        );
       }
 
-      const current = this.stateStores[fleet].get();
       if (!remoteHead) {
         this.stateStores[fleet].update({ lastCheck: Date.now(), lastError: 'Remote head fetch failed' });
         logger.warn('updater.failed', { fleet, error: 'Remote head fetch failed' });
@@ -167,7 +180,11 @@ export class UpdaterScheduler {
       }
 
       if (current.sha && current.sha === remoteHead.sha) {
-        this.stateStores[fleet].update({ lastCheck: Date.now(), lastError: null });
+        this.stateStores[fleet].update({
+          lastCheck: Date.now(),
+          etag: remoteHead.etag ?? current.etag,
+          lastError: null,
+        });
         logger.info('updater.head.resolved', { fleet, sha: remoteHead.sha, status: 'unchanged' });
         return 'ok';
       }
@@ -176,6 +193,7 @@ export class UpdaterScheduler {
 
       this.stateStores[fleet].update({
         sha: remoteHead.sha,
+        etag: remoteHead.etag ?? null,
         fetchedAt: Date.now(),
         lastCheck: Date.now(),
         lastSuccess: Date.now(),

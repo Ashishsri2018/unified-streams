@@ -7,7 +7,7 @@ const timer = setTimeout(() => {
 }, 5000);
 
 try {
-  const res = await fetch(url, { method: 'GET', signal: controller.signal });
+  const res = await fetch(url, { method: 'HEAD', signal: controller.signal });
   process.exit(res.ok ? 0 : 1);
 } catch {
   process.exit(1);

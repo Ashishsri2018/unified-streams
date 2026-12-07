@@ -8,6 +8,7 @@ import { INTERNAL_HEADERS } from '../../src/core/contract.js';
 import { MetadataResolver, parseCanonicalYear } from '../../src/core/metadata.js';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -235,6 +236,55 @@ describe('Metadata Forwarding between Gateway and Loopback Workers', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       'https://cinemeta.test/meta/series/tt9999999.json',
     );
+  });
+
+  it('caches upstream failures briefly instead of as a 60s not-found', async () => {
+    vi.useFakeTimers();
+    let cinemetaCalls = 0;
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('cinemeta.test')) {
+        cinemetaCalls += 1;
+        return Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
+      }
+      return Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const resolver = new MetadataResolver('https://cinemeta.test', 'tmdb-key', undefined, {
+      tmdbUrl: 'https://tmdb.test/3',
+    });
+    expect(await resolver.resolveImdb('series', 'tt5005005')).toBeNull();
+    expect(cinemetaCalls).toBe(1);
+
+    vi.advanceTimersByTime(6000);
+    expect(await resolver.resolveImdb('series', 'tt5005005')).toBeNull();
+    expect(cinemetaCalls).toBe(2);
+  });
+
+  it('keeps a definitive Cinemeta 404 cached for the not-found TTL', async () => {
+    vi.useFakeTimers();
+    let cinemetaCalls = 0;
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('cinemeta.test')) {
+        cinemetaCalls += 1;
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ movie_results: [], tv_results: [] }),
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const resolver = new MetadataResolver('https://cinemeta.test', 'tmdb-key', undefined, {
+      tmdbUrl: 'https://tmdb.test/3',
+    });
+    expect(await resolver.resolveImdb('series', 'tt4044044')).toBeNull();
+    expect(cinemetaCalls).toBe(1);
+
+    vi.advanceTimersByTime(6000);
+    expect(await resolver.resolveImdb('series', 'tt4044044')).toBeNull();
+    expect(cinemetaCalls).toBe(1);
   });
 
   it('forwards both IMDb and TMDB ids and shares the cache between them', async () => {

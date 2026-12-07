@@ -39,6 +39,7 @@ interface HeadFetchMeta {
 
 interface HeadFetchOptions {
   failureLevel?: 'warn' | 'debug';
+  allowNotModified?: boolean;
 }
 
 async function fetchHeadWithRetry(
@@ -57,6 +58,9 @@ async function fetchHeadWithRetry(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(url, { headers, signal: controller.signal });
+      if (res.status === 304 && options.allowNotModified) {
+        return res;
+      }
       if (res.ok) {
         if (attempt > 1) {
           logger.info('updater.head.resolved', { ...meta, status: res.status, attempt });
@@ -115,6 +119,7 @@ export async function fetchGitHubHead(
   branch = 'main',
   token?: string,
   timeoutMs = 10000,
+  cached?: { etag?: string | null; sha?: string | null },
 ): Promise<RemoteHead | null> {
   const url = `https://api.github.com/repos/${repo}/commits/${branch}`;
   const headers: Record<string, string> = {
@@ -122,12 +127,20 @@ export async function fetchGitHubHead(
     'user-agent': 'unified-streams-updater',
   };
   if (token) headers['authorization'] = `Bearer ${token}`;
+  if (cached?.etag) headers['if-none-match'] = cached.etag;
 
-  const res = await fetchHeadWithRetry(url, headers, timeoutMs, {
-    repo,
-    endpoint: 'github.commits',
-  });
+  const res = await fetchHeadWithRetry(
+    url,
+    headers,
+    timeoutMs,
+    { repo, endpoint: 'github.commits' },
+    { allowNotModified: true },
+  );
   if (!res) return null;
+  if (res.status === 304) {
+    if (!cached?.sha) return null;
+    return { sha: cached.sha, etag: cached.etag ?? undefined };
+  }
 
   try {
     const json = (await res.json()) as { sha?: string };
@@ -159,20 +172,26 @@ export async function fetchCodebergHead(
   repo: string,
   branch = 'main',
   timeoutMs = 10000,
+  cached?: { etag?: string | null; sha?: string | null },
 ): Promise<RemoteHead | null> {
   const branchUrl = `https://codeberg.org/api/v1/repos/${repo}/branches/${encodeURIComponent(branch)}`;
   const headers: Record<string, string> = {
     'accept': 'application/json',
     'user-agent': 'unified-streams-updater',
   };
+  if (cached?.etag) headers['if-none-match'] = cached.etag;
 
   const branchRes = await fetchHeadWithRetry(
     branchUrl,
     headers,
     timeoutMs,
     { repo, endpoint: 'codeberg.branch' },
-    { failureLevel: 'debug' },
+    { failureLevel: 'debug', allowNotModified: true },
   );
+  if (branchRes?.status === 304) {
+    if (!cached?.sha) return null;
+    return { sha: cached.sha, etag: cached.etag ?? undefined };
+  }
   if (branchRes?.ok) {
     try {
       const json = (await branchRes.json()) as CodebergBranchResponse;
@@ -195,10 +214,17 @@ export async function fetchCodebergHead(
 
   // Fallback: query commits with sha=branch
   const commitsUrl = `https://codeberg.org/api/v1/repos/${repo}/commits?sha=${encodeURIComponent(branch)}&limit=1`;
-  const commitsRes = await fetchHeadWithRetry(commitsUrl, headers, timeoutMs, {
-    repo,
-    endpoint: 'codeberg.commits',
-  });
+  const commitsRes = await fetchHeadWithRetry(
+    commitsUrl,
+    headers,
+    timeoutMs,
+    { repo, endpoint: 'codeberg.commits' },
+    { allowNotModified: true },
+  );
+  if (commitsRes?.status === 304) {
+    if (!cached?.sha) return null;
+    return { sha: cached.sha, etag: cached.etag ?? undefined };
+  }
   if (!commitsRes?.ok) return null;
 
   try {

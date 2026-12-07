@@ -23,7 +23,7 @@ import {
   applyRuntimeConfigToEnv,
   createRuntimeConfigStore,
 } from './core/runtimeConfig.js';
-import type { SegmentProxyRuntime } from './addon/manifestProxy.js';
+import { closeManifestProxyAgent, type SegmentProxyRuntime } from './addon/manifestProxy.js';
 import { RemoteSettingsClient, type RemoteSettingsBlob } from './core/remoteSettings.js';
 import { WorkerClient } from './core/workerClient.js';
 import { MetadataResolver } from './core/metadata.js';
@@ -418,6 +418,9 @@ async function main(): Promise<void> {
       server.closeIdleConnections();
     });
     await withTimeout(stopFleets(), 5000);
+    if (ctx.manifestProxy) {
+      await withTimeout(closeManifestProxyAgent(ctx.manifestProxy), 2000);
+    }
     uninstallConsoleGuard();
     await withTimeout(logger.close(), 2000);
     process.exit(0);

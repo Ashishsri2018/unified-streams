@@ -563,6 +563,31 @@ type FetchResult =
   | { ok: true; body: string; contentType: string; finalUrl: string }
   | { ok: false; reason: 'upstream' | 'timeout' };
 
+// HLS players re-fetch master and media playlists every few seconds. Reusing
+// one dispatcher keeps the TCP/TLS pool warm; DNS is still validated and pinned
+// per connection inside the lookup hook, so this does not weaken rebinding
+// protection.
+const manifestAgents = new WeakMap<ManifestProxyRuntime, Agent>();
+
+function getManifestAgent(
+  runtime: ManifestProxyRuntime,
+  lookupHost: (hostname: string) => Promise<string[]>,
+): Agent {
+  let agent = manifestAgents.get(runtime);
+  if (!agent) {
+    agent = new Agent({ connect: { lookup: pinnedLookup(lookupHost) } });
+    manifestAgents.set(runtime, agent);
+  }
+  return agent;
+}
+
+export async function closeManifestProxyAgent(runtime: ManifestProxyRuntime): Promise<void> {
+  const agent = manifestAgents.get(runtime);
+  if (!agent) return;
+  manifestAgents.delete(runtime);
+  await agent.close().catch(() => undefined);
+}
+
 async function fetchManifest(
   startUrl: string,
   runtime: ManifestProxyRuntime,
@@ -571,7 +596,7 @@ async function fetchManifest(
 ): Promise<FetchResult> {
   const lookupHost = runtime.lookupHost ?? defaultLookupHost;
   const fetchImpl = runtime.fetchImpl ?? fetch;
-  const agent = runtime.fetchImpl ? null : new Agent({ connect: { lookup: pinnedLookup(lookupHost) } });
+  const agent = runtime.fetchImpl ? null : getManifestAgent(runtime, lookupHost);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), runtime.timeoutMs ?? FETCH_TIMEOUT_MS);
   try {
@@ -650,7 +675,6 @@ async function fetchManifest(
     return { ok: false, reason: 'upstream' };
   } finally {
     clearTimeout(timer);
-    if (agent) await agent.close().catch(() => undefined);
   }
 }
 
@@ -687,8 +711,6 @@ export async function handleManifestProxyRoute(
   }
 
   const autoHeaders = verified.headers ?? {};
-  const result = await fetchManifest(verified.url, runtime, autoHeaders, entry.id);
-  const durationMs = Date.now() - startedAt;
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex').slice(0, 12);
   const host = (() => {
     try {
@@ -697,6 +719,23 @@ export async function handleManifestProxyRoute(
       return 'invalid';
     }
   })();
+
+  // HEAD is a liveness/capability probe: validate the token and allowlist but
+  // do not fetch the upstream playlist.
+  if (req.method === 'HEAD') {
+    setProxyResponseHeaders(res);
+    logger.info('manifest_proxy_served', {
+      host,
+      status: 200,
+      durationMs: Date.now() - startedAt,
+      tokenHash,
+    });
+    res.status(200).end();
+    return;
+  }
+
+  const result = await fetchManifest(verified.url, runtime, autoHeaders, entry.id);
+  const durationMs = Date.now() - startedAt;
 
   if (!result.ok) {
     const status = result.reason === 'timeout' ? 504 : 502;
@@ -713,10 +752,6 @@ export async function handleManifestProxyRoute(
 
   setProxyResponseHeaders(res);
   logger.info('manifest_proxy_served', { host, status: 200, durationMs, tokenHash });
-  if (req.method === 'HEAD') {
-    res.status(200).end();
-    return;
-  }
   const baseUrl =
     publicBaseUrl?.replace(/\/+$/, '') ||
     `${req.protocol}://${req.get('host') ?? 'localhost'}`;

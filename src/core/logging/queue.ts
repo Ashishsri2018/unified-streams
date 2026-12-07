@@ -17,6 +17,7 @@ export interface LogQueueMetrics {
 
 export class LogQueue {
   private queue: LogEvent[] = [];
+  private head = 0;
   private timer: NodeJS.Timeout | null = null;
   private isFlushing = false;
   private activeFlush: Promise<void> | null = null;
@@ -47,19 +48,37 @@ export class LogQueue {
     }
   }
 
+  private depth(): number {
+    return this.queue.length - this.head;
+  }
+
+  private takeBatch(size: number): LogEvent[] {
+    const end = Math.min(this.queue.length, this.head + size);
+    const batch = this.queue.slice(this.head, end);
+    this.head = end;
+    if (this.head >= this.queue.length) {
+      this.queue = [];
+      this.head = 0;
+    } else if (this.head >= 1024) {
+      this.queue = this.queue.slice(this.head);
+      this.head = 0;
+    }
+    return batch;
+  }
+
   enqueue(event: LogEvent): void {
     if (this.closed) {
       this.metrics.dropped++;
       return;
     }
     this.metrics.enqueued++;
-    if (this.queue.length >= this.options.maxSize) {
-      this.queue.shift(); // Drop oldest
+    if (this.depth() >= this.options.maxSize) {
+      this.head += 1; // Drop oldest without O(n) shifting
       this.metrics.dropped++;
     }
     this.queue.push(event);
 
-    if (this.queue.length >= this.options.batchSize) {
+    if (this.depth() >= this.options.batchSize) {
       void this.flush();
     }
   }
@@ -69,11 +88,11 @@ export class LogQueue {
       await this.activeFlush;
       return;
     }
-    if (this.queue.length === 0) return;
+    if (this.depth() === 0) return;
     this.isFlushing = true;
 
     const task = (async () => {
-      const batch = this.queue.splice(0, this.options.batchSize);
+      const batch = this.takeBatch(this.options.batchSize);
       try {
         for (const sink of this.sinks) {
           if (sink.writeBatch) {
@@ -97,7 +116,7 @@ export class LogQueue {
     } finally {
       this.isFlushing = false;
       this.activeFlush = null;
-      if (this.queue.length >= this.options.batchSize) {
+      if (this.depth() >= this.options.batchSize) {
         void this.flush();
       }
     }
@@ -108,7 +127,7 @@ export class LogQueue {
   }
 
   getDepth(): number {
-    return this.queue.length;
+    return this.depth();
   }
 
   dispose(): void {
@@ -128,7 +147,7 @@ export class LogQueue {
     if (this.activeFlush) {
       await this.activeFlush;
     }
-    while (this.queue.length > 0) {
+    while (this.depth() > 0) {
       await this.flush();
     }
     for (const sink of this.sinks) {

@@ -55,4 +55,39 @@ describe("tarball reader", () => {
       /missing a top-level directory/,
     );
   });
+
+  it("rejects archives that exceed the entry limit", async () => {
+    const archive = await createTarGz({
+      "root/a.txt": "a",
+      "root/b.txt": "b",
+      "root/c.txt": "c",
+    });
+    await expect(readTarGz(archive, { maxEntries: 2 })).rejects.toThrow(
+      /entry limit/,
+    );
+  });
+
+  it("rejects archives that exceed the total byte limit", async () => {
+    const archive = await createTarGz({
+      "root/a.txt": "aaaa",
+      "root/b.txt": "bbbb",
+    });
+    await expect(readTarGz(archive, { maxTotalBytes: 5 })).rejects.toThrow(
+      /byte limit/,
+    );
+  });
+
+  it("rejects archives that exceed the compressed byte limit", async () => {
+    const archive = await createTarGz({ "root/a.txt": "a" });
+    await expect(readTarGz(archive, { maxCompressedBytes: 1 })).rejects.toThrow(
+      /byte limit/,
+    );
+  });
+
+  it("rejects archives with an excessive decompression ratio", async () => {
+    const archive = craftTarGz([
+      { name: "root/bomb.bin", content: Buffer.alloc(4 * 1024 * 1024) },
+    ]);
+    await expect(readTarGz(archive)).rejects.toThrow();
+  });
 });

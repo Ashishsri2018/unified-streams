@@ -111,6 +111,22 @@ describe('GET /api/providers/catalog', () => {
     expect(res.body).toMatchObject({ ok: false, error: 'unavailable', fleets: [] });
   });
 
+  it('caches an all-fleet failure briefly instead of refanning out per request', async () => {
+    const failing = {
+      fleet: 'sa7',
+      baseUrl: 'http://127.0.0.1:7001',
+      getProviders: vi.fn().mockRejectedValue(new Error('down')),
+      getHealth: vi.fn(),
+      fetchStream: vi.fn(),
+      reload: vi.fn(),
+    } as unknown as WorkerClient;
+    const app = makeApp({ sa7: failing, nuvio: failing, vega: failing });
+
+    expect((await request(app).get('/api/providers/catalog')).body.ok).toBe(false);
+    expect((await request(app).get('/api/providers/catalog')).body.ok).toBe(false);
+    expect(failing.getProviders).toHaveBeenCalledTimes(3);
+  });
+
   it('supports HEAD without worker fan-out and caches GET results', async () => {
     const sa7 = catalogWorker('sa7', [provider('a')]);
     const app = makeApp({ sa7, nuvio: catalogWorker('nuvio', []), vega: catalogWorker('vega', []) });

@@ -90,6 +90,9 @@ export async function handleStreamRoute(
   const rawType = req.params.type;
   const rawId = req.params.id;
   const requestId = sanitizeRequestId(req.headers['x-request-id']);
+  const startedAt = Date.now();
+  const route = '/stream/:type/:id.json';
+  let fleetReport: Array<{ fleet: string; outcome?: string; streams: number }> | undefined;
 
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -210,76 +213,136 @@ export async function handleStreamRoute(
     canShowFilterNotice && requestBaseUrl ? `:${requestBaseUrl}` : '';
   const cacheKey = `${rawConfig}:${rawType}:${canonicalId}:${policyVersion}:${ctx.addonVersion}${proxyCachePart}${filterNoticeCachePart}`;
 
+  logger.log({
+    level: 'info',
+    event: 'stream.request.started',
+    requestId,
+    route,
+    type: rawType,
+    contentId: canonicalId,
+  });
+
   try {
-    const { value, hit } = await ctx.cache.coalesce(cacheKey, async () => {
-      const selectedFleets = userConfig.backends.filter((b) => ctx.workers[b]);
-      const remainingMs = Math.max(1, deadlineAt - Date.now());
-      const workerTimeoutMs = Math.min(ctx.workerTimeoutMs, remainingMs);
-      const fleetPromises = selectedFleets.map(async (fleetName) => {
-        const worker = ctx.workers[fleetName];
-        const resStream = await worker.fetchStream(
-          rawType,
-          forwardId,
-          rawConfig,
-          workerTimeoutMs,
-          requestId,
-          forwardedMeta,
-          requestController.signal,
-        );
-        return { fleet: fleetName, streams: resStream.streams, outcome: resStream.outcome };
-      });
+    const { value, hit, coalesced, isPartial } = await ctx.cache.coalesce(
+      cacheKey,
+      async (signal) => {
+        const selectedFleets = userConfig.backends.filter((b) => ctx.workers[b]);
+        const remainingMs = Math.max(1, deadlineAt - Date.now());
+        const workerTimeoutMs = Math.min(ctx.workerTimeoutMs, remainingMs);
+        const fleetPromises = selectedFleets.map(async (fleetName) => {
+          const worker = ctx.workers[fleetName];
+          const resStream = await worker.fetchStream(
+            rawType,
+            forwardId,
+            rawConfig,
+            workerTimeoutMs,
+            requestId,
+            forwardedMeta,
+            signal,
+          );
+          return { fleet: fleetName, streams: resStream.streams, outcome: resStream.outcome };
+        });
 
-      const results = await Promise.all(fleetPromises);
-      const isAnyPartial = results.some((r) => r.outcome === 'timeout' || r.outcome === 'error');
+        const results = await Promise.all(fleetPromises);
+        fleetReport = results.map((r) => ({
+          fleet: r.fleet,
+          outcome: r.outcome,
+          streams: r.streams.length,
+        }));
+        const isAnyPartial = results.some((r) => r.outcome === 'timeout' || r.outcome === 'error');
 
-      const inputs: FleetStreamsInput[] = results.map((r) => ({ fleet: r.fleet, streams: r.streams }));
-      const merged = mergeAndFilterStreamsWithReport(
-        inputs,
-        filterConfig,
-        ctx.maxStreams,
-        ctx.manifestProxy && proxyBaseUrl
-          ? {
-              baseUrl: proxyBaseUrl,
-              secret: ctx.manifestProxy.secret,
-              ttlMs: ctx.manifestProxy.ttlMs,
-              store: ctx.manifestProxy.store,
-              now: ctx.manifestProxy.now,
-            }
-          : undefined,
-      );
-      const gramCinemaRefresh = ctx.gramCinemaRefresh;
-      const survivingStreams =
-        gramCinemaRefresh && proxyBaseUrl
-          ? merged.streams.map((stream) =>
-              rewriteGramCinemaStreamUrl(stream, {
+        const inputs: FleetStreamsInput[] = results.map((r) => ({ fleet: r.fleet, streams: r.streams }));
+        const merged = mergeAndFilterStreamsWithReport(
+          inputs,
+          filterConfig,
+          ctx.maxStreams,
+          ctx.manifestProxy && proxyBaseUrl
+            ? {
                 baseUrl: proxyBaseUrl,
-                secret: gramCinemaRefresh.secret,
-                ttlMs: GRAMCINEMA_REFRESH_TOKEN_TTL_MS,
-                now: gramCinemaRefresh.now?.(),
-              }),
-            )
-          : merged.streams;
-      const streams =
-        survivingStreams.length === 0 && merged.filteredByFleet.length > 0
-          ? buildFilteredOutStreams(
-              merged.filteredByFleet,
-              filterConfig,
-              `${requestBaseUrl ?? getPublicBaseUrl(req, ctx.publicBaseUrl)}/#filters`,
-            )
-          : survivingStreams;
+                secret: ctx.manifestProxy.secret,
+                ttlMs: ctx.manifestProxy.ttlMs,
+                store: ctx.manifestProxy.store,
+                now: ctx.manifestProxy.now,
+              }
+            : undefined,
+        );
+        const gramCinemaRefresh = ctx.gramCinemaRefresh;
+        const survivingStreams =
+          gramCinemaRefresh && proxyBaseUrl
+            ? merged.streams.map((stream) =>
+                rewriteGramCinemaStreamUrl(stream, {
+                  baseUrl: proxyBaseUrl,
+                  secret: gramCinemaRefresh.secret,
+                  ttlMs: GRAMCINEMA_REFRESH_TOKEN_TTL_MS,
+                  now: gramCinemaRefresh.now?.(),
+                }),
+              )
+            : merged.streams;
+        const streams =
+          survivingStreams.length === 0 && merged.filteredByFleet.length > 0
+            ? buildFilteredOutStreams(
+                merged.filteredByFleet,
+                filterConfig,
+                `${requestBaseUrl ?? getPublicBaseUrl(req, ctx.publicBaseUrl)}/#filters`,
+              )
+            : survivingStreams;
 
-      return {
-        value: { streams },
-        isPartial: isAnyPartial && streams.length > 0,
-      };
-    });
+        return {
+          value: { streams },
+          isPartial: isAnyPartial && streams.length > 0,
+        };
+      },
+      { signal: requestController.signal },
+    );
 
+    const cacheStatus = coalesced ? 'coalesced' : hit ? 'hit' : 'miss';
     setStreamCacheHeaders(res);
-    res.setHeader('X-Cache', hit ? 'hit' : 'miss');
-
+    res.setHeader('X-Cache', cacheStatus);
     res.status(200).json(value);
+
+    logger.log({
+      level: 'info',
+      event: 'stream.request.completed',
+      requestId,
+      route,
+      type: rawType,
+      contentId: canonicalId,
+      outcome: value.streams.length > 0 ? 'ok' : 'empty',
+      durationMs: Date.now() - startedAt,
+      streams: value.streams.length,
+      meta: { cache: cacheStatus, partial: isPartial, fleets: fleetReport },
+    });
+    logger.log({
+      level: 'debug',
+      event:
+        cacheStatus === 'coalesced'
+          ? 'cache.coalesced'
+          : cacheStatus === 'hit'
+            ? 'cache.hit'
+            : 'cache.miss',
+      requestId,
+      route,
+      type: rawType,
+      contentId: canonicalId,
+      durationMs: Date.now() - startedAt,
+    });
   } catch (err) {
-    logger.error('stream_handler_failed', err, { requestId, type: rawType, id: rawId });
+    const durationMs = Date.now() - startedAt;
+    if (!requestController.signal.aborted) {
+      logger.log({
+        level: 'error',
+        event: 'stream.request.failed',
+        requestId,
+        route,
+        type: rawType,
+        contentId: canonicalId,
+        durationMs,
+        error:
+          err instanceof Error
+            ? { name: err.name, message: err.message, stack: err.stack }
+            : { name: 'Error', message: String(err) },
+      });
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ streams: [] });
   }

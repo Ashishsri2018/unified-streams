@@ -267,32 +267,34 @@ export function mergeAndFilterStreamsWithReport(
 
   // Sort: direct before external, then by resolution descending, then container,
   // then fleet priority so duplicate URLs resolve to Nuvio before Vega/SA7.
-  normalizedList.sort((a, b) => {
-    const aExt = a.stream.externalUrl ? 1 : 0;
-    const bExt = b.stream.externalUrl ? 1 : 0;
-    if (aExt !== bExt) return aExt - bExt;
-
-    const aRes = inferResolution(a.stream) || 0;
-    const bRes = inferResolution(b.stream) || 0;
-    if (aRes !== bRes) return bRes - aRes;
-
-    const aRank = getContainerRank(a.stream.url || a.stream.externalUrl);
-    const bRank = getContainerRank(b.stream.url || b.stream.externalUrl);
-    if (aRank !== bRank) return aRank - bRank;
-
-    // If the same URL arrives with and without DRM metadata, keep the DRM-bearing copy.
-    const aDrm = a.stream.drm ? 0 : 1;
-    const bDrm = b.stream.drm ? 0 : 1;
-    if (aDrm !== bDrm) return aDrm - bDrm;
-
-    return fleetPriority(a.fleet) - fleetPriority(b.fleet);
-  });
+  // Decorate once so each stream's keys are inferred once instead of on every
+  // comparator call.
+  const sortedList = normalizedList
+    .map(({ stream, fleet }) => ({
+      stream,
+      fleet,
+      external: stream.externalUrl ? 1 : 0,
+      resolution: inferResolution(stream) || 0,
+      containerRank: getContainerRank(stream.url || stream.externalUrl),
+      // If the same URL arrives with and without DRM metadata, keep the
+      // DRM-bearing copy.
+      drm: stream.drm ? 0 : 1,
+      priority: fleetPriority(fleet),
+    }))
+    .sort(
+      (a, b) =>
+        a.external - b.external ||
+        b.resolution - a.resolution ||
+        a.containerRank - b.containerRank ||
+        a.drm - b.drm ||
+        a.priority - b.priority,
+    );
 
   // Deduplicate and apply filters
   const seenKeys = new Set<string>();
   const finalStreams: StremioStream[] = [];
 
-  for (const { stream, fleet } of normalizedList) {
+  for (const { stream, fleet } of sortedList) {
     const key = getStreamDedupeKey(stream);
     if (key && seenKeys.has(key)) continue;
 

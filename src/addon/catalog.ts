@@ -10,9 +10,10 @@ import {
 } from './ui/shared.js';
 
 const CATALOG_TTL_MS = 15000;
+const CATALOG_FAILURE_TTL_MS = 5000;
 const WORKER_TIMEOUT_MS = 1500;
 
-let cached: { key: string; at: number; payload: PublicCatalog } | null = null;
+let cached: { key: string; at: number; ttlMs: number; payload: PublicCatalog } | null = null;
 
 export function resetCatalogCache(): void {
   cached = null;
@@ -88,7 +89,7 @@ export async function handleProviderCatalog(req: Request, res: Response, ctx: St
   }
 
   const key = ctx.getPolicyVersion?.() ?? ctx.policyVersion;
-  if (cached && cached.key === key && Date.now() - cached.at < CATALOG_TTL_MS) {
+  if (cached && cached.key === key && Date.now() - cached.at < cached.ttlMs) {
     res.status(200).json(cached.payload);
     return;
   }
@@ -99,6 +100,13 @@ export async function handleProviderCatalog(req: Request, res: Response, ctx: St
   } catch {
     payload = buildFailure(new Date().toISOString());
   }
-  if (payload.ok) cached = { key, at: Date.now(), payload };
+  // Cache failures briefly too: without this an outage turns every public
+  // request into another full 3 x 1500 ms worker fan-out.
+  cached = {
+    key,
+    at: Date.now(),
+    ttlMs: payload.ok ? CATALOG_TTL_MS : CATALOG_FAILURE_TTL_MS,
+    payload,
+  };
   res.status(200).json(payload);
 }

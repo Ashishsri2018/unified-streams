@@ -5,12 +5,23 @@ import { WorkerSnapshot } from '../telemetry.js';
 
 export interface UpdaterState {
   sha: string | null;
+  etag: string | null;
   fetchedAt: number | null;
   lastCheck: number | null;
   lastSuccess: number | null;
   nextRun: number | null;
   lastError: string | null;
 }
+
+const DEFAULT_STATE: UpdaterState = {
+  sha: null,
+  etag: null,
+  fetchedAt: null,
+  lastCheck: null,
+  lastSuccess: null,
+  nextRun: null,
+  lastError: null,
+};
 
 export class UpdaterStateStore {
   private readonly filePath: string;
@@ -25,19 +36,15 @@ export class UpdaterStateStore {
     if (fs.existsSync(this.filePath)) {
       try {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
-        return JSON.parse(raw) as UpdaterState;
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return { ...DEFAULT_STATE, ...(parsed as Partial<UpdaterState>) };
+        }
       } catch {
         // Fall back to default
       }
     }
-    return {
-      sha: null,
-      fetchedAt: null,
-      lastCheck: null,
-      lastSuccess: null,
-      nextRun: null,
-      lastError: null,
-    };
+    return { ...DEFAULT_STATE };
   }
 
   get(): UpdaterState {

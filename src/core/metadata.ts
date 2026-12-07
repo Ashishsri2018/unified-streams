@@ -45,6 +45,11 @@ interface TmdbCandidate {
   year?: number;
 }
 
+interface TmdbFindResult {
+  tmdbId?: number;
+  unavailable: boolean;
+}
+
 export class MetadataResolver {
   private cache = new Map<string, CacheItem>();
   private readonly cinemetaUrl: string;
@@ -165,58 +170,70 @@ export class MetadataResolver {
 
     const ctx = this.abortable(this.metadataBudgetMs, signal);
     try {
-      let title = '';
-      let year: number | undefined;
-      let tmdbId: number | undefined;
-      let cinemetaMiss = false;
-
-      try {
-        const res = await fetch(`${this.cinemetaUrl}/meta/${type}/${imdbId}.json`, {
-          signal: ctx.signal,
-        });
-        if (!res.ok) {
-          cinemetaMiss = true;
-        } else {
+      // Cinemeta often lacks a TMDB mapping (especially for anime and regional
+      // titles), so ask TMDB directly as well. The two lookups are independent;
+      // running them together keeps the chain inside the tight request budget.
+      const cinemetaPromise = (async (): Promise<{
+        title: string;
+        year?: number;
+        tmdbId?: number;
+        status: 'ok' | 'not_found' | 'unavailable';
+      }> => {
+        try {
+          const res = await fetch(`${this.cinemetaUrl}/meta/${type}/${imdbId}.json`, {
+            signal: ctx.signal,
+          });
+          if (!res.ok) {
+            return {
+              title: '',
+              status: res.status === 404 ? 'not_found' : 'unavailable',
+            };
+          }
           const json = (await res.json()) as {
             meta?: { name?: string; year?: number | string; moviedb_id?: number };
           };
           if (!json?.meta) {
-            cinemetaMiss = true;
-          } else {
-            title = json.meta.name || '';
-            year = parseCanonicalYear(json.meta.year);
-            const moviedbId = json.meta.moviedb_id;
-            if (
+            return { title: '', status: 'not_found' };
+          }
+          const moviedbId = json.meta.moviedb_id;
+          return {
+            title: json.meta.name || '',
+            year: parseCanonicalYear(json.meta.year),
+            tmdbId:
               typeof moviedbId === 'number' &&
               Number.isSafeInteger(moviedbId) &&
               moviedbId > 0
-            ) {
-              tmdbId = moviedbId;
-            }
-          }
+                ? moviedbId
+                : undefined,
+            status: 'ok',
+          };
+        } catch {
+          return { title: '', status: 'unavailable' };
         }
-      } catch {
-        cinemetaMiss = true;
-      }
+      })();
+      const findPromise: Promise<TmdbFindResult> = this.tmdbApiKey
+        ? this.findTmdbByImdb(type, imdbId, ctx.signal)
+        : Promise.resolve({ unavailable: false });
 
-      // Cinemeta often lacks a TMDB mapping (especially for anime and
-      // regional titles). Ask TMDB directly so every fleet receives both ids.
-      if (tmdbId === undefined) {
-        const found = await this.findTmdbByImdb(type, imdbId, ctx.signal);
-        if (found !== undefined) {
-          tmdbId = found;
-          if (!title || year === undefined) {
-            const detail = await this.resolveTmdb(type, found, ctx.signal);
-            if (detail) {
-              if (!title) title = detail.title;
-              year = year ?? detail.year;
-            }
+      const [cinemeta, find] = await Promise.all([cinemetaPromise, findPromise]);
+      let title = cinemeta.title;
+      let year = cinemeta.year;
+      let tmdbId = cinemeta.tmdbId;
+
+      if (tmdbId === undefined && find.tmdbId !== undefined) {
+        tmdbId = find.tmdbId;
+        if (!title || year === undefined) {
+          const detail = await this.resolveTmdb(type, find.tmdbId, ctx.signal);
+          if (detail) {
+            if (!title) title = detail.title;
+            year = year ?? detail.year;
           }
         }
       }
 
       if (!title && tmdbId === undefined) {
-        this.cacheError(cacheKey, ctx, cinemetaMiss ? 404 : undefined);
+        const definitiveMiss = cinemeta.status === 'not_found' && !find.unavailable;
+        this.cacheError(cacheKey, ctx, definitiveMiss ? 404 : undefined);
         return null;
       }
 
@@ -351,8 +368,8 @@ export class MetadataResolver {
     imdbId: string,
     signal: AbortSignal,
     timeoutMs?: number,
-  ): Promise<number | undefined> {
-    if (!this.tmdbApiKey) return undefined;
+  ): Promise<TmdbFindResult> {
+    if (!this.tmdbApiKey) return { unavailable: false };
 
     const ctx = this.abortable(timeoutMs ?? this.metadataBudgetMs, signal);
     try {
@@ -362,7 +379,7 @@ export class MetadataResolver {
       const res = await fetch(`${this.tmdbUrl}/find/${encodeURIComponent(imdbId)}?${params.toString()}`, {
         signal: ctx.signal,
       });
-      if (!res.ok) return undefined;
+      if (!res.ok) return { unavailable: true };
 
       const json = (await res.json()) as {
         movie_results?: unknown[];
@@ -371,11 +388,13 @@ export class MetadataResolver {
       const results = type === 'movie' ? json.movie_results : json.tv_results;
       for (const raw of Array.isArray(results) ? results : []) {
         const id = (raw as { id?: unknown } | null)?.id;
-        if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) return id;
+        if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) {
+          return { tmdbId: id, unavailable: false };
+        }
       }
-      return undefined;
+      return { unavailable: false };
     } catch {
-      return undefined;
+      return { unavailable: true };
     } finally {
       ctx.cleanup();
     }
@@ -558,10 +577,10 @@ export class MetadataResolver {
 
         if (!meta.tmdbId && meta.imdbId && remaining() >= 300) {
           const found = await this.findTmdbByImdb(type, meta.imdbId, ctx.signal, remaining());
-          if (found) {
-            meta.tmdbId = found;
+          if (found.tmdbId !== undefined) {
+            meta.tmdbId = found.tmdbId;
             if (!meta.title || meta.year === undefined) {
-              const detail = await this.resolveTmdb(lookupType, found, ctx.signal, remaining());
+              const detail = await this.resolveTmdb(lookupType, found.tmdbId, ctx.signal, remaining());
               if (detail) {
                 if (!meta.title) meta.title = detail.title;
                 meta.year = meta.year ?? detail.year;
