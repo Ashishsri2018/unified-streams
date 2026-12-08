@@ -1,4 +1,5 @@
 import { logger } from '../logger.js';
+import { DEFAULT_BRANCH, isSafeBranchName } from './sources.js';
 
 export interface RemoteHead {
   sha: string;
@@ -116,7 +117,7 @@ async function fetchHeadWithRetry(
 
 export async function fetchGitHubHead(
   repo: string,
-  branch = 'main',
+  branch = DEFAULT_BRANCH,
   token?: string,
   timeoutMs = 10000,
   cached?: { etag?: string | null; sha?: string | null },
@@ -166,16 +167,6 @@ export async function fetchGitHubHead(
     });
     return null;
   }
-}
-
-function isSafeBranchName(value: string): boolean {
-  if (value.length === 0 || value.length > 200) return false;
-  return value.split('/').every((segment) =>
-    segment.length > 0 &&
-    segment !== '.' &&
-    segment !== '..' &&
-    /^[A-Za-z0-9_.-]+$/.test(segment),
-  );
 }
 
 export async function fetchGitHubDefaultBranch(
@@ -266,7 +257,7 @@ export async function fetchCodebergDefaultBranch(
 
 export async function fetchCodebergHead(
   repo: string,
-  branch = 'main',
+  branch = DEFAULT_BRANCH,
   timeoutMs = 10000,
   cached?: { etag?: string | null; sha?: string | null },
 ): Promise<RemoteHead | null> {

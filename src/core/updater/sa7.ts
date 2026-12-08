@@ -1,8 +1,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { readTarGz } from '../tarball.js';
+import { DEFAULT_SOURCE_REPOS } from './sources.js';
 
-export const SA7_UPSTREAM_REPO = 'SA7ANI/cb-providers';
+const UPSTREAM_REPO = DEFAULT_SOURCE_REPOS.sa7;
 const PROVIDER_PATH = /^providers\/[A-Za-z0-9._-]+\.js$/;
 const MAX_MANIFEST_CHARS = 2_000_000;
 const MAX_PROVIDER_CHARS = 5_000_000;
@@ -275,7 +276,7 @@ export async function updateSa7Providers(options: Sa7UpdateOptions): Promise<Sa7
   const token = options.githubToken;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
-  const repo = options.source ?? SA7_UPSTREAM_REPO;
+  const repo = options.source ?? UPSTREAM_REPO;
   const fleetDir = path.join(options.dataDir, 'sa7');
   const root = path.join(fleetDir, 'cb-providers');
 

@@ -29,6 +29,7 @@ import { WorkerClient } from './core/workerClient.js';
 import { MetadataResolver } from './core/metadata.js';
 import { createGatewayApp } from './addon/app.js';
 import { UpdaterScheduler } from './core/updater/scheduler.js';
+import { DEFAULT_SOURCE_REPOS } from './core/updater/sources.js';
 import {
   closeServer,
   createInternalServer,
@@ -191,11 +192,11 @@ async function main(): Promise<void> {
     maxHours: env.UPDATE_INTERVAL_MAX_HOURS,
     githubToken: env.GITHUB_TOKEN,
     updateOnStart: env.UPDATE_ON_START,
-    nuvioSource: env.NUVIO_SOURCE ?? 'eclipsia/nuvio-plugin',
+    nuvioSource: env.NUVIO_SOURCE ?? DEFAULT_SOURCE_REPOS.nuvio,
     nuvioBranch: env.NUVIO_BRANCH ?? null,
-    sa7Source: env.SA7_SOURCE ?? 'SA7ANI/cb-providers',
+    sa7Source: env.SA7_SOURCE ?? DEFAULT_SOURCE_REPOS.sa7,
     sa7Branch: env.SA7_BRANCH ?? null,
-    vegaSource: env.VEGA_SOURCE ?? 'Zenda-Cross/vega-providers',
+    vegaSource: env.VEGA_SOURCE ?? DEFAULT_SOURCE_REPOS.vega,
     vegaBranch: env.VEGA_BRANCH ?? null,
   });
 

@@ -21,6 +21,10 @@ import {
   fetchGitHubDefaultBranch,
 } from '../../src/core/updater/fetchers.js';
 import { updateSa7Providers } from '../../src/core/updater/sa7.js';
+import {
+  BRANCH_FALLBACK_TTL_MS,
+  BRANCH_RESOLUTION_TTL_MS,
+} from '../../src/core/updater/sources.js';
 import { WorkerClient } from '../../src/core/workerClient.js';
 
 describe('updater scheduler fleet updates', () => {
@@ -46,6 +50,7 @@ describe('updater scheduler fleet updates', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.resetAllMocks();
     if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -287,6 +292,74 @@ describe('updater scheduler fleet updates', () => {
       etag: null,
       sha: null,
     });
+
+    scheduler.stop();
+  });
+
+  it('retries branch resolution after a fallback instead of pinning main', async () => {
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(now);
+    vi.mocked(fetchCodebergDefaultBranch)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('pages');
+    vi.mocked(fetchCodebergHead).mockResolvedValue({ sha });
+
+    const { workers } = makeWorkers(true);
+    const scheduler = new UpdaterScheduler(workers, {
+      dataDir: tmpDir,
+      minHours: 20,
+      maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
+      updateOnStart: false,
+    });
+
+    expect(await scheduler.checkFleet('nuvio')).toBe(true);
+    expect(fetchCodebergHead).toHaveBeenLastCalledWith(
+      NUVIO_SOURCE,
+      'main',
+      undefined,
+      { etag: null, sha: null },
+    );
+
+    nowSpy.mockReturnValue(now + BRANCH_FALLBACK_TTL_MS + 1);
+    expect(await scheduler.checkFleet('nuvio')).toBe(true);
+    expect(fetchCodebergDefaultBranch).toHaveBeenCalledTimes(2);
+    expect(fetchCodebergHead).toHaveBeenLastCalledWith(
+      NUVIO_SOURCE,
+      'pages',
+      undefined,
+      { etag: null, sha },
+    );
+
+    scheduler.stop();
+  });
+
+  it('re-resolves a successful branch after the cache TTL', async () => {
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(now);
+    vi.mocked(fetchCodebergDefaultBranch).mockResolvedValue('pages');
+    vi.mocked(fetchCodebergHead).mockResolvedValue({ sha });
+
+    const { workers } = makeWorkers(true);
+    const scheduler = new UpdaterScheduler(workers, {
+      dataDir: tmpDir,
+      minHours: 20,
+      maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
+      updateOnStart: false,
+    });
+
+    expect(await scheduler.checkFleet('nuvio')).toBe(true);
+    expect(await scheduler.checkFleet('nuvio')).toBe(true);
+    expect(fetchCodebergDefaultBranch).toHaveBeenCalledTimes(1);
+
+    nowSpy.mockReturnValue(now + BRANCH_RESOLUTION_TTL_MS + 1);
+    expect(await scheduler.checkFleet('nuvio')).toBe(true);
+    expect(fetchCodebergDefaultBranch).toHaveBeenCalledTimes(2);
 
     scheduler.stop();
   });

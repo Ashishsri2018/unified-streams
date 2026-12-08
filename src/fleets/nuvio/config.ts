@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { parseProviderPolicyPayload } from "../../core/providerPolicy.js";
+import { DEFAULT_SOURCE_REPOS } from "../../core/updater/sources.js";
 import type { AppConfig } from "./types.js";
 
 const envBool = (def: boolean) =>
@@ -50,7 +51,7 @@ const schema = z.object({
     .string()
     .trim()
     .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/repo")
-    .default("eclipsia/nuvio-plugin"),
+    .default(DEFAULT_SOURCE_REPOS.nuvio),
   NUVIO_BRANCH: z.string().trim().default(""),
   NUVIO_SHA: z
     .string()

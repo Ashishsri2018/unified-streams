@@ -1,3 +1,9 @@
+import {
+  BRANCH_FALLBACK_TTL_MS,
+  BRANCH_RESOLUTION_TTL_MS,
+  DEFAULT_BRANCH,
+  isSafeBranchName,
+} from "../../../core/updater/sources.js";
 import type { LoggerLike } from "../types.js";
 import { randomInt, sleep } from "../util/concurrency.js";
 import { nativeFetch } from "../util/nativeFetch.js";
@@ -65,17 +71,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isSafeBranchName(value: string): boolean {
-  if (value.length === 0 || value.length > 200) return false;
-  return value.split("/").every(
-    (segment) =>
-      segment.length > 0 &&
-      segment !== "." &&
-      segment !== ".." &&
-      /^[A-Za-z0-9_.-]+$/.test(segment),
-  );
-}
-
 export class SourceClient {
   private readonly repo: string;
   private readonly branch: string;
@@ -88,7 +83,7 @@ export class SourceClient {
   private readonly apiBase: string;
   private readonly rawBase: string;
   private readonly codeloadBase: string;
-  private resolvedBranch: string | null = null;
+  private resolvedBranch: { branch: string; expiresAt: number } | null = null;
 
   constructor(options: SourceClientOptions) {
     this.repo = options.repo;
@@ -286,17 +281,27 @@ export class SourceClient {
 
   private async getBranch(): Promise<string> {
     if (this.branch) return this.branch;
-    if (this.resolvedBranch) return this.resolvedBranch;
+    const now = Date.now();
+    if (this.resolvedBranch && this.resolvedBranch.expiresAt > now) {
+      return this.resolvedBranch.branch;
+    }
     const resolved = await this.resolveDefaultBranch();
-    this.resolvedBranch = resolved;
-    return resolved;
+    const branch = resolved ?? DEFAULT_BRANCH;
+    this.resolvedBranch = {
+      branch,
+      expiresAt:
+        now + (resolved ? BRANCH_RESOLUTION_TTL_MS : BRANCH_FALLBACK_TTL_MS),
+    };
+    return branch;
   }
 
   /**
-   * Resolves the repository's default branch once so a repo that renames it
-   * (or uses `master`) is followed without pinning PROVIDER_BRANCH.
+   * Resolves the repository's default branch so a repo that renames it (or
+   * uses `master`) is followed without pinning PROVIDER_BRANCH. Successful
+   * lookups are cached briefly; failures fall back to `main` and are retried
+   * sooner.
    */
-  private async resolveDefaultBranch(): Promise<string> {
+  private async resolveDefaultBranch(): Promise<string | null> {
     const url = joinBase(this.apiBase, "repos", encodePath(this.repo));
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
@@ -305,7 +310,11 @@ export class SourceClient {
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
 
     try {
-      const { response, body } = await this.request(url, { headers }, "github-repo");
+      const { response, body } = await this.requestWithRetry(
+        url,
+        { headers },
+        "github-repo",
+      );
       if (response.ok) {
         let parsed: unknown;
         try {
@@ -336,8 +345,44 @@ export class SourceClient {
         error: error instanceof Error ? error.message : String(error),
       });
     }
-    this.logger.warn("source_branch_fallback", { repo: this.repo, branch: "main" });
-    return "main";
+    this.logger.warn("source_branch_fallback", {
+      repo: this.repo,
+      branch: DEFAULT_BRANCH,
+    });
+    return null;
+  }
+
+  private async requestWithRetry(
+    url: string,
+    init: RequestInit,
+    label: string,
+    options: { timeoutMs?: number; maxBytes?: number } = {},
+  ): Promise<{ response: Response; body: Buffer }> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= REQUEST_ATTEMPTS; attempt += 1) {
+      try {
+        const result = await this.request(url, init, label, options);
+        if (!isRetryableStatus(result.response.status)) return result;
+        lastError = new SourceHttpError(
+          `${label} request failed with status ${result.response.status}`,
+          result.response.status,
+        );
+        if (attempt >= REQUEST_ATTEMPTS) return result;
+      } catch (error) {
+        lastError = error;
+        if (attempt >= REQUEST_ATTEMPTS) throw error;
+      }
+      this.logger.warn("source_request_retry", {
+        label,
+        attempt,
+        attempts: REQUEST_ATTEMPTS,
+        error: lastError instanceof Error ? lastError.message : String(lastError),
+      });
+      await sleep(retryDelay(attempt));
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(`${label} request failed`);
   }
 
   private async request(

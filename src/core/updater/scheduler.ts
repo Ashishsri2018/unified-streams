@@ -6,6 +6,11 @@ import {
   fetchCodebergDefaultBranch,
 } from './fetchers.js';
 import { updateSa7Providers } from './sa7.js';
+import {
+  BRANCH_FALLBACK_TTL_MS,
+  BRANCH_RESOLUTION_TTL_MS,
+  DEFAULT_BRANCH,
+} from './sources.js';
 import { WorkerClient } from '../workerClient.js';
 import { WorkerSnapshot } from '../telemetry.js';
 import { logger } from '../logger.js';
@@ -43,7 +48,10 @@ export class UpdaterScheduler {
   private readonly timers = new Map<Fleet, NodeJS.Timeout>();
   private readonly refreshing = new Set<Fleet>();
   private readonly retryCounts = new Map<Fleet, number>();
-  private readonly resolvedBranches = new Map<Fleet, string>();
+  private readonly resolvedBranches = new Map<
+    Fleet,
+    { branch: string; expiresAt: number }
+  >();
 
   constructor(
     workers: Record<'sa7' | 'nuvio' | 'vega', WorkerClient>,
@@ -256,20 +264,36 @@ export class UpdaterScheduler {
   private async resolveBranch(fleet: Fleet): Promise<string> {
     const configured = this.configuredBranchFor(fleet);
     if (configured) return configured;
+
+    const now = Date.now();
     const cached = this.resolvedBranches.get(fleet);
-    if (cached) return cached;
+    if (cached && cached.expiresAt > now) return cached.branch;
 
     const repo = this.repoFor(fleet);
     const resolved =
       fleet === 'nuvio'
         ? await fetchCodebergDefaultBranch(repo)
         : await fetchGitHubDefaultBranch(repo, this.options.githubToken);
+
+    // Cache successful lookups briefly so a branch rename is picked up by a
+    // later update cycle; only hold the fallback for a short retry window.
     if (!resolved) {
-      logger.warn('updater.branch.fallback', { fleet, repo, branch: 'main' });
+      logger.warn('updater.branch.fallback', {
+        fleet,
+        repo,
+        branch: DEFAULT_BRANCH,
+      });
+      this.resolvedBranches.set(fleet, {
+        branch: DEFAULT_BRANCH,
+        expiresAt: now + BRANCH_FALLBACK_TTL_MS,
+      });
+      return DEFAULT_BRANCH;
     }
-    const branch = resolved ?? 'main';
-    this.resolvedBranches.set(fleet, branch);
-    return branch;
+    this.resolvedBranches.set(fleet, {
+      branch: resolved,
+      expiresAt: now + BRANCH_RESOLUTION_TTL_MS,
+    });
+    return resolved;
   }
 
   private async installUpdate(

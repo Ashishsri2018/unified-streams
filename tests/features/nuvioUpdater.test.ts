@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SnapshotManager } from "../../src/fleets/nuvio/nuvio/snapshot.js";
 import { CodebergClient } from "../../src/fleets/nuvio/source/codeberg.js";
+import { BRANCH_FALLBACK_TTL_MS } from "../../src/core/updater/sources.js";
 import type { AppConfig, NuvioSnapshot } from "../../src/fleets/nuvio/types.js";
 
 function logger() {
@@ -119,6 +120,45 @@ describe("Codeberg head resolution", () => {
     });
 
     await expect(client.resolveHead()).resolves.toBe(sha);
+  });
+
+  it("retries the default-branch lookup after a fallback instead of pinning main", async () => {
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
+    const sha = "a63b59bf7ddd1fe9f6d8d53f76ed587bbebe0a51a56aca6facde5c01ed353096";
+    let repoCalls = 0;
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin") {
+        repoCalls += 1;
+        return repoCalls === 1
+          ? new Response("forbidden", { status: 403 })
+          : new Response(JSON.stringify({ default_branch: "pages" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+      }
+      expect(url).toBe(
+        `https://codeberg.org/api/v1/repos/eclipsia/nuvio-plugin/branches/${
+          repoCalls === 1 ? "main" : "pages"
+        }`,
+      );
+      return new Response(JSON.stringify({ name: "main", commit: { id: sha } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const client = new CodebergClient({
+      source: "eclipsia/nuvio-plugin",
+      branch: "",
+      logger: logger(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await expect(client.resolveHead()).resolves.toBe(sha);
+    nowSpy.mockReturnValue(now + BRANCH_FALLBACK_TTL_MS + 1);
+    await expect(client.resolveHead()).resolves.toBe(sha);
+    expect(repoCalls).toBe(2);
   });
 
   it("falls back to the commits endpoint when the branch endpoint is unavailable", async () => {

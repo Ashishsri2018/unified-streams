@@ -1,6 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { parseProviderPolicyPayload } from "../../core/providerPolicy.js";
+import { DEFAULT_SOURCE_REPOS } from "../../core/updater/sources.js";
 import { parseSettingsJson } from "./providers/settings.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -103,7 +104,7 @@ const schema = z.object({
     .string()
     .trim()
     .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/repo")
-    .default("Zenda-Cross/vega-providers"),
+    .default(DEFAULT_SOURCE_REPOS.vega),
   PROVIDER_BRANCH: z.string().trim().default(""),
   PROVIDER_SHA: z
     .string()

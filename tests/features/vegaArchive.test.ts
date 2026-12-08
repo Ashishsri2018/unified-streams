@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { BRANCH_FALLBACK_TTL_MS } from "../../src/core/updater/sources.js";
 import type { AppConfig } from "../../src/fleets/vega/config.js";
 import { SourceClient, SourceHttpError } from "../../src/fleets/vega/providers/source.js";
 import { Updater } from "../../src/fleets/vega/providers/updater.js";
@@ -65,6 +66,47 @@ describe("Vega archive downloads", () => {
     // The resolved branch is cached after the first lookup.
     await client.resolveHead();
     expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries the default-branch lookup after a fallback instead of pinning main", async () => {
+    const now = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
+    const sha = "abc1234def5678";
+    let repoCalls = 0;
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "https://api.test/repos/owner/repo") {
+        repoCalls += 1;
+        return repoCalls === 1
+          ? new Response("forbidden", { status: 403 })
+          : new Response(JSON.stringify({ default_branch: "master" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+      }
+      expect(url).toBe(
+        `https://api.test/repos/owner/repo/commits/${
+          repoCalls === 1 ? "main" : "master"
+        }`,
+      );
+      return new Response(JSON.stringify({ sha }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const client = new SourceClient({
+      repo: "owner/repo",
+      branch: "",
+      logger: logger(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      apiBaseUrl: "https://api.test",
+    });
+
+    await client.resolveHead();
+    nowSpy.mockReturnValue(now + BRANCH_FALLBACK_TTL_MS + 1);
+    await client.resolveHead();
+    expect(repoCalls).toBe(2);
+    nowSpy.mockRestore();
   });
 
   it("fetches a tarball from codeload in one request", async () => {

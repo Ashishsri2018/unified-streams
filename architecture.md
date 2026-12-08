@@ -24,7 +24,7 @@ All runtimes share one Node heap; the loopback contract keeps `WorkerClient` una
   - `streamQuality.ts`, `streamHeaders.ts`, `subtitles.ts`, `drm.ts`: resolution/size/rank, proxy-header sanitization + placeholder-host checks + `notWebReady`, subtitle aliases, DRM passthrough.
   - `networkClassifier.ts`: AsyncLocalStorage transport-attempt tracking to distinguish genuine `empty` from swallowed `error`/`timeout` across fleets.
   - `contract.ts`, `workerClient.ts`: loopback contract and `x-meta-title`/`x-meta-year`/`x-meta-tmdb-id` forwarding with strict ByteString sanitization; Vega uses the TMDB id for episode titles.
-  - `updater/`: GitHub/Codeberg head resolution (`/branches/:branch` + `/commits?sha=` fallback; GitHub token optional), repo default-branch resolution (`GET /repos/:repo`, cached per process, `SA7_/NUVIO_/VEGA_BRANCH` overrides), single-request tarball snapshots with per-file fallback (`tarball.ts`), atomic swaps, 20–24h jitter, 5-minute retry.
+  - `updater/`: GitHub/Codeberg head resolution (`/branches/:branch` + `/commits?sha=` fallback; GitHub token optional), repo default-branch resolution (`GET /repos/:repo`, cached briefly: 1h success / 5m `main` fallback, `SA7_/NUVIO_/VEGA_BRANCH` overrides), single-request tarball snapshots with per-file fallback (`tarball.ts`), atomic swaps, 20–24h jitter, 5-minute retry.
 - `src/addon/`: gateway.
   - `app.ts`, `manifest.ts`, `stream.ts`, `filters.ts`, `merge.ts` (classification, dedupe, sort; DRM-bearing copies win), `filterNotice.ts` (per-fleet filtered-out summary rows), `health.ts`, `stats.ts`.
   - `configure.ts` + `ui/` (`tokens.ts`, `layout.ts`, `components.ts`, `pages.ts`, `bootstrap.ts`, `shared.ts`, `client.ts`, `assets.ts`): server-rendered dashboard and hashed immutable assets.

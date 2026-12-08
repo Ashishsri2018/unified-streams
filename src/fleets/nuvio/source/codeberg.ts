@@ -1,4 +1,10 @@
 import { createHash } from "node:crypto";
+import {
+  BRANCH_FALLBACK_TTL_MS,
+  BRANCH_RESOLUTION_TTL_MS,
+  DEFAULT_BRANCH,
+  isSafeBranchName,
+} from "../../../core/updater/sources.js";
 import type { LoggerLike } from "../types.js";
 import { randomInt, sleep } from "../util/concurrency.js";
 import { nativeFetch } from "../util/nativeFetch.js";
@@ -129,7 +135,7 @@ export class CodebergClient {
   private readonly archiveTimeoutMs: number;
   private readonly apiBase: string;
   private readonly webBase: string;
-  private resolvedBranch: string | null = null;
+  private resolvedBranch: { branch: string; expiresAt: number } | null = null;
 
   constructor(options: CodebergClientOptions) {
     this.source = options.source;
@@ -291,18 +297,27 @@ export class CodebergClient {
 
   private async getBranch(): Promise<string> {
     if (this.branch) return this.branch;
-    if (this.resolvedBranch) return this.resolvedBranch;
+    const now = Date.now();
+    if (this.resolvedBranch && this.resolvedBranch.expiresAt > now) {
+      return this.resolvedBranch.branch;
+    }
     const resolved = await this.resolveDefaultBranch();
-    this.resolvedBranch = resolved;
-    return resolved;
+    const branch = resolved ?? DEFAULT_BRANCH;
+    this.resolvedBranch = {
+      branch,
+      expiresAt:
+        now + (resolved ? BRANCH_RESOLUTION_TTL_MS : BRANCH_FALLBACK_TTL_MS),
+    };
+    return branch;
   }
 
   /**
-   * Resolves the repository's default branch once so a repo that switches its
+   * Resolves the repository's default branch so a repo that switches its
    * default (e.g. eclipsia/nuvio-plugin now defaults to `pages`) is followed
-   * without pinning NUVIO_BRANCH.
+   * without pinning NUVIO_BRANCH. Successful lookups are cached briefly;
+   * failures fall back to `main` and are retried sooner.
    */
-  private async resolveDefaultBranch(): Promise<string> {
+  private async resolveDefaultBranch(): Promise<string | null> {
     const url = joinBase(this.apiBase, "repos", encodePath(this.source));
     try {
       const { response, body } = await this.requestWithRetry(url, "repo");
@@ -316,7 +331,7 @@ export class CodebergClient {
         const branch = isRecord(parsed) && typeof parsed.default_branch === "string"
           ? parsed.default_branch.trim()
           : "";
-        if (branch && isSafePath(branch)) {
+        if (branch && isSafeBranchName(branch)) {
           this.logger.info("codeberg_branch_resolved", {
             source: this.source,
             branch,
@@ -339,8 +354,11 @@ export class CodebergClient {
         error: error instanceof Error ? error.message : String(error),
       });
     }
-    this.logger.warn("codeberg_branch_fallback", { source: this.source, branch: "main" });
-    return "main";
+    this.logger.warn("codeberg_branch_fallback", {
+      source: this.source,
+      branch: DEFAULT_BRANCH,
+    });
+    return null;
   }
 
   private async requestWithRetry(
