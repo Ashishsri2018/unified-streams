@@ -199,6 +199,44 @@ export const VEGA_FORK_PATCH_RULES: ForkPatchRule[] = [
       },
     ],
   },
+  {
+    kind: 'replace',
+    id: 'vega-katmovies-search-q-param',
+    relativePath: 'katmovies/posts.js',
+    steps: [
+      {
+        // Site search moved from the WordPress-era `?s=` param to `?q=`;
+        // `?s=` now returns the homepage listing, so no candidate ever
+        // matched the requested title.
+        find: '/?s=${query}&page=${page}',
+        replace: '/?q=${query}&page=${page}',
+      },
+      {
+        find: '/?s=${query}',
+        replace: '/?q=${query}',
+      },
+    ],
+  },
+  {
+    kind: 'replace',
+    id: 'vega-katmovies-absolute-post-links',
+    relativePath: 'katmovies/posts.js',
+    steps: [
+      {
+        // Post links were emitted root-relative (`/slug`); downstream
+        // extraction does `new URL(link)` and threw Invalid URL, discarding
+        // the provider's results. Absolutize against the provider base URL
+        // in both the Svelte-data and cheerio fallback mappings.
+        find: 'link=slug.startsWith("/")?slug:`/${slug}`',
+        replace:
+          'link=slug.startsWith("http")?slug:`${baseUrl}${slug.startsWith("/")?"":"/"}${slug}`',
+      },
+      {
+        find: 'link:`${postUrl.pathname}${postUrl.search}${postUrl.hash}`',
+        replace: 'link:postUrl.href',
+      },
+    ],
+  },
   // animesalt/animeworld declare 5 settings but never read them (dead knobs).
   // Strip the settings module so the admin UI stops offering inert controls;
   // behavior is unchanged (the pipeline already does title/episode matching).

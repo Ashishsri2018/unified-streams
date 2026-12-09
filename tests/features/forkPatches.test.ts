@@ -104,6 +104,7 @@ describe('fork patch applier (fail-soft)', () => {
       'castle/stream.js',
       '4khdhub/stream.js',
       'aniDream/stream.js',
+      'katmovies/posts.js',
     ]) {
       await writeFixture(rel, await fs.readFile(path.join(baseline, rel), 'utf-8'));
     }
@@ -139,6 +140,14 @@ describe('fork patch applier (fail-soft)', () => {
     const dream = await fs.readFile(path.join(tmpDir, 'aniDream/stream.js'), 'utf-8');
     expect(dream).toContain('buffer=buffer.slice(-8192);');
     expect(() => new vm.Script(dream)).not.toThrow();
+
+    const kat = await fs.readFile(path.join(tmpDir, 'katmovies/posts.js'), 'utf-8');
+    expect(kat).toContain('/?q=${query}&page=${page}');
+    expect(kat).toContain('/?q=${query}`');
+    expect(kat).not.toContain('/?s=${query}');
+    expect(kat).toContain('link=slug.startsWith("http")?slug:`${baseUrl}${slug.startsWith("/")?"":"/"}${slug}`');
+    expect(kat).toContain('link:postUrl.href');
+    expect(() => new vm.Script(kat)).not.toThrow();
 
     await expect(fs.access(path.join(tmpDir, 'animesalt/settings.js'))).rejects.toThrow();
     const manifest = JSON.parse(
