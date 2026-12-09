@@ -180,3 +180,57 @@ describe('Vega WAF solve coordinator', () => {
     expect(openWebView).not.toHaveBeenCalled();
   });
 });
+
+describe('Vega WAF solve coordinator (shared-solve resilience)', () => {
+  it('leader abort does not discard the shared solve or its cached result', async () => {
+    let resolveWebView: ((v: ReturnType<typeof webViewResult>) => void) | undefined;
+    const openWebView = vi.fn(
+      (url: string) =>
+        new Promise<ReturnType<typeof webViewResult>>((resolve) => {
+          resolveWebView = resolve;
+          void url;
+        }),
+    );
+    const solver = createWafSolver({ openWebView, logger });
+    const url = 'https://vcloud.my/watch/abc';
+    const leader = new AbortController();
+    const leaderPromise = solver.open(url, { signal: leader.signal });
+    const followerPromise = solver.open(url);
+    leader.abort();
+    await expect(leaderPromise).rejects.toMatchObject({ name: 'AbortError' });
+    resolveWebView!(webViewResult(url));
+    const follower = await followerPromise;
+    expect(follower.url).toBe(url);
+    const third = await solver.open(url);
+    expect(third).toBe(follower);
+    expect(openWebView).toHaveBeenCalledTimes(1);
+  });
+
+  it('caches shared failures per origin for 30s, then retries', async () => {
+    let nowMs = 1_000_000;
+    const openWebView = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('navigation failed'))
+      .mockResolvedValueOnce(webViewResult('https://vcloud.my/b'));
+    const solver = createWafSolver({ openWebView, logger, now: () => nowMs });
+    await expect(solver.open('https://vcloud.my/a')).rejects.toThrow('navigation failed');
+    await expect(solver.open('https://vcloud.my/other')).rejects.toThrow('navigation failed');
+    expect(openWebView).toHaveBeenCalledTimes(1);
+    nowMs += 31_000;
+    const retried = await solver.open('https://vcloud.my/b');
+    expect(retried.url).toBe('https://vcloud.my/b');
+    expect(openWebView).toHaveBeenCalledTimes(2);
+  });
+
+  it('concurrent callers for different urls on one origin still solve their own url', async () => {
+    const openWebView = vi.fn(async (url: string) => webViewResult(url));
+    const solver = createWafSolver({ openWebView, logger });
+    const [a, b] = await Promise.all([
+      solver.open('https://vcloud.my/a'),
+      solver.open('https://vcloud.my/b'),
+    ]);
+    expect(a.url).toBe('https://vcloud.my/a');
+    expect(b.url).toBe('https://vcloud.my/b');
+    expect(openWebView).toHaveBeenCalledTimes(2);
+  });
+});

@@ -113,6 +113,12 @@ export function createWafSolver(options: {
   const maxCacheEntries = options.maxCacheEntries ?? DEFAULT_MAX_CACHE_ENTRIES;
   const cache = new Map<string, CachedSolve>();
   const inflightByOrigin = new Map<string, Promise<WebViewResult>>();
+  // Shared-solve failures are cached briefly per origin so a burst of
+  // concurrent callers does not hammer the browser for a currently
+  // unreachable host. Caller-signal aborts never reach this map (they only
+  // reject the aborting caller), so deadline pressure cannot poison it.
+  const FAILURE_CACHE_TTL_MS = 30_000;
+  const failuresByOrigin = new Map<string, { error: unknown; expiresAt: number }>();
   const stats: WafStats = { solves: 0, cacheHits: 0, failures: 0, active: 0 };
 
   const cached = (url: string): CachedSolve | undefined => {
@@ -153,7 +159,10 @@ export function createWafSolver(options: {
     const origin = originOf(url);
     const existing = inflightByOrigin.get(origin);
     if (existing) {
-      await existing.catch(() => undefined);
+      // Attach to the shared solve without tying it to any one caller: if
+      // this caller's signal aborts, only this caller rejects; the shared
+      // solve continues and its result is cached for the next caller.
+      await raceAbort(existing, solveOptions.signal);
       const afterWait = cached(url);
       if (afterWait) {
         stats.cacheHits += 1;
@@ -162,6 +171,15 @@ export function createWafSolver(options: {
           cacheHits: stats.cacheHits,
         });
         return afterWait.result;
+      }
+      if (deadlineAt !== undefined && deadlineAt - now() < WAF_MIN_BUDGET_MS) {
+        throw new WafDeadlineError();
+      }
+    } else {
+      const failure = failuresByOrigin.get(origin);
+      if (failure) {
+        if (failure.expiresAt > now()) throw failure.error;
+        failuresByOrigin.delete(origin);
       }
     }
 
@@ -178,11 +196,9 @@ export function createWafSolver(options: {
     const startedAt = now();
     stats.solves += 1;
     stats.active += 1;
-    const promise = raceAbort(
-      options.openWebView(url, webViewOptions),
-      solveOptions.signal,
-    )
+    const promise = options.openWebView(url, webViewOptions)
       .then((result) => {
+        failuresByOrigin.delete(origin);
         cache.set(normalizeUrl(url), {
           result,
           expiresAt: now() + cacheTtlMs,
@@ -203,10 +219,14 @@ export function createWafSolver(options: {
       })
       .catch((error: unknown) => {
         stats.failures += 1;
+        failuresByOrigin.set(origin, {
+          error,
+          expiresAt: now() + FAILURE_CACHE_TTL_MS,
+        });
         options.logger.warn("waf.solve_failed", {
           host: hostOf(url),
           durationMs: now() - startedAt,
-          aborted: solveOptions.signal?.aborted === true || isAbortLike(error),
+          aborted: isAbortLike(error),
           error: error instanceof Error ? error.name : typeof error,
           solved: stats.solves,
           cached: stats.cacheHits,
@@ -223,7 +243,7 @@ export function createWafSolver(options: {
       });
 
     inflightByOrigin.set(origin, promise);
-    return promise;
+    return raceAbort(promise, solveOptions.signal);
   };
 
   return {
