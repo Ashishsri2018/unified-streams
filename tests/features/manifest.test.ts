@@ -6,7 +6,6 @@ describe('buildManifest', () => {
     const manifest = buildManifest({
       addonVersion: '1.2.3',
       baseUrl: 'https://gateway.example/',
-      hasTmdb: true,
     });
 
     expect(manifest.id).toBe(MANIFEST_ID);

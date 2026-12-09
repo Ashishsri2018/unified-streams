@@ -72,7 +72,6 @@ export interface ForwardedMetadata {
 export const INTERNAL_HEADERS = {
   REQUEST_ID: 'x-request-id',
   INTERNAL_TOKEN: 'x-internal-token',
-  DEADLINE_MS: 'x-deadline-ms',
   META_TITLE: 'x-meta-title',
   META_YEAR: 'x-meta-year',
   META_TMDB_ID: 'x-meta-tmdb-id',

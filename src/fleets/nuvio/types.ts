@@ -138,6 +138,7 @@ export interface AppConfig {
   branch: string;
   pinnedSha: string | null;
   updateIntervalHours: number;
+  updateOnStart?: boolean;
   cacheDir: string;
   bundledDir: string | null;
   downloadConcurrency: number;

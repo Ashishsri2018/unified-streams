@@ -302,7 +302,7 @@ jobs:
           node-version: 22
 
       - name: Install Railway CLI
-        run: npm install -g @railway/cli
+        run: npm install -g @railway/cli@5.79.0
 
       - name: Sync Railway Environment
         env:

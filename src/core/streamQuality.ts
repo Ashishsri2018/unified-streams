@@ -45,7 +45,9 @@ function extractTextCorpus(input: unknown): string {
 }
 
 export function inferResolution(input: unknown): number | null {
-  const corpus = extractTextCorpus(input);
+  // Strip fps suffixes ("720p60", "1080p30fps") so the lookaheads in
+  // RESOLUTION_RULES do not reject them as unknown quality.
+  const corpus = extractTextCorpus(input).replace(/(\d{3,4}p)\d{2,3}(?:fps)?(?![\p{L}\p{N}])/giu, '$1');
   if (!corpus) return null;
 
   for (const rule of RESOLUTION_RULES) {
@@ -95,7 +97,7 @@ const SIZE_MULTIPLIERS: Record<string, number> = {
   b: 1,
 };
 
-const SIZE_TOKEN_REGEX = /(\d+(?:[.,]\d+)?)\s*(tib|gib|mib|kib|tb|gb|mb|kb|b)\b(?![a-z0-9]|\s*\/\s*s)/gi;
+const SIZE_TOKEN_REGEX = /(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)\s*(tib|gib|mib|kib|tb|gb|mb|kb|b)\b(?![a-z0-9]|\s*\/\s*s)/gi;
 
 export function parseSizeBytes(text: string): number | null {
   if (!text || typeof text !== 'string') return null;
@@ -103,7 +105,9 @@ export function parseSizeBytes(text: string): number | null {
   let best = 0;
   let matched = false;
   for (const match of text.matchAll(SIZE_TOKEN_REGEX)) {
-    const rawNum = match[1]?.replace(',', '.');
+    // Thousands groups ("1,500") strip commas; a lone comma ("1,5") is decimal.
+    const token = match[1] ?? '';
+    const rawNum = /(?:,\d{3})+(?:\.\d+)?$/.test(token) ? token.replace(/,/g, '') : token.replace(',', '.');
     const val = Number.parseFloat(rawNum || '');
     const unit = match[2]?.toLowerCase() || '';
     if (Number.isFinite(val) && val > 0 && SIZE_MULTIPLIERS[unit]) {

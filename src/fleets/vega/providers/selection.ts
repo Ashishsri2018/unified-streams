@@ -16,6 +16,17 @@ import type {
 import { loadProviderBundle } from "./loader.js";
 import { parseManifest } from "./updater.js";
 
+function catalogTypes(type: string | undefined): string[] {
+  if (!type) return ["movie", "tv"];
+  const normalized = type.trim().toLowerCase();
+  if (normalized === "anime") return ["anime"];
+  if (normalized === "movie") return ["movie"];
+  if (normalized === "tv" || normalized === "series") return ["tv"];
+  // Upstream catalog types (global/english/india/italy/...) cover both
+  // movies and series; passing them through misclassifies Vega as "Other".
+  return ["movie", "tv"];
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -67,7 +78,7 @@ export class ProviderSelectionController {
       return {
         id: entry.value,
         name: entry.display_name || entry.value,
-        types: entry.type ? [entry.type] : ["movie", "tv"],
+        types: catalogTypes(entry.type),
         enabled: this.isActive(entry),
         upstreamEnabled: !entry.disabled,
         adopted: this.isAdopted(entry.value),

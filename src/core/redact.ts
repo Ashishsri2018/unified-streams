@@ -84,9 +84,20 @@ export function redactObject<T>(obj: T, seen: WeakSet<object> = new WeakSet()): 
       'keyid',
     ]);
 
+    // Defense-in-depth substring matching (fleet loggers already do this):
+    // keys like uiToken/febboxCookie/debridApiKey/t_hash_t must redact even
+    // when not in the exact set above.
+    const sensitiveSubstrings = ['token', 'cookie', 'secret', 'password', 'passwd', 'apikey', 'debrid', 'credential', 'thash'];
+    const isSensitiveKey = (key: string): boolean => {
+      const lowerKey = key.toLowerCase();
+      if (sensitiveKeys.has(lowerKey)) return true;
+      const normalized = lowerKey.replace(/[^a-z0-9]/g, '');
+      return sensitiveSubstrings.some((part) => normalized.includes(part));
+    };
+
     for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
       const lowerKey = key.toLowerCase();
-      if (sensitiveKeys.has(lowerKey)) {
+      if (isSensitiveKey(key)) {
         output[key] = '[REDACTED]';
       } else if (typeof value === 'string' && (lowerKey.includes('url') || lowerKey.includes('link'))) {
         output[key] = sanitizeUrl(value);

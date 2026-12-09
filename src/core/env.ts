@@ -162,6 +162,70 @@ export const EnvSchema = z.object({
   RESIDENTIAL_PROXY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(10000),
   ADDON_VERSION: z.string().default('1.0.0'),
   GIT_COMMIT: z.string().default('development'),
+  // Updater tuning forwarded to fleet workers (omitted = worker defaults).
+  NUVIO_SHA: z.preprocess(
+    (val) => {
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed === '' ? undefined : trimmed;
+    },
+    z.string().regex(/^[0-9a-fA-F]{7,64}$/, 'must be a git commit sha').optional(),
+  ),
+  VEGA_SHA: z.preprocess(
+    (val) => {
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed === '' ? undefined : trimmed;
+    },
+    z.string().regex(/^[0-9a-fA-F]{7,40}$/, 'must be a git commit sha').optional(),
+  ),
+  PROVIDER_ARCHIVE_ENABLED: z.preprocess(
+    (val) => {
+      if (val === undefined) return undefined;
+      if (typeof val === 'boolean') return val;
+      const normalized = String(val).trim().toLowerCase();
+      if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+      if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+      return val;
+    },
+    z.boolean().optional(),
+  ),
+  PROVIDER_ARCHIVE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).optional(),
+  PROVIDER_DOWNLOAD_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).optional(),
+  UPDATE_CONCURRENCY: z.coerce.number().int().min(1).max(32).optional(),
+  INCLUDE_MAGNETS: z.preprocess(
+    (val) => {
+      if (val === undefined) return undefined;
+      if (typeof val === 'boolean') return val;
+      const normalized = String(val).trim().toLowerCase();
+      if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+      if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+      return val;
+    },
+    z.boolean().optional(),
+  ),
+  VEGA_PROXY_ENABLED: z.preprocess(
+    (val) => {
+      if (val === undefined) return undefined;
+      if (typeof val === 'boolean') return val;
+      const normalized = String(val).trim().toLowerCase();
+      if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+      if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+      return val;
+    },
+    z.boolean().optional(),
+  ),
+  VEGA_PROXY_SECRET: z.string().optional(),
+  // When set, pins public base URL (manifest/proxy links) instead of trusting
+  // request Host/X-Forwarded-Host headers.
+  PUBLIC_BASE_URL: z.preprocess(
+    (val) => {
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed === '' ? undefined : trimmed;
+    },
+    z.string().url().optional(),
+  ),
 });
 
 type ParsedEnv = z.infer<typeof EnvSchema>;
@@ -408,6 +472,18 @@ export function deriveFleetEnv(
     outEnv.SCRAPER_CONCURRENCY = String(env.SCRAPER_CONCURRENCY);
     outEnv.SCRAPER_TIMEOUT_MS = String(workerDeadlineMs);
     outEnv.HTTP_TIMEOUT_MS = String(env.HTTP_TIMEOUT_MS);
+    if (env.NUVIO_SHA) outEnv.NUVIO_SHA = env.NUVIO_SHA;
+    outEnv.UPDATE_ON_START = String(env.UPDATE_ON_START);
+    outEnv.NUVIO_UPDATE_INTERVAL_HOURS = String(env.UPDATE_INTERVAL_MIN_HOURS);
+    if (env.PROVIDER_ARCHIVE_ENABLED !== undefined) {
+      outEnv.NUVIO_ARCHIVE_ENABLED = String(env.PROVIDER_ARCHIVE_ENABLED);
+    }
+    if (env.PROVIDER_ARCHIVE_TIMEOUT_MS !== undefined) {
+      outEnv.NUVIO_ARCHIVE_TIMEOUT_MS = String(env.PROVIDER_ARCHIVE_TIMEOUT_MS);
+    }
+    if (env.PROVIDER_DOWNLOAD_TIMEOUT_MS !== undefined) {
+      outEnv.NUVIO_DOWNLOAD_TIMEOUT_MS = String(env.PROVIDER_DOWNLOAD_TIMEOUT_MS);
+    }
 
     let scraperSettings = parseScraperSettings(env.SCRAPER_SETTINGS_JSON);
     const nuvioSettings = providerSettings.nuvio;
@@ -452,6 +528,23 @@ export function deriveFleetEnv(
     // Omitted PROVIDER_BRANCH lets the worker resolve the repo's default branch.
     if (env.VEGA_SOURCE) outEnv.PROVIDER_SOURCE = env.VEGA_SOURCE;
     if (env.VEGA_BRANCH) outEnv.PROVIDER_BRANCH = env.VEGA_BRANCH;
+    if (env.VEGA_SHA) outEnv.PROVIDER_SHA = env.VEGA_SHA;
+    outEnv.UPDATE_ON_START = String(env.UPDATE_ON_START);
+    outEnv.UPDATE_INTERVAL_MIN_HOURS = String(env.UPDATE_INTERVAL_MIN_HOURS);
+    outEnv.UPDATE_INTERVAL_MAX_HOURS = String(env.UPDATE_INTERVAL_MAX_HOURS);
+    if (env.UPDATE_CONCURRENCY !== undefined) outEnv.UPDATE_CONCURRENCY = String(env.UPDATE_CONCURRENCY);
+    if (env.INCLUDE_MAGNETS !== undefined) outEnv.INCLUDE_MAGNETS = String(env.INCLUDE_MAGNETS);
+    if (env.VEGA_PROXY_ENABLED !== undefined) outEnv.PROXY_ENABLED = String(env.VEGA_PROXY_ENABLED);
+    if (env.VEGA_PROXY_SECRET) outEnv.PROXY_SECRET = env.VEGA_PROXY_SECRET;
+    if (env.PROVIDER_ARCHIVE_ENABLED !== undefined) {
+      outEnv.PROVIDER_ARCHIVE_ENABLED = String(env.PROVIDER_ARCHIVE_ENABLED);
+    }
+    if (env.PROVIDER_ARCHIVE_TIMEOUT_MS !== undefined) {
+      outEnv.PROVIDER_ARCHIVE_TIMEOUT_MS = String(env.PROVIDER_ARCHIVE_TIMEOUT_MS);
+    }
+    if (env.PROVIDER_DOWNLOAD_TIMEOUT_MS !== undefined) {
+      outEnv.PROVIDER_DOWNLOAD_TIMEOUT_MS = String(env.PROVIDER_DOWNLOAD_TIMEOUT_MS);
+    }
     // Slow residential-proxy hops need more than the Vega default (15s);
     // forward the gateway value like the Nuvio worker so operators can tune it.
     outEnv.HTTP_TIMEOUT_MS = String(env.HTTP_TIMEOUT_MS);

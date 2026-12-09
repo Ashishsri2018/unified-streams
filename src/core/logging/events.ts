@@ -75,6 +75,7 @@ export interface LogEvent {
   outcome?: ProviderOutcome;
   durationMs?: number;
   streams?: number;
+  status?: number;
   meta?: Record<string, unknown>;
   error?: {
     name: string;

@@ -2,6 +2,10 @@
  * Jikan v4 anime metadata client with rate limiting (max 3 req/sec, max 60 req/min).
  */
 
+import { readBodyCapped } from './cappedBody.js';
+
+const MAX_RESPONSE_BYTES = 1024 * 1024;
+
 export interface JikanAnimeData {
   malId: number;
   title: string;
@@ -102,7 +106,9 @@ export class JikanClient {
         return null;
       }
 
-      const json = (await res.json()) as { data?: Record<string, unknown> };
+      const raw = await readBodyCapped(res, MAX_RESPONSE_BYTES);
+      if (raw === null) return null;
+      const json = JSON.parse(raw) as { data?: Record<string, unknown> };
       if (!json?.data) return null;
 
       const d = json.data;

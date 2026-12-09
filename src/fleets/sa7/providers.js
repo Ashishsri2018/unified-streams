@@ -282,7 +282,11 @@ function providersFor(mediaType) {
 function getCatalog() {
   const loaded = new Set(getRegistry().map((provider) => String(provider.id).toLowerCase()));
   const hard = hardDisabledSet();
-  const providers = manifestEntries().map((entry) => {
+  const entries = manifestEntries();
+  const known = new Set(
+    entries.map((entry) => String((entry && entry.id) || '').trim().toLowerCase()).filter(Boolean),
+  );
+  const providers = entries.map((entry) => {
     const id = typeof entry.id === 'string' ? entry.id : '';
     const key = id.toLowerCase();
     const available = entry.enabled !== false;
@@ -304,6 +308,29 @@ function getCatalog() {
       previousVersion: change && change.previousVersion != null ? change.previousVersion : null,
     };
   });
+  // Override-only providers (configured but absent from the manifest) get
+  // missing synthetics like Nuvio/Vega so admin can show/clear them.
+  for (const rawId of Object.keys(config.runtimeOverrides || {})) {
+    if (rawId === '*') continue;
+    const key = String(rawId).trim().toLowerCase();
+    if (!key || known.has(key)) continue;
+    providers.push({
+      id: rawId,
+      name: rawId,
+      types: ['movie', 'tv'],
+      enabled: false,
+      upstreamEnabled: false,
+      adopted: false,
+      loaded: false,
+      locked: hard.has(key),
+      missing: true,
+      lastError: 'provider not present in manifest',
+      version: '',
+      isNew: false,
+      updated: false,
+      previousVersion: null,
+    });
+  }
   return {
     fleet: 'sa7',
     version: Number(config.selectionVersion || 0),

@@ -175,7 +175,7 @@ describe('GramCinema refresh route', () => {
     });
   });
 
-  it('answers HEAD with a redirect and no body', async () => {
+  it('answers HEAD after token validation without calling upstream genLink', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ success: true, url: FRESH_URL }),
@@ -184,9 +184,10 @@ describe('GramCinema refresh route', () => {
     const token = signGramCinemaRefreshToken(FILE_ID, SECRET, GRAMCINEMA_REFRESH_TOKEN_TTL_MS);
 
     const response = await request(app).head(`/proxy/gramcinema/${FILE_ID}.mkv?t=${encodeURIComponent(token)}`);
-    expect(response.status).toBe(302);
-    expect(response.headers.location).toBe(FRESH_URL);
+    expect(response.status).toBe(200);
+    expect(response.headers.location).toBeUndefined();
     expect(response.text).toBeFalsy();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('rejects missing, invalid, and expired tokens', async () => {

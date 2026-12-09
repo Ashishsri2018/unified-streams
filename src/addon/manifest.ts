@@ -1,7 +1,6 @@
 export interface ManifestOptions {
   addonVersion: string;
   baseUrl: string;
-  hasTmdb: boolean;
 }
 
 export interface StremioManifest {

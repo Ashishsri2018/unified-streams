@@ -31,7 +31,21 @@ export class CloudflareSink implements LogSink {
       throw new Error('Cloudflare log sink circuit is open');
     }
 
-    const payload = events.map((e) => redactObject(e));
+    // Ingest caps batches at 500: chunk instead of silently truncating.
+    for (let i = 0; i < events.length; i += 500) {
+      await this.writeChunk(events.slice(i, i + 500));
+    }
+  }
+
+  private async writeChunk(events: LogEvent[]): Promise<void> {
+    const payload = events.map((e) => {
+      const redacted = redactObject(e) as LogEvent & { meta?: Record<string, unknown> };
+      // Lift status buried in meta by existing callers (D1 status column).
+      if (redacted.status === undefined && typeof redacted.meta?.status === 'number') {
+        redacted.status = redacted.meta.status;
+      }
+      return redacted;
+    });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 

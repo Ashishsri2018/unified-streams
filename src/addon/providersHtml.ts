@@ -88,7 +88,10 @@ function render(data) {
   updated.textContent = "Checked " + checkedAt.toLocaleTimeString() + " · refreshes every 15 seconds";
 }
 
+let refreshSeq = 0;
+
 async function refresh() {
+  const seq = ++refreshSeq;
   try {
     const response = await fetch("/health", { cache: "no-store" });
     let data;
@@ -100,6 +103,7 @@ async function refresh() {
     if (!data || typeof data !== "object") {
       throw new Error("HTTP " + response.status + " (invalid payload)");
     }
+    if (seq !== refreshSeq) return;
     render(data);
   } catch (error) {
     count.textContent = "—";

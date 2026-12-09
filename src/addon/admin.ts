@@ -527,7 +527,8 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
           const currentValue = previousOverrides[key];
           const changed = enabled === null ? currentValue !== undefined : currentValue !== enabled;
           if (!changed) {
-            res.status(200).json({ ok: true, version: overrides.getVersion(), catalog: await readCatalog() });
+            // Nothing changed: reuse the catalog already read above.
+            res.status(200).json({ ok: true, version: overrides.getVersion(), catalog });
             return;
           }
 

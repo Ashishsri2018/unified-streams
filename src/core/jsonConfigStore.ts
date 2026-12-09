@@ -86,6 +86,9 @@ export class JsonConfigStore<TField extends string> {
       const message = error instanceof Error ? error.message : String(error);
       this.onWarning?.(`${this.warningLabel} ignored: ${message}`);
       this.state = { version: 0, values: {} };
+      // A corrupt file must not block seeding/restore forever: report no
+      // file so seedFromEnv/remote restore can overwrite it (env fallback).
+      this.exists = false;
     }
     return this.get();
   }

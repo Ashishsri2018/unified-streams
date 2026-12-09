@@ -14,9 +14,11 @@ const CATALOG_FAILURE_TTL_MS = 5000;
 const WORKER_TIMEOUT_MS = 1500;
 
 let cached: { key: string; at: number; ttlMs: number; payload: PublicCatalog } | null = null;
+let inFlight: { key: string; promise: Promise<PublicCatalog> } | null = null;
 
 export function resetCatalogCache(): void {
   cached = null;
+  inFlight = null;
 }
 
 function buildFailure(checkedAt: string): PublicCatalog {
@@ -94,12 +96,21 @@ export async function handleProviderCatalog(req: Request, res: Response, ctx: St
     return;
   }
 
-  let payload: PublicCatalog;
-  try {
-    payload = await buildCatalog(ctx);
-  } catch {
-    payload = buildFailure(new Date().toISOString());
+  // Singleflight: concurrent cold misses share one fan-out for this policy key.
+  if (!inFlight || inFlight.key !== key) {
+    const promise = (async (): Promise<PublicCatalog> => {
+      try {
+        return await buildCatalog(ctx);
+      } catch {
+        return buildFailure(new Date().toISOString());
+      }
+    })();
+    inFlight = { key, promise };
+    void promise.finally(() => {
+      if (inFlight?.promise === promise) inFlight = null;
+    });
   }
+  const payload = await inFlight.promise;
   // Cache failures briefly too: without this an outage turns every public
   // request into another full 3 x 1500 ms worker fan-out.
   cached = {

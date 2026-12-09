@@ -174,7 +174,7 @@ async function main(): Promise<void> {
     process.exit(1);
   });
 
-  const cache = new GatewayStreamCache<{ streams: StremioStream[] }>({
+  const cache = new GatewayStreamCache<{ streams: StremioStream[]; fleets?: Array<{ fleet: string; outcome?: string; streams: number }> }>({
     fullTtlMs: env.CACHE_TTL_MS,
     partialTtlMs: env.CACHE_PARTIAL_TTL_MS,
     maxEntries: 100,
@@ -376,8 +376,8 @@ async function main(): Promise<void> {
       circuitCooldownMs: env.CIRCUIT_COOLDOWN_MS,
     },
     gitCommit: env.GIT_COMMIT,
+    publicBaseUrl: env.PUBLIC_BASE_URL,
     dataDir: env.DATA_DIR,
-    hasTmdb: Boolean(env.TMDB_API_KEY),
     maxStreams: env.MAX_STREAMS,
     globalDeadlineMs: env.GLOBAL_DEADLINE_MS,
     workerTimeoutMs: env.BACKEND_TIMEOUT_MS,

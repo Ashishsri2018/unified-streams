@@ -320,22 +320,34 @@ export class UpdaterScheduler {
       throw new Error(`${fleet} worker reload failed`);
     }
 
-    const health = await this.workers[fleet].getHealth(2000);
-    if ('error' in health) {
-      throw new Error(`${fleet} worker health check failed: ${health.error}`);
-    }
-    if (!health.ok) {
-      throw new Error(`${fleet} worker reported unhealthy after reload`);
-    }
-    if (health.snapshot?.sha && health.snapshot.sha !== sha) {
-      throw new Error(
-        `${fleet} worker still reports snapshot ${health.snapshot.sha}, expected ${sha}`,
-      );
-    }
-    // Provider-level pending failures can leave lastError set even after the
-    // expected snapshot is active; the SHA match above is authoritative.
-    if (health.snapshot?.lastError && health.snapshot.sha !== sha) {
-      throw new Error(`${fleet} worker reported snapshot error: ${health.snapshot.lastError}`);
+    // Poll instead of a single immediate check: a worker that is briefly
+    // unhealthy (still reloading) must not discard an otherwise installed
+    // update or the recorded sha/etag never converge.
+    const deadline = Date.now() + WORKER_READY_TIMEOUT_MS;
+    let lastReason = 'worker did not become healthy after reload';
+    for (;;) {
+      const health = await this.workers[fleet].getHealth(2000);
+      if ('error' in health) {
+        lastReason = `worker health check failed: ${health.error}`;
+      } else if (!health.ok) {
+        lastReason = 'worker reported unhealthy after reload';
+      } else if (health.snapshot?.sha && health.snapshot.sha !== sha) {
+        lastReason = `worker still reports snapshot ${health.snapshot.sha}, expected ${sha}`;
+        // Authoritative mismatch (worker finished, different snapshot):
+        // fail fast instead of polling a settled state.
+        if (!health.snapshot.refreshing) throw new Error(`${fleet} ${lastReason}`);
+      } else if (health.snapshot?.lastError && health.snapshot.sha !== sha) {
+        // Provider-level pending failures can leave lastError set even after
+        // the expected snapshot is active; the SHA match above is authoritative.
+        lastReason = `worker reported snapshot error: ${health.snapshot.lastError}`;
+        if (!health.snapshot.refreshing) throw new Error(`${fleet} ${lastReason}`);
+      } else {
+        break;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`${fleet} ${lastReason}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, WORKER_READY_POLL_MS));
     }
 
     logger.info('updater.reload.completed', { fleet, sha });

@@ -28,7 +28,6 @@ export class WorkerClient {
 
   private buildHeaders(
     requestId?: string,
-    deadlineMs?: number,
     metadata?: ForwardedMetadata,
   ): Record<string, string> {
     const headers: Record<string, string> = {
@@ -36,7 +35,6 @@ export class WorkerClient {
     };
     if (requestId) headers[INTERNAL_HEADERS.REQUEST_ID] = requestId;
     if (this.internalToken) headers[INTERNAL_HEADERS.INTERNAL_TOKEN] = this.internalToken;
-    if (deadlineMs) headers[INTERNAL_HEADERS.DEADLINE_MS] = String(deadlineMs);
     if (metadata?.title) headers[INTERNAL_HEADERS.META_TITLE] = encodeURIComponent(metadata.title);
     if (metadata?.year != null) {
       const yearNum = typeof metadata.year === 'number' ? metadata.year : parseInt(String(metadata.year), 10);
@@ -94,7 +92,7 @@ export class WorkerClient {
     try {
       const res = await fetch(url, {
         signal: combinedSignal,
-        headers: this.buildHeaders(requestId, timeoutMs, metadata),
+        headers: this.buildHeaders(requestId, metadata),
       });
 
       const durationMs = Date.now() - startTime;

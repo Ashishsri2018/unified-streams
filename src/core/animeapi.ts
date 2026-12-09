@@ -1,5 +1,6 @@
 import { IMDB_ID_PATTERN } from './contentId.js';
 import { DEFAULT_ANIMEAPI_URL, RESOLVE_MIN_MS } from './env.js';
+import { readBodyCapped } from './cappedBody.js';
 
 export interface AnimeApiMapping {
   title?: string;
@@ -57,10 +58,8 @@ export class AnimeApiClient {
       if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
         return { status: 'unavailable' };
       }
-      const raw = typeof res.text === 'function'
-        ? await res.text()
-        : JSON.stringify(await res.json());
-      if (raw.length > MAX_RESPONSE_BYTES) return { status: 'unavailable' };
+      const raw = await readBodyCapped(res, MAX_RESPONSE_BYTES);
+      if (raw === null) return { status: 'unavailable' };
       const json = JSON.parse(raw) as Record<string, unknown>;
 
       const title = typeof json.title === 'string' && json.title.trim() ? json.title.trim() : undefined;

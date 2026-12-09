@@ -64,7 +64,6 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
     const manifest = buildManifest({
       addonVersion: ctx.addonVersion,
       baseUrl,
-      hasTmdb: Boolean(ctx.hasTmdb),
     });
     res.status(200).json(manifest);
   };
@@ -150,7 +149,7 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
 
   // Method not allowed handler for known routes
   app.all('*', (req: Request, res: Response) => {
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       res.setHeader('Allow', 'GET, HEAD, OPTIONS');
       res.status(405).json({ error: 'Method Not Allowed' });
       return;

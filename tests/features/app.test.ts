@@ -51,7 +51,6 @@ describe('gateway HTTP endpoints and contract', () => {
     workers: mockWorkers,
     addonVersion: '1.0.0',
     policyVersion: '1.0.0',
-    hasTmdb: true,
     maxStreams: 1000,
     globalDeadlineMs: 12000,
     workerTimeoutMs: 10000,

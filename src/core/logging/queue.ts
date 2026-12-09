@@ -93,8 +93,10 @@ export class LogQueue {
 
     const task = (async () => {
       const batch = this.takeBatch(this.options.batchSize);
-      try {
-        for (const sink of this.sinks) {
+      // Per-sink isolation: one throwing sink must not skip the others.
+      let anyFailure = false;
+      for (const sink of this.sinks) {
+        try {
           if (sink.writeBatch) {
             await sink.writeBatch(batch);
           } else {
@@ -102,11 +104,15 @@ export class LogQueue {
               await sink.write(item);
             }
           }
+        } catch {
+          anyFailure = true;
         }
+      }
+      if (anyFailure) {
+        this.metrics.batchesFailed++;
+      } else {
         this.metrics.flushed += batch.length;
         this.metrics.batchesSent++;
-      } catch {
-        this.metrics.batchesFailed++;
       }
     })();
     this.activeFlush = task;
@@ -152,7 +158,11 @@ export class LogQueue {
     }
     for (const sink of this.sinks) {
       if (sink.close) {
-        await sink.close();
+        try {
+          await sink.close();
+        } catch {
+          // One sink's close failure must not skip the remaining sinks.
+        }
       }
     }
   }

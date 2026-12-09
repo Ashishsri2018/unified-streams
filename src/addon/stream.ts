@@ -29,6 +29,12 @@ import type {
 } from '../core/runtimeConfig.js';
 import type { RemoteSettingsClient } from '../core/remoteSettings.js';
 
+export interface FleetReportEntry {
+  fleet: string;
+  outcome?: string;
+  streams: number;
+}
+
 export interface AdminRuntimeSettings {
   instanceProfile: string;
   backendTimeoutMs: number;
@@ -41,7 +47,7 @@ export interface AdminRuntimeSettings {
 }
 
 export interface StreamHandlerContext {
-  cache: GatewayStreamCache<{ streams: StremioStream[] }>;
+  cache: GatewayStreamCache<{ streams: StremioStream[]; fleets?: FleetReportEntry[] }>;
   workers: Record<'sa7' | 'nuvio' | 'vega', WorkerClient>;
   addonVersion: string;
   policyVersion: string;
@@ -49,7 +55,6 @@ export interface StreamHandlerContext {
   gitCommit?: string;
   publicBaseUrl?: string;
   dataDir?: string;
-  hasTmdb?: boolean;
   maxStreams: number;
   globalDeadlineMs: number;
   workerTimeoutMs: number;
@@ -92,11 +97,18 @@ export async function handleStreamRoute(
   const requestId = sanitizeRequestId(req.headers['x-request-id']);
   const startedAt = Date.now();
   const route = '/stream/:type/:id.json';
-  let fleetReport: Array<{ fleet: string; outcome?: string; streams: number }> | undefined;
-
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('X-Request-Id', requestId);
+
+  // Handle HEAD requests without provider fan-out (before id validation so
+  // valid and invalid HEAD probes get the same empty 200 shape).
+  if (req.method === 'HEAD') {
+    setStreamCacheHeaders(res);
+    res.setHeader('X-Cache', 'bypass');
+    res.status(200).end();
+    return;
+  }
 
   // Validate type
   if (rawType !== 'movie' && rawType !== 'series') {
@@ -110,14 +122,6 @@ export async function handleStreamRoute(
   if (!parsedId) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ streams: [] });
-    return;
-  }
-
-  // Handle HEAD requests without provider fan-out
-  if (req.method === 'HEAD') {
-    setStreamCacheHeaders(res);
-    res.setHeader('X-Cache', 'bypass');
-    res.status(200).end();
     return;
   }
 
@@ -244,7 +248,7 @@ export async function handleStreamRoute(
         });
 
         const results = await Promise.all(fleetPromises);
-        fleetReport = results.map((r) => ({
+        const fleetReport: FleetReportEntry[] = results.map((r) => ({
           fleet: r.fleet,
           outcome: r.outcome,
           streams: r.streams.length,
@@ -288,7 +292,9 @@ export async function handleStreamRoute(
             : survivingStreams;
 
         return {
-          value: { streams },
+          // fleets rides along in the cache entry so hit/coalesced logs keep
+          // their per-fleet report; it is stripped before responding.
+          value: { streams, fleets: fleetReport },
           isPartial: isAnyPartial && streams.length > 0,
         };
       },
@@ -298,7 +304,7 @@ export async function handleStreamRoute(
     const cacheStatus = coalesced ? 'coalesced' : hit ? 'hit' : 'miss';
     setStreamCacheHeaders(res);
     res.setHeader('X-Cache', cacheStatus);
-    res.status(200).json(value);
+    res.status(200).json({ streams: value.streams });
 
     logger.log({
       level: 'info',
@@ -310,7 +316,7 @@ export async function handleStreamRoute(
       outcome: value.streams.length > 0 ? 'ok' : 'empty',
       durationMs: Date.now() - startedAt,
       streams: value.streams.length,
-      meta: { cache: cacheStatus, partial: isPartial, fleets: fleetReport },
+      meta: { cache: cacheStatus, partial: isPartial, fleets: value.fleets },
     });
     logger.log({
       level: 'debug',

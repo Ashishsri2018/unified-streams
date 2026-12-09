@@ -63,8 +63,30 @@ function normalizeFleetOverrides(
 ): Record<string, boolean> {
   const result: Record<string, boolean> = {};
   for (const [rawId, enabled] of Object.entries(value)) {
-    const id = rawId.trim().toLowerCase();
+    const parsed = ProviderIdSchema.safeParse(rawId);
+    if (!parsed.success || typeof enabled !== 'boolean') continue;
+    const id = parsed.data.toLowerCase();
     if (id) result[id] = enabled;
+  }
+  return result;
+}
+
+/** Salvage valid entries from a file with one bad entry (load path only;
+ * strict parseProviderOverrides is kept for remote/write validation). */
+function salvageProviderOverrides(raw: unknown): ProviderOverridesFile {
+  const result = emptyProviderOverrides();
+  if (!raw || typeof raw !== 'object') return result;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.version === 'number' && Number.isInteger(obj.version) && obj.version >= 0) {
+    result.version = obj.version;
+  }
+  if (typeof obj.updatedAt === 'string') result.updatedAt = obj.updatedAt;
+  const fleets = obj.fleets;
+  if (!fleets || typeof fleets !== 'object') return result;
+  for (const fleet of FLEETS) {
+    const fleetValue = (fleets as Record<string, unknown>)[fleet];
+    if (!fleetValue || typeof fleetValue !== 'object' || Array.isArray(fleetValue)) continue;
+    result.fleets[fleet] = normalizeFleetOverrides(fleetValue as Record<string, boolean>);
   }
   return result;
 }
@@ -110,7 +132,12 @@ export class ProviderOverridesStore {
     }
     try {
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf-8')) as unknown;
-      this.state = parseProviderOverrides(raw);
+      try {
+        this.state = parseProviderOverrides(raw);
+      } catch {
+        this.state = salvageProviderOverrides(raw);
+        this.onWarning?.('provider overrides: salvaged valid entries, dropped invalid ones');
+      }
       try {
         fs.chmodSync(this.filePath, 0o600);
       } catch {
@@ -125,6 +152,7 @@ export class ProviderOverridesStore {
   }
 
   setOverride(fleet: FleetName, id: string, enabled: boolean | null): ProviderOverridesFile {
+    if (!ProviderIdSchema.safeParse(id).success) throw new Error(`invalid provider id '${id}'`);
     const next: ProviderOverridesFile = {
       ...this.state,
       version: this.state.version + 1,

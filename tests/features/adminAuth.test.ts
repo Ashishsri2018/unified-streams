@@ -81,8 +81,20 @@ describe('sessionToken', () => {
     expect(sessionToken(ADMIN_TOKEN)).not.toBe(sessionToken('other-token'));
   });
 
-  it('is a 64-char hex HMAC-SHA256', () => {
-    expect(sessionToken(ADMIN_TOKEN)).toMatch(/^[0-9a-f]{64}$/);
+  it('embeds a signed expiry alongside the HMAC', () => {
+    expect(sessionToken(ADMIN_TOKEN)).toMatch(/^\d+\.[0-9a-f]{64}$/);
+  });
+
+  it('rejects expired session cookies server-side', () => {
+    const now = 1_700_000_000_000;
+    const req = makeRequest({ cookie: `${ADMIN_COOKIE}=${sessionToken(ADMIN_TOKEN, now)}` });
+    expect(isAuthenticated(req, ADMIN_TOKEN, now + 1000)).toBe(true);
+    expect(isAuthenticated(req, ADMIN_TOKEN, now + 13 * 60 * 60 * 1000)).toBe(false);
+  });
+
+  it('rejects legacy bare-HMAC cookies without expiry', () => {
+    const req = makeRequest({ cookie: `${ADMIN_COOKIE}=${'a'.repeat(64)}` });
+    expect(isAuthenticated(req, ADMIN_TOKEN)).toBe(false);
   });
 });
 
@@ -136,7 +148,7 @@ describe('setSessionCookie / clearSessionCookie', () => {
     const { res, headers } = makeResponse();
     setSessionCookie(makeRequest({}), res, ADMIN_TOKEN);
     const value = headers['Set-Cookie'];
-    expect(value).toContain(`${ADMIN_COOKIE}=${sessionToken(ADMIN_TOKEN)}`);
+    expect(value).toMatch(new RegExp(`${ADMIN_COOKIE}=\\d+\\.[0-9a-f]{64}`));
     expect(value).toContain('HttpOnly');
     expect(value).toContain('SameSite=Strict');
     expect(value).toContain('Path=/');

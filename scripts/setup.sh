@@ -192,7 +192,7 @@ ensure_generated_secrets() {
 print_admin_token() {
   local admin_token="" existing=""
   say ""
-  if [ -n "$APP_SECRET_VALUE" ]; then
+  if [ -n "$APP_SECRET_VALUE" ] && [ "$FROM_ENV" -eq 0 ] && [ -t 1 ]; then
     if admin_token="$(APP_SECRET="$APP_SECRET_VALUE" node "$SCRIPT_DIR/derive-secret.mjs" admin 2>/dev/null)"; then
       say "Derived /admin login token (sign in with this, not APP_SECRET):"
       say "  $admin_token"

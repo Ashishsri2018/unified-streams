@@ -259,7 +259,8 @@ export class MetadataResolver {
     if (cached !== undefined) return cached;
 
     if (!this.tmdbApiKey) {
-      this.setCache(cacheKey, null, this.notFoundTtlMs);
+      // No key is a configuration state, not a not-found: do not cache null
+      // at not-found TTL or a later key/config change stays masked.
       return null;
     }
 
@@ -344,8 +345,8 @@ export class MetadataResolver {
       }
       if (candidates.length === 0) return undefined;
       if (candidates.every((candidate) => !candidate.name)) {
-        this.resolutionStats.tmdbSearchOk += 1;
-        return candidates[0]!.id;
+        // Unnamed candidates cannot be scored; never return candidates[0].
+        return undefined;
       }
       const best = candidates
         .map((candidate) => ({
@@ -468,6 +469,11 @@ export class MetadataResolver {
         }
       }
 
+      if (imdbId && !tmdbId) {
+        const byImdb = await this.findTmdbByImdb(type, imdbId, ctx.signal, remaining());
+        if (byImdb.tmdbId) tmdbId = byImdb.tmdbId;
+      }
+
       if (!imdbId) {
         const found = await this.findTmdbByTvdb(type, tvdbNumericId, ctx.signal, remaining());
         if (found) {
@@ -484,7 +490,7 @@ export class MetadataResolver {
         }
       }
 
-      if (!imdbId && !tmdbId && title) {
+      if (!tmdbId && title) {
         const found = await this.searchTmdbByTitle(type, title, year, ctx.signal, remaining());
         if (found) {
           tmdbId = found;
@@ -492,7 +498,7 @@ export class MetadataResolver {
             ? await this.resolveTmdb(type, found, ctx.signal, remaining())
             : null;
           if (detail) {
-            imdbId = detail.imdbId;
+            imdbId = detail.imdbId ?? imdbId;
             tmdbId = detail.tmdbId ?? found;
             if (!title) title = detail.title;
             year = year ?? detail.year;

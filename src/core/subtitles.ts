@@ -82,18 +82,21 @@ export function normalizeSubtitleLanguage(rawLang: string | undefined): string {
   // Normalize delimiters (e.g. "eng eu" -> "eng-eu", "e_sub" -> "e-sub", "en.us" -> "en-us")
   clean = clean.replace(/[._\s]+/g, '-');
 
-  if (LANGUAGE_ALIASES[clean]) {
-    return LANGUAGE_ALIASES[clean];
+  // hasOwn guard: plain-object lookup would return Object.prototype members
+  // (e.g. "constructor") for prototype-polluting language strings.
+  if (Object.hasOwn(LANGUAGE_ALIASES, clean)) {
+    return LANGUAGE_ALIASES[clean] as string;
   }
 
   // Handle prefix/subtag (e.g. "en-us" -> "en", "eng-eu" -> "eng", "es-la" -> "es")
   const hyphenIdx = clean.indexOf('-');
   if (hyphenIdx > 0) {
     const base = clean.slice(0, hyphenIdx);
-    if (LANGUAGE_ALIASES[base]) {
-      return LANGUAGE_ALIASES[base];
+    if (Object.hasOwn(LANGUAGE_ALIASES, base)) {
+      return LANGUAGE_ALIASES[base] as string;
     }
   }
+  if (Object.hasOwn(Object.prototype, clean)) return 'unknown';
 
   return clean.length <= 3 ? clean : 'unknown';
 }
@@ -173,7 +176,7 @@ export function normalizeSubtitlesTrackList(
     seenUrls.add(url);
 
     const normLang = normalizeSubtitleLanguage(rawLang);
-    const lang = normLang === 'unknown' ? (rawLang ? rawLang.slice(0, 3) : 'en') : normLang;
+    const lang = normLang === 'unknown' ? (rawLang ? rawLang.slice(0, 3) : 'unknown') : normLang;
     const id = result.length === 0 ? idPrefix : `${idPrefix}-${result.length}`;
 
     result.push({

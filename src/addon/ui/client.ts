@@ -73,12 +73,14 @@ export const UI_CLIENT_JS = `(function () {
     config.maxRes = config.maxRes === null || config.maxRes === '' ? null : Number(config.maxRes);
     if (!Number.isFinite(config.minRes)) config.minRes = null;
     if (!Number.isFinite(config.maxRes)) config.maxRes = null;
+    if (config.minRes !== null && (!Number.isInteger(config.minRes) || config.minRes < 240 || config.minRes > 4320)) config.minRes = null;
+    if (config.maxRes !== null && (!Number.isInteger(config.maxRes) || config.maxRes < 240 || config.maxRes > 4320)) config.maxRes = null;
     if (config.minRes !== null && config.maxRes !== null && config.minRes > config.maxRes) {
       config.minRes = null;
       config.maxRes = null;
     }
     config.maxSizeGB = config.maxSizeGB === null || config.maxSizeGB === '' ? null : Number(config.maxSizeGB);
-    if (!Number.isFinite(config.maxSizeGB) || config.maxSizeGB <= 0) config.maxSizeGB = null;
+    if (!Number.isFinite(config.maxSizeGB) || config.maxSizeGB < 0.1 || config.maxSizeGB > 1024) config.maxSizeGB = null;
     config.includeUnknownRes = config.includeUnknownRes !== false;
     config.includeUnknownSize = config.includeUnknownSize !== false;
     config.includeUnknownSubtitleLang = config.includeUnknownSubtitleLang !== false;
@@ -504,9 +506,11 @@ export const UI_CLIENT_JS = `(function () {
     var controller = new AbortController();
     state.health.controller = controller;
     state.health.status = 'loading';
+    var healthTimer = setTimeout(function () { controller.abort(); }, 10000);
     fetch('/health', { cache: 'no-store', signal: controller.signal })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        clearTimeout(healthTimer);
         if (controller !== state.health.controller) return;
         state.health.data = data;
         state.health.status = 'ready';
@@ -515,7 +519,14 @@ export const UI_CLIENT_JS = `(function () {
         renderHealth();
       })
       .catch(function (error) {
-        if (error && error.name === 'AbortError') return;
+        clearTimeout(healthTimer);
+        if (controller !== state.health.controller) return;
+        if (error && error.name === 'AbortError') {
+          state.health.status = state.health.data ? 'ready' : 'error';
+          if (!state.health.data) state.health.error = 'Live status unavailable';
+          renderHealth();
+          return;
+        }
         state.health.status = 'error';
         state.health.error = 'Live status unavailable';
         renderHealth();
@@ -773,9 +784,11 @@ export const UI_CLIENT_JS = `(function () {
     state.catalog.controller = controller;
     state.catalog.status = 'loading';
     renderCatalog();
+    var catalogTimer = setTimeout(function () { controller.abort(); }, 10000);
     fetch('/api/providers/catalog', { cache: 'no-store', signal: controller.signal })
       .then(function (response) { return response.json(); })
       .then(function (data) {
+        clearTimeout(catalogTimer);
         if (controller !== state.catalog.controller) return;
         if (!data || !Array.isArray(data.fleets)) throw new Error('bad catalog');
         state.catalog.status = 'ready';
@@ -785,7 +798,14 @@ export const UI_CLIENT_JS = `(function () {
         renderCatalog();
       })
       .catch(function (error) {
-        if (error && error.name === 'AbortError') return;
+        clearTimeout(catalogTimer);
+        if (controller !== state.catalog.controller) return;
+        if (error && error.name === 'AbortError') {
+          state.catalog.status = state.catalog.fleets && state.catalog.fleets.length ? 'ready' : 'error';
+          if (state.catalog.status === 'error') state.catalog.error = 'unavailable';
+          renderCatalog();
+          return;
+        }
         state.catalog.status = 'error';
         state.catalog.error = 'unavailable';
         renderCatalog();

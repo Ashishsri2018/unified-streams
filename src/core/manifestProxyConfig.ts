@@ -31,6 +31,8 @@ export interface ManifestProxyStoreOptions {
 const MAX_ENTRIES = 50;
 const MAX_HEADERS = 20;
 const MAX_URL_LENGTH = 2048;
+/** Signed upstream URLs in tokens may be up to 4096 chars; entry prefixes stay short. */
+export const MAX_MANIFEST_PROXY_URL_LENGTH = 4096;
 const MAX_HEADER_VALUE = 1024;
 const BLOCKED_HEADERS = new Set([
   'host',
@@ -212,9 +214,8 @@ export function emptyManifestProxyConfig(): ManifestProxyConfigFile {
   return { version: 0, entries: [] };
 }
 
-export function parseManifestProxyConfig(raw: unknown): ManifestProxyConfigFile {
-  const parsed = ConfigFileSchema.parse(raw);
-  const entries = parsed.entries.map((entry) => ({
+function normalizeProxyEntry(entry: z.infer<typeof EntrySchema>): ManifestProxyEntry {
+  return {
     id: entry.id,
     match: normalizeManifestProxyMatch(entry.match),
     mode: entry.mode,
@@ -222,10 +223,39 @@ export function parseManifestProxyConfig(raw: unknown): ManifestProxyConfigFile 
     headers: validateHeaders(entry.headers),
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
-  }));
+  };
+}
+
+export function parseManifestProxyConfig(raw: unknown): ManifestProxyConfigFile {
+  const parsed = ConfigFileSchema.parse(raw);
   return {
     version: parsed.version,
     ...(parsed.updatedAt ? { updatedAt: parsed.updatedAt } : {}),
+    entries: parsed.entries.map(normalizeProxyEntry),
+  };
+}
+
+/** Salvage valid entries from a config with one bad entry (load path only;
+ * strict parse is kept for writes). One http:// entry must not wipe the rest. */
+function salvageManifestProxyConfig(raw: unknown): ManifestProxyConfigFile {
+  if (!raw || typeof raw !== 'object') return emptyManifestProxyConfig();
+  const obj = raw as Record<string, unknown>;
+  const version = typeof obj.version === 'number' && Number.isInteger(obj.version) && obj.version >= 0 ? obj.version : 0;
+  const entries: ManifestProxyEntry[] = [];
+  if (Array.isArray(obj.entries)) {
+    for (const candidate of obj.entries.slice(0, MAX_ENTRIES)) {
+      const parsed = EntrySchema.safeParse(candidate);
+      if (!parsed.success) continue;
+      try {
+        entries.push(normalizeProxyEntry(parsed.data));
+      } catch {
+        // Skip this entry only.
+      }
+    }
+  }
+  return {
+    version,
+    ...(typeof obj.updatedAt === 'string' ? { updatedAt: obj.updatedAt } : {}),
     entries,
   };
 }
@@ -256,7 +286,7 @@ export function findManifestProxyEntry(
     return null;
   }
   if (url.protocol !== 'https:') return null;
-  if (rawUrl.length > (options.maxUrlLength ?? MAX_URL_LENGTH)) return null;
+  if (rawUrl.length > (options.maxUrlLength ?? MAX_MANIFEST_PROXY_URL_LENGTH)) return null;
   if (url.username || url.password) return null;
   if (url.port && url.port !== '443') return null;
   if (isPrivateHostname(url.hostname)) return null;
@@ -309,7 +339,12 @@ export class ManifestProxyStore {
     }
     try {
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf-8')) as unknown;
-      this.state = parseManifestProxyConfig(raw);
+      try {
+        this.state = parseManifestProxyConfig(raw);
+      } catch {
+        this.state = salvageManifestProxyConfig(raw);
+        this.onWarning?.('manifest proxy config: salvaged valid entries, dropped invalid ones');
+      }
       try {
         fs.chmodSync(this.filePath, 0o600);
       } catch {

@@ -117,6 +117,29 @@ function sanitizeHeaders(raw: Record<string, string> | undefined): Record<string
   return headers;
 }
 
+// Module-global cap: fleet openers are independent instances sharing one
+// Chromium, so the semaphore must live outside createWebViewOpener.
+const MAX_CONCURRENT_CONTEXTS = 4;
+let activeContexts = 0;
+const contextWaiters: Array<() => void> = [];
+
+async function acquireContextSlot(): Promise<void> {
+  if (activeContexts < MAX_CONCURRENT_CONTEXTS) {
+    activeContexts += 1;
+    return;
+  }
+  await new Promise<void>((resolve) => contextWaiters.push(resolve));
+}
+
+function releaseContextSlot(): void {
+  const next = contextWaiters.shift();
+  if (next) {
+    next();
+    return;
+  }
+  activeContexts = Math.max(0, activeContexts - 1);
+}
+
 export function createWebViewOpener(
   launch: BrowserLauncher,
   options: WebViewOpenerOptions = {},
@@ -143,6 +166,7 @@ export function createWebViewOpener(
 
     const proxy = resolveProxy?.(target.href);
     let context: BrowserContext | undefined;
+    await acquireContextSlot();
     try {
       context = await browser.newContext({
         userAgent: BROWSER_UA,
@@ -150,6 +174,27 @@ export function createWebViewOpener(
         ...(proxy ? { proxy: { server: proxy.url, username: proxy.username, password: proxy.password } } : {}),
       });
       const page = await context.newPage();
+      // Block private/non-http(s) hosts before load, including redirect
+      // targets: validating only page.url() after goto still fetches them.
+      if (typeof page.route === 'function') {
+        await page.route('**/*', (route) => {
+          try {
+            const requestUrl = new URL(route.request().url());
+            if (requestUrl.protocol !== 'https:' && requestUrl.protocol !== 'http:') {
+              void route.abort();
+              return;
+            }
+            if (isPrivateHostname(requestUrl.hostname)) {
+              void route.abort();
+              return;
+            }
+          } catch {
+            void route.abort();
+            return;
+          }
+          void route.continue();
+        });
+      }
       let response: { status(): number } | null;
       try {
         response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
@@ -164,10 +209,17 @@ export function createWebViewOpener(
 
       const finalUrl = validateUrl(page.url());
       if (options.waitForCookie) {
+        let cookieFound = false;
         while (Date.now() < deadline) {
           const cookies = await context.cookies(finalUrl.href);
-          if (cookies.some((cookie) => cookie.name === options.waitForCookie)) break;
+          if (cookies.some((cookie) => cookie.name === options.waitForCookie)) {
+            cookieFound = true;
+            break;
+          }
           await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+        if (!cookieFound) {
+          warn('webview_cookie_timeout', { host: target.host, cookie: options.waitForCookie });
         }
       }
 
@@ -186,6 +238,7 @@ export function createWebViewOpener(
       };
     } finally {
       if (context) await context.close().catch(() => undefined);
+      releaseContextSlot();
     }
   };
 }

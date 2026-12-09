@@ -405,11 +405,14 @@ describe('manifest proxy tokens and rewrite', () => {
     try {
       const entries = store.getEntries();
       const longUrl = `https://sun2.warmsquare.top/${'a'.repeat(2100)}.ts`;
-      expect(findManifestProxyEntry(longUrl, entries)).toBeNull();
+      // Default limit now covers signed-token URLs (4096), not just entry prefixes.
+      expect(findManifestProxyEntry(longUrl, entries)).toMatchObject({ id: 'vidy-sun2' });
       expect(findManifestProxyEntry(longUrl, entries, { mode: 'full', maxUrlLength: 4096 })).toMatchObject(
         { id: 'vidy-sun2' },
       );
       expect(findManifestProxyEntry(longUrl, entries, { mode: 'manifest', maxUrlLength: 4096 })).toBeNull();
+      const tooLongUrl = `https://sun2.warmsquare.top/${'a'.repeat(4100)}.ts`;
+      expect(findManifestProxyEntry(tooLongUrl, entries)).toBeNull();
     } finally {
       cleanup();
     }

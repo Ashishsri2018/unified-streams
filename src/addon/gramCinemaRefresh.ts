@@ -315,6 +315,21 @@ export async function handleGramCinemaRefreshRoute(
     return;
   }
 
+  // HEAD probes must not burn genLink quota: validate the token only.
+  if (req.method === 'HEAD') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Expose-Headers', 'Location');
+    logger.info('gramcinema_refresh_served', {
+      status: 200,
+      durationMs: Date.now() - startedAt,
+      fileIdHash: fileIdHash(verified.fileId),
+      host: 'head-probe',
+    });
+    res.status(200).end();
+    return;
+  }
+
   const result = await fetchFreshLink(verified.fileId, runtime, now);
   const durationMs = Date.now() - startedAt;
   const idHash = fileIdHash(verified.fileId);

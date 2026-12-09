@@ -72,6 +72,11 @@ async function hmacKey(secret) {
   return key;
 }
 
+// NOTE: no DNS/private-IP resolution check here by design. Upstream URLs
+// only arrive via HMAC-signed tokens minted by the gateway, the signed
+// prefix is pinned (verified.prefix), redirects are re-checked against it,
+// and fetches run on the Cloudflare edge. A DNS-rebinding defence would
+// need resolver pinning the Workers fetch API cannot express.
 function isSafeUpstreamUrl(raw) {
   let url;
   try {
@@ -168,7 +173,20 @@ async function verifySegmentToken(token, secret, now) {
   return { url: payload.u, prefix: payload.m, headers, exp: payload.e };
 }
 
-function streamedResponse(upstream, method) {
+function streamedResponse(upstream, method, deadlineMs) {
+  // Enforce the deadline during body streaming too: a slow-drip upstream
+  // must not hold the invocation past the header-phase timeout.
+  const body = upstream.body && deadlineMs
+    ? upstream.body.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          if (Date.now() > deadlineMs) {
+            controller.error(new Error('segment stream deadline exceeded'));
+            return;
+          }
+          controller.enqueue(chunk);
+        },
+      }))
+    : upstream.body;
   const headers = new Headers({
     'Cache-Control': 'no-store',
     'Access-Control-Allow-Origin': '*',
@@ -179,7 +197,7 @@ function streamedResponse(upstream, method) {
   if (contentRange) headers.set('Content-Range', contentRange);
   const acceptRanges = upstream.headers.get('accept-ranges');
   if (acceptRanges) headers.set('Accept-Ranges', acceptRanges);
-  return new Response(method === 'HEAD' ? null : upstream.body, {
+  return new Response(method === 'HEAD' ? null : body, {
     status: upstream.status,
     headers,
   });
@@ -190,6 +208,7 @@ async function proxySegment(req, verified) {
   const range = RANGE_PATTERN.test(clientRange) ? clientRange : '';
   const headers = { ...verified.headers, ...(range ? { Range: range } : {}) };
   const controller = new AbortController();
+  const deadlineAt = Date.now() + UPSTREAM_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
 
   try {
@@ -230,7 +249,7 @@ async function proxySegment(req, verified) {
       if (upstream.status !== 200 && upstream.status !== 206) {
         return errorResponse(502, 'upstream failed');
       }
-      return streamedResponse(upstream, req.method);
+      return streamedResponse(upstream, req.method, deadlineAt);
     }
     return errorResponse(502, 'too many upstream redirects');
   } catch {

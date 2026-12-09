@@ -52,7 +52,7 @@ interface RawLogEvent {
   status?: number;
   durationMs?: number;
   streams?: number;
-  error?: { name: string; message: string };
+  error?: { name: string; message: string; stack?: string };
   meta?: Record<string, unknown>;
 }
 
@@ -84,7 +84,8 @@ export default {
           updatedAt: row.updated_at,
         });
       } catch (err) {
-        return new Response(String(err), { status: 500 });
+        void err;
+        return new Response('Internal Server Error', { status: 500 });
       }
     }
 
@@ -122,7 +123,8 @@ export default {
           updatedAt: row?.updated_at ?? now,
         });
       } catch (err) {
-        return new Response(String(err), { status: 500 });
+        void err;
+        return new Response('Internal Server Error', { status: 500 });
       }
     }
 
@@ -148,17 +150,27 @@ export default {
           });
         if (events.length === 0) return new Response('OK', { status: 200 });
 
-        // Insert batch to D1
+        // Bounded field lengths: unvalidated meta/error/status must not
+        // bloat rows or poison the batch.
+        const clamp = (v: unknown, max: number): string | null =>
+          typeof v === 'string' && v ? v.slice(0, max) : null;
+        const intOrNull = (v: unknown, min: number, max: number): number | null =>
+          typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? Math.trunc(v) : null;
+
+        // Insert batch to D1. INSERT OR IGNORE: one duplicate event id
+        // (client retry) must not 500 the whole batch.
         const statements = events.map((e) => {
-          const id = e.id || crypto.randomUUID();
+          const id = clamp(e.id, 128) || crypto.randomUUID();
+          const metaJson = e.meta ? JSON.stringify(e.meta) : null;
           return env.DB.prepare(
-            `INSERT INTO log_events (id, ts, level, service, fleet, event, request_id, route, type, content_id, provider, outcome, status, duration_ms, streams, error_name, error_message, meta_json)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT OR IGNORE INTO log_events (id, ts, level, service, fleet, event, request_id, route, type, content_id, provider, outcome, status, duration_ms, streams, error_name, error_message, error_stack, meta_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).bind(
-            id, e.ts, e.level, e.service, e.fleet || null, e.event, e.requestId || null,
-            e.route || null, e.type || null, e.contentId || null, e.provider || null,
-            e.outcome || null, e.status || null, e.durationMs || null, e.streams || null,
-            e.error?.name || null, e.error?.message || null, e.meta ? JSON.stringify(e.meta) : null
+            id, e.ts, e.level, e.service, clamp(e.fleet, 32), e.event, clamp(e.requestId, 128),
+            clamp(e.route, 256), clamp(e.type, 32), clamp(e.contentId, 128), clamp(e.provider, 128),
+            clamp(e.outcome, 64), intOrNull(e.status, 0, 999), intOrNull(e.durationMs, 0, 86400000),
+            intOrNull(e.streams, 0, 100000), clamp(e.error?.name, 128), clamp(e.error?.message, 2000),
+            clamp(e.error?.stack, 8000), metaJson && metaJson.length <= 16384 ? metaJson : null
           );
         });
 
@@ -172,7 +184,8 @@ export default {
 
         return new Response('OK', { status: 200 });
       } catch (err) {
-        return new Response(String(err), { status: 500 });
+        void err;
+        return new Response('Internal Server Error', { status: 500 });
       }
     }
 

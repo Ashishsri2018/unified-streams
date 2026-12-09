@@ -1,4 +1,5 @@
 import { DEFAULT_KITSU_URL, RESOLVE_MIN_MS } from './env.js';
+import { readBodyCapped } from './cappedBody.js';
 
 export interface KitsuMapping {
   malId?: number;
@@ -65,10 +66,8 @@ export class KitsuClient {
       if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
         return { status: res.status, ok: false };
       }
-      const raw = typeof res.text === 'function'
-        ? await res.text()
-        : JSON.stringify(await res.json());
-      if (raw.length > MAX_RESPONSE_BYTES) return { status: res.status, ok: false };
+      const raw = await readBodyCapped(res, MAX_RESPONSE_BYTES);
+      if (raw === null) return { status: res.status, ok: false };
       return { status: res.status, ok: true, json: JSON.parse(raw) as Record<string, unknown> };
     } catch {
       return { status: 0, ok: false };

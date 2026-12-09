@@ -166,7 +166,7 @@ describe('MAL ID support', () => {
           json: async () => ({ data: { title: 'NARUTO', title_english: 'Naruto', type: 'tv', year: 2002 } }),
         });
       }
-      if (url.includes('/search/tv')) return Promise.resolve({ ok: true, json: async () => ({ results: [{ id: 1234 }] }) });
+      if (url.includes('/search/tv')) return Promise.resolve({ ok: true, json: async () => ({ results: [{ id: 1234, name: 'Naruto', first_air_date: '2002-10-03' }] }) });
       if (url.includes('/tv/1234')) {
         return Promise.resolve({
           ok: true,

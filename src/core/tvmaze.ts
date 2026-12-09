@@ -1,5 +1,6 @@
 import { IMDB_ID_PATTERN } from './contentId.js';
 import { DEFAULT_TVMAZE_URL, RESOLVE_MIN_MS } from './env.js';
+import { readBodyCapped } from './cappedBody.js';
 
 export interface TvmazeShow {
   title: string;
@@ -58,10 +59,8 @@ export class TvmazeClient {
       if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
         return { status: 'unavailable' };
       }
-      const raw = typeof res.text === 'function'
-        ? await res.text()
-        : JSON.stringify(await res.json());
-      if (raw.length > MAX_RESPONSE_BYTES) return { status: 'unavailable' };
+      const raw = await readBodyCapped(res, MAX_RESPONSE_BYTES);
+      if (raw === null) return { status: 'unavailable' };
 
       const json = JSON.parse(raw) as {
         name?: unknown;

@@ -59,6 +59,7 @@ const schema = z.object({
     .regex(/^$|^[0-9a-fA-F]{7,64}$/, "must be a git commit sha")
     .default(""),
   NUVIO_UPDATE_INTERVAL_HOURS: envNumber(20, 1, 168),
+  UPDATE_ON_START: envBool(true),
   NUVIO_CACHE_DIR: optionalString,
   NUVIO_BUNDLED_DIR: optionalString,
   NUVIO_CONCURRENCY: envInt(8, 1, 32),
@@ -144,6 +145,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     branch: value.NUVIO_BRANCH,
     pinnedSha: value.NUVIO_SHA ? value.NUVIO_SHA.toLowerCase() : null,
     updateIntervalHours: value.NUVIO_UPDATE_INTERVAL_HOURS,
+    updateOnStart: value.UPDATE_ON_START,
     cacheDir: path.resolve(value.NUVIO_CACHE_DIR ?? path.join(os.tmpdir(), "nuvio-addon")),
     bundledDir: value.NUVIO_BUNDLED_DIR ? path.resolve(value.NUVIO_BUNDLED_DIR) : null,
     downloadConcurrency: value.NUVIO_CONCURRENCY,

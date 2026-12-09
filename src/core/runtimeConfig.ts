@@ -292,10 +292,30 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
   /** Replace local state from a remote (Cloudflare) blob during startup.
    * The version is bumped so seedFromEnv does not overwrite it afterwards. */
   replaceFromRemote(remote: Record<string, unknown>): JsonConfigFile<RuntimeConfigField> {
+    // Same validation as the admin path: D1-sourced values must pass the
+    // field schemas (ranges, URL shape, enums) or they are dropped, never
+    // stored verbatim into env.
+    const fieldSchemas: Record<RuntimeConfigField, z.ZodType<JsonConfigValue, z.ZodTypeDef, unknown>> = {
+      cloudflareWorkerUrl: NullableHttpsOriginSchema,
+      cloudflareToken: NullableStringSchema,
+      segmentProxyBaseUrl: NullableHttpsOriginSchema,
+      segmentProxyTokenTtlMs: NullableTtlSchema,
+      manifestProxyTokenTtlMs: NullableTtlSchema,
+      manifestProxySecret: NullableStringSchema,
+      logSink: NullableLogSinkSchema,
+      residentialProxyEnabled: NullableBoolSchema,
+      residentialProxyUrl: ProxyUrlSchema,
+      residentialProxyUsername: NullableStringSchema,
+      residentialProxyPassword: NullableStringSchema,
+      residentialProxyHosts: NullableStringSchema,
+      residentialProxyTimeoutMs: NullableTimeoutMsSchema,
+    };
     const values: RuntimeConfigFile['values'] = {};
     for (const field of RUNTIME_CONFIG_FIELDS) {
-      if (hasOwn(remote, field)) {
-        values[field] = this.normalizeField(field, remote[field] as JsonConfigValue);
+      if (!hasOwn(remote, field)) continue;
+      const parsed = fieldSchemas[field].safeParse(remote[field]);
+      if (parsed.success) {
+        values[field] = parsed.data;
       }
     }
     const state: JsonConfigFile<RuntimeConfigField> = {

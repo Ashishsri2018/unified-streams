@@ -6,6 +6,8 @@ function clampInt(value, fallback, min) {
   return Math.max(min, Math.floor(num));
 }
 
+const PROBE_LEASE_MS = 120000;
+
 function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = {}) {
   const failureThreshold = clampInt(threshold, 3, 1);
   const cooldown = clampInt(cooldownMs, 300000, 0);
@@ -32,6 +34,7 @@ function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = 
         lastError: null,
         lastSuccessAt: null,
         probeInFlight: false,
+        probeStartedAt: null,
       };
       providers.set(id, state);
     }
@@ -47,6 +50,7 @@ function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = 
     state.state = 'open';
     state.openedAt = time;
     state.probeInFlight = false;
+    state.probeStartedAt = null;
   }
 
   function close(state) {
@@ -54,6 +58,7 @@ function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = 
     state.openedAt = null;
     state.consecutiveFailures = 0;
     state.probeInFlight = false;
+    state.probeStartedAt = null;
   }
 
   function attempt(id) {
@@ -64,6 +69,7 @@ function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = 
       if (time - state.openedAt >= cooldown) {
         state.state = 'half-open';
         state.probeInFlight = true;
+        state.probeStartedAt = time;
         state.calls += 1;
         return true;
       }
@@ -72,11 +78,14 @@ function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = 
     }
 
     if (state.state === 'half-open') {
-      if (state.probeInFlight) {
+      // Probe lease (mirrors core providerTelemetry): a probe that never
+      // records must not wedge the provider skipped until restart.
+      if (state.probeInFlight && state.probeStartedAt !== null && time - state.probeStartedAt < PROBE_LEASE_MS) {
         state.skipped += 1;
         return false;
       }
       state.probeInFlight = true;
+      state.probeStartedAt = time;
       state.calls += 1;
       return true;
     }
@@ -95,6 +104,7 @@ function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = 
       state.skipped += 1;
       state.calls = Math.max(0, state.calls - 1);
       state.probeInFlight = false;
+      state.probeStartedAt = null;
       return;
     }
 
@@ -120,12 +130,10 @@ function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = 
 
     state.consecutiveFailures += 1;
     const message = error && (error.message || String(error));
-    state.lastError = {
-      outcome,
-      message: message ? String(message).slice(0, 300) : null,
-      at: time,
-    };
+    // Core telemetry contract uses a plain string|null lastError.
+    state.lastError = message ? String(message).slice(0, 300) : null;
     state.probeInFlight = false;
+    state.probeStartedAt = null;
 
     if (state.state === 'half-open' || state.consecutiveFailures >= failureThreshold) {
       open(state, time);
@@ -155,9 +163,7 @@ function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = 
       avgMs: state.calls > 0 ? Math.round(state.totalLatencyMs / state.calls) : null,
       maxMs: state.maxMs,
       score: Number(score(state.id).toFixed(3)),
-      lastError: state.lastError
-        ? { ...state.lastError, at: new Date(state.lastError.at).toISOString() }
-        : null,
+      lastError: state.lastError ?? null,
       lastSuccessAt: state.lastSuccessAt
         ? new Date(state.lastSuccessAt).toISOString()
         : null,

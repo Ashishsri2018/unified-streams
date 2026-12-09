@@ -15,16 +15,32 @@ function safeEqual(left: string, right: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-export function sessionToken(adminToken: string): string {
-  return crypto.createHmac('sha256', adminToken).update(SESSION_MESSAGE).digest('hex');
+function signExpiry(adminToken: string, expiresAtSeconds: string): string {
+  return crypto.createHmac('sha256', adminToken).update(`${SESSION_MESSAGE}.${expiresAtSeconds}`).digest('hex');
 }
 
-export function isAuthenticated(req: Request, adminToken: string | undefined): boolean {
+/**
+ * Cookie value is `${exp}.${hmac}` so expiry is enforced server-side, not
+ * only by the client-honored Max-Age. A stolen cookie stops working at exp
+ * even without APP_SECRET rotation. Pre-expiry bare-HMAC cookies are rejected.
+ */
+export function sessionToken(adminToken: string, nowMs: number = Date.now()): string {
+  const expiresAt = String(Math.floor(nowMs / 1000) + SESSION_MAX_AGE_SECONDS);
+  return `${expiresAt}.${signExpiry(adminToken, expiresAt)}`;
+}
+
+export function isAuthenticated(req: Request, adminToken: string | undefined, nowMs: number = Date.now()): boolean {
   if (!adminToken) return false;
   const cookies = parseCookies(req.headers.cookie);
   const value = cookies[ADMIN_COOKIE];
   if (!value) return false;
-  return safeEqual(value, sessionToken(adminToken));
+  const dotIndex = value.indexOf('.');
+  if (dotIndex <= 0) return false;
+  const expiresAt = value.slice(0, dotIndex);
+  const signature = value.slice(dotIndex + 1);
+  const expSeconds = Number(expiresAt);
+  if (!Number.isInteger(expSeconds) || expSeconds <= Math.floor(nowMs / 1000)) return false;
+  return safeEqual(signature, signExpiry(adminToken, expiresAt));
 }
 
 export function verifyAdminToken(candidate: unknown, adminToken: string): boolean {

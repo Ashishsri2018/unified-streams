@@ -94,8 +94,7 @@ describe('gateway to loopback workers integration', () => {
       workers: clients,
       addonVersion: '1.0.0',
       policyVersion: '1.0.0',
-      hasTmdb: true,
-      maxStreams: 1000,
+        maxStreams: 1000,
       globalDeadlineMs: 12000,
       workerTimeoutMs: 10000,
       metadataResolver,
@@ -150,7 +149,7 @@ describe('gateway to loopback workers integration', () => {
       expect(call.headers['x-meta-year']).toBe('1999');
       expect(call.headers['x-meta-tmdb-id']).toBe('603');
       expect(call.headers['x-meta-imdb-id']).toBe('tt0133093');
-      expect(call.headers['x-deadline-ms']).toBeDefined();
+      expect(call.headers['x-deadline-ms']).toBeUndefined();
     }
   });
 

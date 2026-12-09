@@ -606,12 +606,17 @@ function render(fleets, version, stats) {
   applySearch();
 }
 
+let loadSeq = 0;
+let healthSeq = 0;
+
 async function load() {
+  const seq = ++loadSeq;
   setStatus("Loading catalog...");
   const [catalogResponse, healthResponse] = await Promise.all([
     fetch("/admin/api/catalog", { cache: "no-store" }).catch(() => null),
     fetch("/health", { cache: "no-store" }).catch(() => null)
   ]);
+  if (seq !== loadSeq) return;
   let health = null;
   if (healthResponse) {
     try {
@@ -638,9 +643,11 @@ async function load() {
 }
 
 async function loadHealth() {
+  const seq = ++healthSeq;
   try {
     const response = await fetch("/health", { cache: "no-store" });
     const health = await response.json();
+    if (seq !== healthSeq) return;
     renderMemory(health);
     renderHealth(health);
   } catch {

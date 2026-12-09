@@ -85,7 +85,8 @@ describe('userConfig encoding and decoding', () => {
     expect(decoded.minRes).toBeNull();
     expect(decoded.maxSizeGB).toBeNull();
     expect(decoded.subtitleMode).toBe('all');
-    expect(decoded.subtitleLangs).toEqual([]);
+    // Per-element salvage: valid 'en' survives the bad 42 element.
+    expect(decoded.subtitleLangs).toEqual(['en']);
     expect(decoded.sortBy).toBe('default');
     expect(decoded.backends).toEqual(['sa7', 'nuvio', 'vega']);
   });

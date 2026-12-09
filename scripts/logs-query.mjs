@@ -12,7 +12,8 @@ const { values } = parseArgs({
 });
 
 const endpoint = values.endpoint || process.env.CLOUDFLARE_WORKER_URL;
-const token = values.token || process.env.CLOUDFLARE_TOKEN;
+// Token via env only: argv is visible in process listings.
+const token = process.env.CLOUDFLARE_TOKEN;
 
 if (!endpoint) {
   console.log('No CLOUDFLARE_WORKER_URL specified. Provide via env or --endpoint.');
@@ -34,7 +35,11 @@ async function queryLogs() {
   }
 
   const logs = await res.json();
-  console.log(JSON.stringify(logs, null, 2));
+  // /v1/query has no level filter server-side; filter client-side.
+  const filtered = values.level && Array.isArray(logs)
+    ? logs.filter((e) => e && e.level === values.level)
+    : logs;
+  console.log(JSON.stringify(filtered, null, 2));
 }
 
 queryLogs().catch((err) => {

@@ -33,6 +33,18 @@ function isRetriableStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
+const MAX_RETRY_AFTER_MS = 10000;
+
+/** Honor Retry-After (delta-seconds or HTTP-date), capped like worker clients. */
+export function retryAfterMs(headers: { get(name: string): string | null }): number | null {
+  const raw = headers.get('retry-after')?.trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) return Math.min(Number(raw) * 1000, MAX_RETRY_AFTER_MS);
+  const when = Date.parse(raw);
+  if (Number.isFinite(when)) return Math.max(0, Math.min(when - Date.now(), MAX_RETRY_AFTER_MS));
+  return null;
+}
+
 interface HeadFetchMeta {
   repo: string;
   endpoint: string;
@@ -53,6 +65,7 @@ async function fetchHeadWithRetry(
   const failureLevel = options.failureLevel ?? 'warn';
   let lastStatus: number | undefined;
   let lastError: string | undefined;
+  let nextDelayMs: number | null = null;
 
   for (let attempt = 1; attempt <= HEAD_MAX_ATTEMPTS; attempt += 1) {
     const controller = new AbortController();
@@ -85,6 +98,7 @@ async function fetchHeadWithRetry(
         return null;
       }
       if (attempt >= HEAD_MAX_ATTEMPTS) break;
+      nextDelayMs = retryAfterMs(res.headers);
       logger.warn('updater.head.retry', retryMeta);
     } catch (err) {
       lastStatus = undefined;
@@ -100,7 +114,8 @@ async function fetchHeadWithRetry(
       clearTimeout(timer);
     }
 
-    const delay = HEAD_RETRY_DELAYS_MS[Math.min(attempt - 1, HEAD_RETRY_DELAYS_MS.length - 1)];
+    const delay = nextDelayMs ?? HEAD_RETRY_DELAYS_MS[Math.min(attempt - 1, HEAD_RETRY_DELAYS_MS.length - 1)];
+    nextDelayMs = null;
     await sleep(delay);
   }
 

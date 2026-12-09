@@ -349,6 +349,14 @@ export class SnapshotManager {
         }
       }
 
+      if (!force && this.config.updateOnStart === false) {
+        const disk = await this.loadFromDisk(false);
+        if (disk && this.matchesPin(disk.sha)) return this.activate(disk, "disk");
+        const bundled = await this.loadBundled(false);
+        if (bundled && this.matchesPin(bundled.sha)) return this.activate(bundled, "bundled");
+        return this.snapshot;
+      }
+
       const diskState = await this.readState();
       let targetSha: string;
       let fetchSha: string | null;
@@ -444,6 +452,9 @@ export class SnapshotManager {
   }
 
   private scheduleRefresh(): void {
+    // UPDATE_ON_START=false: no boot/staleness-driven network refresh;
+    // explicit reloads (gateway scheduler) still call refresh(true).
+    if (this.config.updateOnStart === false) return;
     if (this.refreshScheduled) return;
     this.refreshScheduled = true;
     const timer = setTimeout(() => {

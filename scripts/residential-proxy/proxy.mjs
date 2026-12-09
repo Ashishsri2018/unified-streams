@@ -13,9 +13,9 @@
 //   STATS_PORT=3129                            stats HTTP port (default:
 //                                              PORT+1; set 0 to disable)
 //
-// Keep it bound to a private/tailnet interface in production; this is for
-// short-lived testing and should be firewalled or tunneled, never exposed
-// open to the internet.
+// Binds loopback by default (set BIND_HOST=0.0.0.0 explicitly for tailnet
+// exposure); auth is required for every request. Never expose it open to
+// the internet.
 
 import { createServer } from 'node:http';
 import net from 'node:net';
@@ -32,6 +32,32 @@ const ALLOW_HOSTS = (process.env.ALLOW_HOSTS || '')
   .split(',')
   .map((h) => h.trim().toLowerCase())
   .filter(Boolean);
+const BIND_HOST = process.env.BIND_HOST || '127.0.0.1';
+
+// Parse a CONNECT authority ("host:port" or "[ipv6]:port") without throwing.
+function parseConnectAuthority(url) {
+  const value = String(url || '');
+  let hostname = '';
+  let port = 443;
+  if (value.startsWith('[')) {
+    const end = value.indexOf(']');
+    if (end === -1) return null;
+    hostname = value.slice(1, end);
+    const rest = value.slice(end + 1);
+    if (rest.startsWith(':')) port = Number(rest.slice(1));
+    else if (rest) return null;
+  } else {
+    const idx = value.lastIndexOf(':');
+    if (idx === -1) {
+      hostname = value;
+    } else {
+      hostname = value.slice(0, idx);
+      port = Number(value.slice(idx + 1));
+    }
+  }
+  if (!hostname || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return { hostname, port };
+}
 
 const EXPECTED_AUTH = 'Basic ' + Buffer.from(`${USER}:${PASS}`).toString('base64');
 
@@ -157,7 +183,12 @@ server.on('connect', (req, clientSocket, head) => {
     );
     return clientSocket.end();
   }
-  const [hostname, port] = req.url.split(':');
+  const authority = parseConnectAuthority(req.url);
+  if (!authority) {
+    clientSocket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+    return clientSocket.end();
+  }
+  const { hostname, port } = authority;
   if (!hostAllowed(hostname)) {
     stats.hostBlocked += 1;
     clientSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
@@ -176,13 +207,21 @@ server.on('connect', (req, clientSocket, head) => {
   clientSocket.on('close', finish);
   clientSocket.on('error', finish);
 
-  const upstream = net.connect(Number(port || 443), hostname, () => {
+  let upstream;
+  try {
+    upstream = net.connect(port, hostname, () => {
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
     if (head.length) upstream.write(head);
     countSocketBytes(upstream);
     upstream.pipe(clientSocket);
     clientSocket.pipe(upstream);
   });
+  } catch {
+    clientSocket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+    clientSocket.end();
+    finish();
+    return;
+  }
   upstream.on('error', () => {
     stats.upstreamErrors += 1;
     clientSocket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
@@ -192,8 +231,8 @@ server.on('connect', (req, clientSocket, head) => {
   clientSocket.on('error', () => upstream.destroy());
 });
 
-server.listen(PORT, () => {
-  console.log(`Residential proxy listening on :${PORT} (user: ${USER})`);
+server.listen(PORT, BIND_HOST, () => {
+  console.log(`Residential proxy listening on ${BIND_HOST}:${PORT} (user: ${USER})`);
 });
 
 // --- Stats endpoint ------------------------------------------------------

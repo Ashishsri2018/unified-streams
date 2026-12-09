@@ -652,8 +652,33 @@ async function fetchManifest(
         await response.body?.cancel().catch(() => undefined);
         return { ok: false, reason: 'upstream' };
       }
-      const buffer = Buffer.from(await response.arrayBuffer());
-      if (buffer.byteLength > MAX_MANIFEST_BYTES) return { ok: false, reason: 'upstream' };
+      // Stream-read with cap: a chunked/lying-length upstream must not
+      // allocate the full body in memory before the size check.
+      let buffer: Buffer;
+      if (response.body && typeof response.body.getReader === 'function') {
+        const reader = response.body.getReader();
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let overflow = false;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            total += value.byteLength;
+            if (total > MAX_MANIFEST_BYTES) { overflow = true; break; }
+            chunks.push(Buffer.from(value));
+          }
+        } finally {
+          if (overflow) await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
+        }
+        if (overflow) return { ok: false, reason: 'upstream' };
+        buffer = Buffer.concat(chunks, total);
+      } else {
+        buffer = Buffer.from(await response.arrayBuffer());
+        if (buffer.byteLength > MAX_MANIFEST_BYTES) return { ok: false, reason: 'upstream' };
+      }
       const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
       const text = buffer.toString('utf-8').replace(/^\uFEFF/, '');
       if (!HLS_CONTENT_TYPES.has(contentType) && !text.trimStart().startsWith('#EXTM3U')) {
