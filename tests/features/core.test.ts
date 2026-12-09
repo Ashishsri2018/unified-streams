@@ -244,6 +244,7 @@ describe('provider policy and concurrency', () => {
     const vegaEnv = deriveFleetEnv(appEnv, 'vega', 7003);
     const vega = JSON.parse(vegaEnv.PROVIDER_SETTINGS_JSON);
     expect(vega.kv.febboxCookie).toBeUndefined();
+    expect(vega.deleteKeys).toContain('febboxCookie');
     expect(vega.kv.kartoons_device_session).toEqual({ deviceId: 'd1' });
 
     const nuvioEnv = deriveFleetEnv(appEnv, 'nuvio', 7002);

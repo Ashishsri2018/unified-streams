@@ -6,6 +6,7 @@ export type ScraperSettings = Record<string, Record<string, unknown>>;
 export interface VegaSettings extends ProviderSettings {
   skipTimings?: boolean;
   kv?: Record<string, unknown>;
+  deleteKeys?: string[];
 }
 
 const ProviderSettingsSchema = z.record(z.string(), z.unknown());
@@ -14,6 +15,7 @@ const VegaSettingsSchema = z
   .object({
     skipTimings: z.boolean().optional(),
     kv: z.record(z.string(), z.unknown()).optional(),
+    deleteKeys: z.array(z.string().min(1)).optional(),
   })
   .catchall(z.unknown());
 

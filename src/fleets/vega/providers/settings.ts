@@ -19,7 +19,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function defaults(): NormalizedProviderSettings {
-  return { skipTimings: false, kv: {} };
+  return { kv: {} };
 }
 
 export function parseSettingsJson(raw: string, label: string): ProviderSettingsFile {
@@ -41,10 +41,18 @@ export function parseSettingsJson(raw: string, label: string): ProviderSettingsF
   if (parsed.kv !== undefined && !isRecord(parsed.kv)) {
     throw new Error("provider settings kv must be an object");
   }
+  if (
+    parsed.deleteKeys !== undefined &&
+    (!Array.isArray(parsed.deleteKeys) ||
+      parsed.deleteKeys.some((key) => typeof key !== "string" || key === ""))
+  ) {
+    throw new Error("provider settings deleteKeys must be an array of non-empty strings");
+  }
 
   return {
     skipTimings: parsed.skipTimings as boolean | undefined,
     kv: parsed.kv as Record<string, unknown> | undefined,
+    deleteKeys: parsed.deleteKeys as string[] | undefined,
   };
 }
 
@@ -68,6 +76,7 @@ export class SettingsManager implements SettingsManagerApi {
   private readonly schemaTimeoutMs: number;
   private current: NormalizedProviderSettings = defaults();
   private explicitKeys = new Set<string>();
+  private deleteKeys: string[] = [];
   private readonly knownSchemaKeys = new Set<string>();
   private sighupHandler: (() => void) | null = null;
   private disposed = false;
@@ -123,6 +132,7 @@ export class SettingsManager implements SettingsManagerApi {
     if (parsed === null) {
       this.current = defaults();
       this.explicitKeys = new Set();
+      this.deleteKeys = [];
       await this.applyConfigToKv(true);
       this.logger.info("provider_settings_loaded", {
         source,
@@ -134,10 +144,11 @@ export class SettingsManager implements SettingsManagerApi {
 
     const kv = parsed.kv ?? {};
     this.current = {
-      skipTimings: parsed.skipTimings ?? false,
+      skipTimings: parsed.skipTimings,
       kv: { ...kv },
     };
     this.explicitKeys = new Set(Object.keys(kv));
+    this.deleteKeys = parsed.deleteKeys ?? [];
     await this.applyConfigToKv(true);
     this.logger.info("provider_settings_loaded", {
       source,
@@ -184,8 +195,15 @@ export class SettingsManager implements SettingsManagerApi {
         if (!isRecord(field) || typeof field.key !== "string" || !field.key) continue;
         this.knownSchemaKeys.add(field.key);
         if (!Object.prototype.hasOwnProperty.call(field, "defaultValue")) continue;
+        const skipTimingsKey = field.key.endsWith(SKIP_TIMINGS_SUFFIX);
+        if (skipTimingsKey && this.explicitKeys.has(field.key)) continue;
         const existing = await this.kvStore.get(field.key);
-        if (existing === undefined) {
+        // Provider skip-timings defaults are dynamic: re-apply them on every
+        // load unless an explicit override or the global skipTimings flag is set.
+        if (
+          existing === undefined ||
+          (skipTimingsKey && this.current.skipTimings === undefined)
+        ) {
           await this.kvStore.set(field.key, field.defaultValue);
         }
       }
@@ -215,12 +233,18 @@ export class SettingsManager implements SettingsManagerApi {
   }
 
   private async applyConfigToKv(warnUnknown: boolean): Promise<void> {
-    const keys = await this.kvStore.keys();
-    for (const key of keys) {
-      if (!key.endsWith(SKIP_TIMINGS_SUFFIX)) continue;
-      if (this.explicitKeys.has(key)) continue;
-      if (this.current.skipTimings) continue;
-      await this.kvStore.set(key, false);
+    for (const key of this.deleteKeys) {
+      await this.kvStore.delete(key);
+    }
+
+    const skipTimings = this.current.skipTimings;
+    if (skipTimings !== undefined) {
+      const keys = await this.kvStore.keys();
+      for (const key of keys) {
+        if (!key.endsWith(SKIP_TIMINGS_SUFFIX)) continue;
+        if (this.explicitKeys.has(key)) continue;
+        await this.kvStore.set(key, skipTimings);
+      }
     }
 
     for (const [key, value] of Object.entries(this.current.kv)) {

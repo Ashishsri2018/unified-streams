@@ -327,10 +327,11 @@ export interface UpdateSummary {
 export interface ProviderSettingsFile {
   skipTimings?: boolean;
   kv?: Record<string, unknown>;
+  deleteKeys?: string[];
 }
 
 export interface NormalizedProviderSettings {
-  skipTimings: boolean;
+  skipTimings?: boolean;
   kv: Record<string, unknown>;
 }
 

@@ -462,6 +462,8 @@ export function deriveFleetEnv(
     if (!vegaSettings.kv) {
       vegaSettings.kv = {};
     }
+    const deleteKeys = new Set(vegaSettings.deleteKeys ?? []);
+    delete vegaSettings.deleteKeys;
     delete vegaSettings.kv.febboxCookie;
     const legacyKartoonsSession = vegaSettings.kv.kartoons_device_session;
     if (
@@ -474,6 +476,10 @@ export function deriveFleetEnv(
     const febboxUiCookie = normalizeFebBoxUiCookie(env.FEBBOX_UI_COOKIE);
     if (febboxUiCookie) {
       vegaSettings.kv.febboxCookie = febboxUiCookie;
+    } else {
+      // The gateway is authoritative for this credential, so drop any copy
+      // persisted in the worker's kv.json when the configured value is cleared.
+      deleteKeys.add('febboxCookie');
     }
     if (env.KARTOONS_TOKEN) {
       let rawToken = env.KARTOONS_TOKEN.trim();
@@ -501,7 +507,14 @@ export function deriveFleetEnv(
         vegaSettings.kv.kartoons_device_session = { ...session, token: rawToken };
       }
     }
-    if (Object.keys(vegaSettings.kv).length > 0 || vegaSettings.skipTimings !== undefined) {
+    if (deleteKeys.size > 0) {
+      vegaSettings.deleteKeys = Array.from(deleteKeys);
+    }
+    if (
+      Object.keys(vegaSettings.kv).length > 0 ||
+      vegaSettings.skipTimings !== undefined ||
+      deleteKeys.size > 0
+    ) {
       outEnv.PROVIDER_SETTINGS_JSON = JSON.stringify(vegaSettings);
     }
   }
