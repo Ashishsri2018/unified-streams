@@ -5,6 +5,7 @@ import {
   DEFAULT_BRANCH,
   isSafeBranchName,
 } from "../../../core/updater/sources.js";
+import { isPrivateHostname } from "../../../core/manifestProxyConfig.js";
 import type { LoggerLike } from "../types.js";
 import { randomInt, sleep } from "../util/concurrency.js";
 import { nativeFetch } from "../util/nativeFetch.js";
@@ -280,6 +281,41 @@ export class CodebergClient {
     if (!response.ok) {
       throw new CodebergHttpError(
         `Raw download failed with status ${response.status} for ${filePath}`,
+        response.status,
+      );
+    }
+    return body;
+  }
+
+  /**
+   * Fetch a provider file from the absolute URL in the upstream manifest
+   * (CDN-hosted since upstream stopped committing provider files to git).
+   * Same retry/size discipline as raw fetches, plus an SSRF guard: https
+   * only, no credentials, public hostname.
+   */
+  async fetchRemoteFile(url: string): Promise<Buffer> {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error(`Unsafe remote URL: ${url}`);
+    }
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username ||
+      parsed.password ||
+      isPrivateHostname(parsed.hostname)
+    ) {
+      throw new Error(`Unsafe remote URL: ${url}`);
+    }
+    const { response, body } = await this.requestWithRetry(parsed.href, "raw", {
+      timeoutMs: this.downloadTimeoutMs,
+      maxBytes: MAX_FILE_BYTES,
+      attempts: REQUEST_ATTEMPTS,
+    });
+    if (!response.ok) {
+      throw new CodebergHttpError(
+        `Remote download failed with status ${response.status} for ${parsed.href}`,
         response.status,
       );
     }

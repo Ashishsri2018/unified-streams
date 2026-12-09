@@ -66,6 +66,10 @@ export interface NuvioScraperEntry {
   author: string | null;
   supportedTypes: string[];
   filename: string;
+  // Absolute CDN URL from the upstream manifest, when present. Upstream no
+  // longer commits provider files to git (branches carry manifest.json only),
+  // so downloads must follow this URL instead of Codeberg raw paths.
+  url?: string;
   enabled: boolean;
   formats: string[];
   contentLanguage: string[];

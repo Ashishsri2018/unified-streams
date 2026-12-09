@@ -23,7 +23,7 @@ import {
   type ProviderReconciliationResult,
   type ProviderVersion,
 } from "../../../core/providerChanges.js";
-import { computeSnapshotSha, CodebergClient } from "../source/codeberg.js";
+import { CodebergHttpError, computeSnapshotSha, CodebergClient } from "../source/codeberg.js";
 import {
   createWebViewOpener,
   launchChromium,
@@ -633,7 +633,12 @@ export class SnapshotManager {
     const failures = new Map<string, unknown>();
     let bytes = 0;
     const download = async (entry: NuvioScraperEntry): Promise<DownloadResult> => {
-      const buffer = await this.client.fetchFile(fetchSha, entry.filename);
+      // Upstream manifests now point at CDN URLs and git branches contain no
+      // provider files; prefer the manifest URL over Codeberg raw paths.
+      const buffer =
+        entry.url && typeof this.client.fetchRemoteFile === "function"
+          ? await this.client.fetchRemoteFile(entry.url)
+          : await this.client.fetchFile(fetchSha, entry.filename);
       if (buffer.length < 1 || buffer.length > MAX_PROVIDER_BYTES) {
         throw new Error(
           `${entry.filename} has invalid size (${buffer.length} bytes)`,
@@ -691,15 +696,32 @@ export class SnapshotManager {
           failures.get(entry.filename) ?? new Error("download failed"),
         );
       }
-      throw new Error(
-        `snapshot download incomplete (${stillMissing.length}/${entries.length} files failed)`,
-      );
+      // Upstream manifest/CDN skew: a file that 404s on its canonical URL is
+      // permanently absent at this sha. Exclude those scrapers (they show as
+      // load failures in the catalog) instead of failing the whole snapshot
+      // and staying on a stale snapshot forever. Transient failures (429,
+      // 5xx, network) still fail the download so a partial snapshot is
+      // never cemented as current.
+      const isPermanent404 = (entry: NuvioScraperEntry): boolean => {
+        const reason = failures.get(entry.filename);
+        return reason instanceof CodebergHttpError && reason.status === 404;
+      };
+      const transientMissing = stillMissing.filter((entry) => !isPermanent404(entry));
+      if (transientMissing.length > 0) {
+        throw new Error(
+          `snapshot download incomplete (${stillMissing.length}/${entries.length} files failed)`,
+        );
+      }
+      this.logger.warn("nuvio_providers_missing_permanent", {
+        sha: fetchSha ?? "branch",
+        missing: stillMissing.map((entry) => entry.id),
+      });
     }
 
     this.logger.info("nuvio_providers_downloaded", {
       sha: fetchSha ?? "branch",
       downloaded: files.size,
-      failed: 0,
+      failed: stillMissing.length,
       bytes,
     });
 
@@ -708,7 +730,7 @@ export class SnapshotManager {
       manifest,
       entries,
       files,
-      failed: 0,
+      failed: stillMissing.length,
     };
   }
 

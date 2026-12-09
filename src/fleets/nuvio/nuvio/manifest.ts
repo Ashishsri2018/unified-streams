@@ -5,6 +5,17 @@ const SAFE_ID = /^[A-Za-z0-9_.-]+$/;
 const PROVIDER_FILE = /^providers\/[A-Za-z0-9_.-]+\.js$/;
 const MAX_SCRAPERS = 200;
 
+export function absoluteHttpsUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    if (url.href.length > 4096) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeScraperFilename(raw: string): string | null {
   const trimmed = raw.trim();
   if (PROVIDER_FILE.test(trimmed)) {
@@ -81,6 +92,7 @@ export function parseNuvioManifest(bytes: Buffer): NuvioManifest {
     }
 
     const supported = stringArray(raw.supportedTypes);
+    const url = absoluteHttpsUrl(rawFilename) ?? undefined;
     scrapers.push({
       id,
       name: optionalString(raw.name) ?? id,
@@ -89,6 +101,7 @@ export function parseNuvioManifest(bytes: Buffer): NuvioManifest {
       author: optionalString(raw.author),
       supportedTypes: supported.length > 0 ? supported : ["movie", "tv"],
       filename,
+      ...(url ? { url } : {}),
       enabled: raw.enabled !== false,
       formats: stringArray(raw.formats),
       contentLanguage: stringArray(raw.contentLanguage),
