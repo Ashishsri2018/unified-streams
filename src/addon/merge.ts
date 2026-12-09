@@ -15,6 +15,7 @@ import {
   extractMagnetInfoHash,
 } from './classifier.js';
 import { normalizeDrm } from '../core/drm.js';
+import { streamMatchesEpisode } from '../core/episodeMatch.js';
 import { getContainerRank } from '../core/streamQuality.js';
 import {
   rewriteManifestStreamUrl,
@@ -216,13 +217,19 @@ function getStreamDedupeKey(stream: StremioStream): string {
   return '';
 }
 
+export interface EpisodeContext {
+  season: number;
+  episode: number;
+}
+
 export function mergeAndFilterStreams(
   fleetInputs: FleetStreamsInput[],
   filterConfig: StreamFilterConfig,
   maxStreams = 1000,
   manifestProxy?: ManifestProxyMergeOptions,
+  episode?: EpisodeContext,
 ): StremioStream[] {
-  return mergeAndFilterStreamsWithReport(fleetInputs, filterConfig, maxStreams, manifestProxy).streams;
+  return mergeAndFilterStreamsWithReport(fleetInputs, filterConfig, maxStreams, manifestProxy, episode).streams;
 }
 
 export function mergeAndFilterStreamsWithReport(
@@ -230,6 +237,7 @@ export function mergeAndFilterStreamsWithReport(
   filterConfig: StreamFilterConfig,
   maxStreams = 1000,
   manifestProxy?: ManifestProxyMergeOptions,
+  episode?: EpisodeContext,
 ): MergeResult {
   const normalizedList: Array<{ stream: StremioStream; fleet: string }> = [];
   const filteredByFleet = new Map<string, MutableFleetSummary>();
@@ -256,12 +264,23 @@ export function mergeAndFilterStreamsWithReport(
     }
   };
 
+  // Episode guard (gateway safety net for fleets without their own, e.g.
+  // Nuvio): drop streams whose own filename/URL/title explicitly marks a
+  // different season/episode than requested. Marker-free streams and season
+  // packs are kept, matching the SA7 fleet guard semantics.
+  const episodeGuard =
+    episode && Number.isInteger(episode.season) && Number.isInteger(episode.episode) && episode.episode > 0
+      ? episode
+      : null;
+
   for (const input of fleetInputs) {
     for (const rawStream of input.streams) {
       const normalized = normalizeStreamItem(rawStream, input.fleet);
-      if (normalized) {
-        normalizedList.push({ stream: normalized, fleet: input.fleet });
+      if (!normalized) continue;
+      if (episodeGuard && !streamMatchesEpisode(normalized, episodeGuard.season, episodeGuard.episode)) {
+        continue;
       }
+      normalizedList.push({ stream: normalized, fleet: input.fleet });
     }
   }
 

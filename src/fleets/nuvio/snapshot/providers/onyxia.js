@@ -1,320 +1,492 @@
-const BASE_URL = "https://ani.pm";
-const API_BASE = "https://embed.settlar.io";
-const TMDB_API = "https://api.themoviedb.org/3";
-const TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
-const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36";
-const HEADERS = {
-    "User-Agent": USER_AGENT,
-    Referer: `${API_BASE}/`
-};
+function getStreams(tmdbId, mediaType, season, episode) {
+    var BASE_URL = "https://anipm.pk";
+    var API_BASE = "https://embed.settlar.io";
+    var TMDB_API = "https://api.themoviedb.org/3";
+    var TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
+    var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
+    var IS_TV = typeof setTimeout === "undefined" && typeof TextEncoder === "undefined" && typeof crypto === "undefined";
+    var HEADERS = { "User-Agent": USER_AGENT, Referer: API_BASE + "/" };
 
-const fetchJson = async (url, referer) => {
-    try {
-        const response = await fetch(url, {
-            headers: { "User-Agent": USER_AGENT, Accept: "application/json", Referer: referer || `${BASE_URL}/` },
+    mediaType = String(mediaType || "").toLowerCase().trim();
+    if (mediaType === "series" || mediaType === "show" || mediaType === "other") mediaType = "tv";
+
+    function runAll(list, fn) {
+        if (!IS_TV) {
+            return Promise.all(list.map(function (item) {
+                return Promise.resolve().then(function () { return fn(item); }).then(null, function () { return null; });
+            }));
+        }
+        var results = [];
+        return list.reduce(function (chain, item) {
+            return chain
+                .then(function () { return fn(item); })
+                .then(function (r) { results.push(r); }, function () { results.push(null); });
+        }, Promise.resolve()).then(function () { return results; });
+    }
+
+    function fetchJson(url, referer) {
+        return fetch(url, {
+            headers: { "User-Agent": USER_AGENT, Accept: "application/json", Referer: referer || BASE_URL + "/" }
+        }).then(function (response) {
+            return response.ok ? response.json() : null;
+        }).then(null, function () {
+            return null;
         });
-        return response.ok ? await response.json() : null;
-    } catch {
-        return null;
     }
-};
 
-const tokenize = (value) => String(value || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-const normalize = (value) => tokenize(value).join("");
-
-const usableId = (id, anilistId) => {
-    if (id == null) return null;
-    if (id >= 1000000) {
-        const parsed = parseInt(anilistId, 10);
-        return Number.isNaN(parsed) ? id : parsed;
-    }
-    return id;
-};
-
-const tmdbJson = async (path) => {
-    const separator = path.includes("?") ? "&" : "?";
-    return fetchJson(`${TMDB_API}${path}${separator}api_key=${TMDB_KEY}`, "https://www.themoviedb.org/");
-};
-
-const fetchTmdbDetails = async (tmdbId, mediaType, season) => {
-    const isTv = mediaType === "tv";
-    const data = await tmdbJson(`/${isTv ? "tv" : "movie"}/${tmdbId}?append_to_response=alternative_titles`);
-    if (!data) return null;
-
-    const alternatives = (data.alternative_titles && (data.alternative_titles.results || data.alternative_titles.titles)) || [];
-    const alternativeTitles = alternatives.map((entry) => entry.title).filter(Boolean).slice(0, 6);
-    const primary = (isTv ? [data.name, data.original_name] : [data.title, data.original_title]).filter(Boolean);
-    const titles = [...new Set([...primary, ...alternativeTitles])];
-
-    let date = isTv ? data.first_air_date : data.release_date;
-    if (isTv && season > 1) {
-        const seasonInfo = (data.seasons || []).find((entry) => entry.season_number === season);
-        let seasonDate = seasonInfo && seasonInfo.air_date;
-        if (!seasonDate) {
-            const seasonData = await tmdbJson(`/tv/${tmdbId}/season/${season}`);
-            seasonDate = seasonData && seasonData.air_date;
+    function tokenize(value) {
+        var parts = String(value || "").toLowerCase().split(/[^a-z0-9]+/);
+        var out = [];
+        for (var i = 0; i < parts.length; i++) {
+            if (parts[i]) out.push(parts[i]);
         }
-        if (seasonDate) date = seasonDate;
+        return out;
     }
 
-    return {
-        name: primary[0] || titles[0] || "",
-        primaryTitles: primary,
-        titles,
-        year: parseInt(String(date || "").slice(0, 4), 10) || null
-    };
-};
-
-const searchAnime = async (query) => {
-    if (!query || query.length < 2) return [];
-    const data = await fetchJson(`${BASE_URL}/api/anime/search?q=${encodeURIComponent(query)}`, `${BASE_URL}/`);
-    return ((data && data.items) || []).filter((item) => item && item.id != null);
-};
-
-const hasSeasonMarker = (title, season) => {
-    if (season < 2) return false;
-    const padded = ` ${tokenize(title).join(" ")} `;
-    const ordinal = { 2: "2nd", 3: "3rd", 4: "4th", 5: "5th", 6: "6th" }[season];
-    const roman = { 2: "ii", 3: "iii", 4: "iv", 5: "v", 6: "vi" }[season];
-    const forms = [
-        `season ${season}`,
-        ordinal ? `${ordinal} season` : null,
-        roman || null,
-        String(season)
-    ].filter(Boolean);
-    return forms.some((form) => padded.includes(` ${form} `));
-};
-
-const scoreCandidate = (candidate, details, isTv, season) => {
-    const title = candidate.title || "";
-    const normalizedCandidate = normalize(title);
-    const candidateTokens = tokenize(title);
-
-    let score = Math.max(
-        0,
-        ...details.titles.map((name) => {
-            const normalizedName = normalize(name);
-            if (!normalizedName) return 0;
-            if (normalizedCandidate === normalizedName) return 100;
-            if (normalizedCandidate.startsWith(normalizedName) || normalizedName.startsWith(normalizedCandidate)) return 60;
-            const nameTokens = tokenize(name);
-            const shared = nameTokens.filter((token) => candidateTokens.includes(token)).length;
-            return Math.round((shared / Math.max(nameTokens.length, candidateTokens.length, 1)) * 50);
-        })
-    );
-
-    if (details.year && candidate.year) {
-        const difference = Math.abs(details.year - candidate.year);
-        score += difference === 0 ? 30 : difference === 1 ? 10 : -30;
+    function normalize(value) {
+        return tokenize(value).join("");
     }
 
-    const isMovie = String(candidate.type || "").toLowerCase() === "movie";
-    if (isTv && isMovie) score -= 50;
-    if (!isTv && isMovie) score += 20;
-
-    if (isTv) {
-        const match = title.toLowerCase().match(/season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s*season/);
-        const candidateSeason = match ? parseInt(match[1] || match[2], 10) : null;
-        if (season > 1) {
-            if (hasSeasonMarker(title, season)) score += 40;
-            else if (candidateSeason != null && candidateSeason !== season) score -= 40;
-        } else if (candidateSeason > 1) {
-            score -= 40;
+    function unique(list) {
+        var out = [];
+        for (var i = 0; i < list.length; i++) {
+            if (out.indexOf(list[i]) === -1) out.push(list[i]);
         }
-    }
-    return score;
-};
-
-const findAnime = async (details, isTv, season) => {
-    const queries = [];
-    if (isTv && season > 1) {
-        queries.push(`${details.name} season ${season}`);
-        const ordinal = { 2: "2nd", 3: "3rd", 4: "4th", 5: "5th", 6: "6th" }[season];
-        if (ordinal) queries.push(`${details.name} ${ordinal} season`);
-    }
-    details.primaryTitles.forEach((title) => {
-        queries.push(title);
-        if (isTv && season > 1) queries.push(`${title} season ${season}`);
-    });
-    details.titles.slice(0, 3).forEach((title) => queries.push(title));
-    const uniqueQueries = [...new Set(queries.filter(Boolean))];
-
-    const candidates = (await Promise.all(uniqueQueries.map((query) => searchAnime(query)))).flat();
-
-    const byId = new Map();
-    for (const item of candidates) {
-        const id = usableId(item.id, item.anilistId);
-        if (id != null && !byId.has(id)) byId.set(id, { ...item, id });
+        return out;
     }
 
-    let bestMatch = null;
-    const MIN_SCORE = 50;
-    let bestScore = MIN_SCORE - 1;
-    for (const candidate of byId.values()) {
-        const score = scoreCandidate(candidate, details, isTv, season);
-        if (score > bestScore) [bestMatch, bestScore] = [candidate, score];
+    function flatten(lists) {
+        var out = [];
+        for (var i = 0; i < lists.length; i++) {
+            for (var j = 0; j < (lists[i] || []).length; j++) out.push(lists[i][j]);
+        }
+        return out;
     }
-    return bestMatch;
-};
 
-const fetchSeries = async (id) => {
-    const series = await fetchJson(`${BASE_URL}/api/anime/series/${id}?routes=e3`, `${BASE_URL}/`);
-    if (!series && id >= 1000000) {
-        return fetchJson(`${BASE_URL}/api/anime/series/${id - 1000000}?routes=e3`, `${BASE_URL}/`);
+    function ordinalOf(number) {
+        return ["", "", "2nd", "3rd", "4th", "5th", "6th"][number] || null;
     }
-    return series;
-};
 
-const buildSubtitles = (rawSubtitles, seen) => {
-    const subtitles = [];
-    for (const { url, label } of rawSubtitles.filter(Boolean)) {
-        const name = String(label || "Subtitle");
-        const keys = [`url:${url}`, `label:${name.trim().toLowerCase()}`];
-        if (!/^https?:/i.test(url) || keys.some((key) => seen.has(key))) continue;
-        keys.forEach((key) => seen.add(key));
-        subtitles.push({ url, language: name, name, headers: HEADERS });
+    function romanOf(number) {
+        return ["", "", "ii", "iii", "iv", "v", "vi"][number] || null;
     }
-    return subtitles;
-};
 
-const resolveSettlarStream = async (selection, episodeNumber, language, label, seenSubtitles) => {
-    const session = await fetchJson(
-        `${BASE_URL}/api/anime/settlar/session?selection=${encodeURIComponent(selection)}` +
-        `&provider=anipm&ep=${episodeNumber}&channel=${language}&telemetry=0`,
-        `${BASE_URL}/`
-    );
-    const token = session && session.embedUrl && /t=([^&]+)/.exec(session.embedUrl);
-    if (!token) return null;
+    function buildQuery() {
+        if (!/^\d+$/.test(String(tmdbId))) return null;
+        if (mediaType !== "movie" && mediaType !== "tv") return null;
+        var isTv = mediaType === "tv";
+        if (isTv && (season == null || episode == null)) return null;
+        var episodeNumber = isTv ? Number(episode) : 1;
+        if (!(episodeNumber >= 1)) return null;
+        return { isTv: isTv, season: isTv ? season : 0, episodeNumber: episodeNumber };
+    }
 
-    const embed = await fetchJson(`${API_BASE}/api/embed/session?t=${token[1]}`, `${API_BASE}/embed/v1`);
-    if (!embed || typeof embed.source !== "string" || !/^https?:/i.test(embed.source)) return null;
+    function tmdbJson(path) {
+        var separator = path.indexOf("?") !== -1 ? "&" : "?";
+        return fetchJson(TMDB_API + path + separator + "api_key=" + TMDB_KEY, "https://www.themoviedb.org/");
+    }
 
-    return {
-        name: label,
-        title: label,
-        url: embed.source,
-        type: "hls",
-        quality: "1080p",
-        headers: HEADERS,
-        subtitles: seenSubtitles && Array.isArray(embed.subtitles) ? buildSubtitles(embed.subtitles, seenSubtitles) : [],
-    };
-};
-
-const fetchLanguageStreams = async (seriesId, episodeNumber, language, packagesPromise, seenSubtitles) => {
-    const query = `?ep=${episodeNumber}&lang=${language}&backup=1`;
-    const bootstrap =
-        (await fetchJson(`${BASE_URL}/api/anime/playback-bootstrap/settlar/${seriesId}${query}`, `${BASE_URL}/`)) ||
-        (await fetchJson(`${BASE_URL}/api/anime/playback-bootstrap/anilist/${seriesId}${query}`, `${BASE_URL}/`));
-    const selection = bootstrap && typeof bootstrap.settlarSelection === "string" ? bootstrap.settlarSelection.trim() : "";
-    if (!selection) return [];
-
-    const packages = await packagesPromise;
-    const packageEntry = packages && packages.episodes && packages.episodes[episodeNumber];
-    const hasHardsub = packageEntry && packageEntry[`${language}hard`] === true;
-    const label = `Ani.Pm \u2022 ${language === "dub" ? "English" : "Japanese"}`;
-
-    const variants = [[language, label, seenSubtitles]];
-    if (hasHardsub) variants.push([`${language}hard`, `${label} \u2022 Hard Sub`, null]);
-
-    const streams = await Promise.all(
-        variants.map((variant) => resolveSettlarStream(selection, episodeNumber, ...variant).catch(() => null))
-    );
-    return streams.filter(Boolean);
-};
-
-const verifyMaster = async (masterUrl, referer) => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-            const response = await fetch(masterUrl, {
-                headers: { "User-Agent": USER_AGENT, Accept: "*/*", Referer: referer }
-            });
-            if (response.ok) {
-                const text = await response.text();
-                if (text.startsWith("#EXTM3U")) return masterUrl;
+    function seasonDateOf(data, id, number) {
+        var seasons = data.seasons || [];
+        var date = null;
+        for (var i = 0; i < seasons.length; i++) {
+            if (seasons[i].season_number === number) {
+                date = seasons[i].air_date;
+                break;
             }
-        } catch { }
+        }
+        if (date) return Promise.resolve(date);
+        return tmdbJson("/tv/" + id + "/season/" + number + (IS_TV ? "/episode/1" : "")).then(function (seasonData) {
+            return seasonData && seasonData.air_date;
+        });
     }
-    return null;
-};
 
-const fetchBetaStreams = async (anilistId, episodeNumber, wantSub, wantDub) => {
-    const info = await fetchJson(`${BASE_URL}/api/anime/beta-server/${anilistId}`, `${BASE_URL}/`);
-    if (!info || info.available !== true) return [];
-    if (!Array.isArray(info.episodes) || !info.episodes.includes(episodeNumber)) return [];
-    if (!((wantSub && info.sub === true) || (wantDub && info.dub === true))) return [];
-    if (!info.path || !info.origin) return [];
+    function fetchTmdbDetails(id, type, number) {
+        var isTv = type === "tv";
+        return tmdbJson("/" + (isTv ? "tv" : "movie") + "/" + id + "?append_to_response=alternative_titles").then(function (data) {
+            if (!data) return null;
+            var alternatives = (data.alternative_titles && (data.alternative_titles.results || data.alternative_titles.titles)) || [];
+            var alternativeTitles = alternatives.map(function (entry) {
+                return entry.title;
+            }).filter(Boolean).slice(0, 6);
+            var primary = (isTv ? [data.name, data.original_name] : [data.title, data.original_title]).filter(Boolean);
+            var titles = unique(primary.concat(alternativeTitles));
+            var date = isTv ? data.first_air_date : data.release_date;
+            var dated = isTv && number > 1 ? seasonDateOf(data, id, number) : Promise.resolve(null);
+            return dated.then(function (seasonDate) {
+                if (seasonDate) date = seasonDate;
+                return {
+                    name: primary[0] || titles[0] || "",
+                    primaryTitles: primary,
+                    titles: titles,
+                    year: parseInt(String(date || "").slice(0, 4), 10) || null
+                };
+            });
+        });
+    }
 
-    const watchPath = String(info.path).replace(/^\/watch\//, "");
-    const split = watchPath.lastIndexOf("-");
-    if (split <= 0) return [];
+    function searchAnime(query) {
+        if (!query || query.length < 2) return Promise.resolve([]);
+        return fetchJson(BASE_URL + "/api/anime/search?q=" + encodeURIComponent(query), BASE_URL + "/").then(function (data) {
+            if (!data) return null;
+            var items = data.items || [];
+            return items.filter(function (item) {
+                return item && item.id != null;
+            });
+        });
+    }
 
-    const origin = String(info.origin).replace(/\/+$/, "");
-    const slug = watchPath.substring(0, split);
-    const betaId = watchPath.substring(split + 1);
-    const masterUrl = `${origin}/hls/${betaId}-${slug}/E${String(episodeNumber).padStart(4, "0")}/master.m3u8`;
-
-    const master = await verifyMaster(masterUrl, `${origin}/`);
-    if (!master) return [];
-    return [{
-        name: "Ani.Pm \u2022 Multi-Dub",
-        title: "Ani.Pm \u2022 Multi-Dub",
-        url: master,
-        type: "hls",
-        quality: "Auto",
-        headers: { "User-Agent": USER_AGENT, Referer: `${origin}/` },
-        subtitles: []
-    }];
-};
-
-const getStreams = async (tmdbId, mediaType, season, episode) => {
-    try {
-        if (!/^\d+$/.test(String(tmdbId))) return [];
-        const isTv = mediaType === "tv";
-        if (isTv && (season == null || episode == null)) return [];
-
-        const details = await fetchTmdbDetails(tmdbId, mediaType, isTv ? season : 0);
-        const anime = details && details.titles.length ? await findAnime(details, isTv, isTv ? season : 0) : null;
-        const episodeNumber = isTv ? Number(episode) : 1;
-        if (!anime || !(episodeNumber >= 1)) return [];
-
-        const series = await fetchSeries(anime.id);
-        const seriesId = series && series.id != null ? series.id : anime.id;
-        const anilistIdRaw = (series && series.anilistId) || anime.anilistId;
-        const anilistId = anilistIdRaw != null ? String(anilistIdRaw).trim() : "";
-
-        const episodes = (series && series.episodes) || [];
-        const episodeEntry = episodes.find((entry) => entry && entry.number === episodeNumber);
-        if (episodes.length && !episodeEntry) return [];
-
-        let languages;
-        if (episodeEntry) {
-            languages = ["sub", "dub"].filter((language) => episodeEntry[language] === true);
-        } else {
-            languages = ["sub", "dub"].filter((language) => (anime[`${language}Count`] || 0) > 0);
-            if (!languages.length) languages = ["sub", "dub"];
+    function usableId(id, anilistId) {
+        if (id == null) return null;
+        if (id >= 1000000) {
+            var parsed = parseInt(anilistId, 10);
+            return isNaN(parsed) ? id : parsed;
         }
-        if (!languages.length) return [];
+        return id;
+    }
 
-        const packagesPromise = anilistId
-            ? fetchJson(`${BASE_URL}/api/anime/anipm-server/_packages?anilistId=${encodeURIComponent(anilistId)}`, `${BASE_URL}/`)
-            : Promise.resolve(null);
+    function hasSeasonMarker(title, number) {
+        if (number < 2) return false;
+        var padded = " " + tokenize(title).join(" ") + " ";
+        var ordinal = ordinalOf(number);
+        var roman = romanOf(number);
+        var forms = ["season " + number];
+        if (ordinal) forms.push(ordinal + " season");
+        if (roman) forms.push(roman);
+        forms.push(String(number));
+        for (var i = 0; i < forms.length; i++) {
+            if (padded.indexOf(" " + forms[i] + " ") !== -1) return true;
+        }
+        return false;
+    }
 
-        const seenSubtitles = new Set();
-        const tasks = languages.map((language) =>
-            fetchLanguageStreams(seriesId, episodeNumber, language, packagesPromise, seenSubtitles).catch(() => [])
-        );
-        if (anilistId) {
-            tasks.push(
-                fetchBetaStreams(anilistId, episodeNumber, languages.includes("sub"), languages.includes("dub")).catch(() => [])
-            );
+    function nameScore(name, normalizedCandidate, candidateTokens) {
+        var normalizedName = normalize(name);
+        if (!normalizedName) return 0;
+        if (normalizedCandidate === normalizedName) return 100;
+        if (normalizedCandidate.indexOf(normalizedName) === 0 || normalizedName.indexOf(normalizedCandidate) === 0) return 60;
+        var nameTokens = tokenize(name);
+        var shared = 0;
+        for (var i = 0; i < nameTokens.length; i++) {
+            if (candidateTokens.indexOf(nameTokens[i]) !== -1) shared++;
+        }
+        return Math.round((shared / Math.max(nameTokens.length, candidateTokens.length, 1)) * 50);
+    }
+
+    function scoreCandidate(candidate, details, isTv, number) {
+        var title = candidate.title || "";
+        var normalizedCandidate = normalize(title);
+        var candidateTokens = tokenize(title);
+        var score = 0;
+        for (var i = 0; i < details.titles.length; i++) {
+            var value = nameScore(details.titles[i], normalizedCandidate, candidateTokens);
+            if (value > score) score = value;
         }
 
-        const streamLists = await Promise.all(tasks);
-        const seenUrls = new Set();
-        return streamLists.flat().filter((stream) => !seenUrls.has(stream.url) && seenUrls.add(stream.url));
-    } catch {
+        if (details.year && candidate.year) {
+            var difference = Math.abs(details.year - candidate.year);
+            score += difference === 0 ? 30 : difference === 1 ? 10 : -30;
+        }
+
+        var isMovie = String(candidate.type || "").toLowerCase() === "movie";
+        if (isTv && isMovie) score -= 50;
+        if (!isTv && isMovie) score += 20;
+
+        if (isTv) {
+            var match = title.toLowerCase().match(/season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s*season/);
+            var candidateSeason = match ? parseInt(match[1] || match[2], 10) : null;
+            if (number > 1) {
+                if (hasSeasonMarker(title, number)) score += 40;
+                else if (candidateSeason != null && candidateSeason !== number) score -= 40;
+            } else if (candidateSeason > 1) {
+                score -= 40;
+            }
+        }
+        return score;
+    }
+
+    function copyItem(item, id) {
+        var copy = {};
+        for (var key in item) {
+            if (Object.prototype.hasOwnProperty.call(item, key)) copy[key] = item[key];
+        }
+        copy.id = id;
+        return copy;
+    }
+
+    function findAnime(details, isTv, number) {
+        var queries = [];
+        var later = isTv && number > 1;
+        var ordinal = ordinalOf(number);
+        var i;
+        if (later) {
+            queries.push(details.name + " season " + number);
+            if (ordinal) queries.push(details.name + " " + ordinal + " season");
+        }
+        for (i = 0; i < details.primaryTitles.length; i++) {
+            queries.push(details.primaryTitles[i]);
+            if (later) queries.push(details.primaryTitles[i] + " season " + number);
+        }
+        var firstTitles = details.titles.slice(0, 3);
+        for (i = 0; i < firstTitles.length; i++) queries.push(firstTitles[i]);
+        var uniqueQueries = unique(queries.filter(Boolean));
+
+        var down = false;
+        return runAll(uniqueQueries, function (query) {
+            if (IS_TV && down) return null;
+            return searchAnime(query).then(function (items) {
+                if (!items && query === uniqueQueries[0]) down = true;
+                return items;
+            });
+        }).then(function (lists) {
+            var candidates = flatten(lists);
+            var order = [];
+            var byId = Object.create(null);
+            for (var j = 0; j < candidates.length; j++) {
+                var id = usableId(candidates[j].id, candidates[j].anilistId);
+                if (id != null && byId[id] === undefined) {
+                    byId[id] = copyItem(candidates[j], id);
+                    order.push(id);
+                }
+            }
+            var bestMatch = null;
+            var bestScore = 49;
+            for (var k = 0; k < order.length; k++) {
+                var score = scoreCandidate(byId[order[k]], details, isTv, number);
+                if (score > bestScore) {
+                    bestMatch = byId[order[k]];
+                    bestScore = score;
+                }
+            }
+            return bestMatch;
+        });
+    }
+
+    function fetchSeries(id) {
+        return fetchJson(BASE_URL + "/api/anime/series/" + id + "?routes=e3", BASE_URL + "/").then(function (series) {
+            if (!series && id >= 1000000) {
+                return fetchJson(BASE_URL + "/api/anime/series/" + (id - 1000000) + "?routes=e3", BASE_URL + "/");
+            }
+            return series;
+        });
+    }
+
+    function buildSubtitles(rawSubtitles, seen) {
+        var subtitles = [];
+        for (var i = 0; i < rawSubtitles.length; i++) {
+            var entry = rawSubtitles[i];
+            if (!entry) continue;
+            var url = entry.url;
+            var name = String(entry.label || "Subtitle");
+            var urlKey = "url:" + url;
+            var labelKey = "label:" + name.trim().toLowerCase();
+            if (!/^https?:/i.test(url) || seen[urlKey] === true || seen[labelKey] === true) continue;
+            seen[urlKey] = true;
+            seen[labelKey] = true;
+            subtitles.push({ url: url, language: name, name: name, headers: HEADERS });
+        }
+        return subtitles;
+    }
+
+    function resolveSettlarStream(selection, episodeNumber, language, label, wantSubtitles) {
+        return fetchJson(
+            BASE_URL + "/api/anime/settlar/session?selection=" + encodeURIComponent(selection) +
+            "&provider=anipm&ep=" + episodeNumber + "&channel=" + language + "&telemetry=0",
+            BASE_URL + "/"
+        ).then(function (session) {
+            var token = session && session.embedUrl && /t=([^&]+)/.exec(session.embedUrl);
+            if (!token) return null;
+            return fetchJson(API_BASE + "/api/embed/session?t=" + token[1], API_BASE + "/embed/v1").then(function (embed) {
+                if (!embed || typeof embed.source !== "string" || !/^https?:/i.test(embed.source)) return null;
+                return {
+                    name: label,
+                    title: label,
+                    url: embed.source,
+                    type: "hls",
+                    quality: "1080p",
+                    headers: {},
+                    raw: wantSubtitles && Array.isArray(embed.subtitles) ? embed.subtitles : [],
+                    subtitles: []
+                };
+            });
+        }).then(null, function () {
+            return null;
+        });
+    }
+
+    function fetchLanguageStreams(seriesId, episodeNumber, language, packagesPromise) {
+        var query = "?ep=" + episodeNumber + "&lang=" + language + "&backup=1";
+        var mirrors = ["settlar", "anilist"];
+        function tryMirrors(i) {
+            if (i >= mirrors.length) return Promise.resolve(null);
+            return fetchJson(BASE_URL + "/api/anime/playback-bootstrap/" + mirrors[i] + "/" + seriesId + query, BASE_URL + "/").then(function (data) {
+                return data || tryMirrors(i + 1);
+            });
+        }
+        return tryMirrors(0).then(function (bootstrap) {
+            var selection = bootstrap && typeof bootstrap.settlarSelection === "string" ? bootstrap.settlarSelection.trim() : "";
+            if (!selection) return [];
+
+            return packagesPromise.then(function (packages) {
+                var packageEntry = packages && packages.episodes && packages.episodes[episodeNumber];
+                var hasHardsub = packageEntry && packageEntry[language + "hard"] === true;
+                var label = "Ani.Pm \u2022 " + (language === "dub" ? "English" : "Japanese");
+
+                var variants = [{ channel: language, label: label, subtitles: true }];
+                if (hasHardsub) {
+                    variants.push({ channel: language + "hard", label: label + " \u2022 Hard Sub", subtitles: false });
+                }
+                return runAll(variants, function (variant) {
+                    return resolveSettlarStream(selection, episodeNumber, variant.channel, variant.label, variant.subtitles);
+                }).then(function (streams) {
+                    return streams.filter(Boolean);
+                });
+            });
+        }).then(null, function () {
+            return [];
+        });
+    }
+
+    function verifyMaster(masterUrl, referer, attempt) {
+        return fetch(masterUrl, {
+            headers: { "User-Agent": USER_AGENT, Accept: "*/*", Referer: referer }
+        }).then(function (response) {
+            if (!response.ok) return null;
+            return response.text().then(function (text) {
+                return text.indexOf("#EXTM3U") === 0 ? masterUrl : null;
+            });
+        }).then(null, function () {
+            return null;
+        }).then(function (result) {
+            if (result || (attempt || 0) >= 1) return result;
+            return verifyMaster(masterUrl, referer, 1);
+        });
+    }
+
+    function pad4(number) {
+        var text = String(number);
+        while (text.length < 4) text = "0" + text;
+        return text;
+    }
+
+    function fetchBetaStreams(anilistId, episodeNumber, wantSub, wantDub) {
+        return fetchJson(BASE_URL + "/api/anime/beta-server/" + anilistId, BASE_URL + "/").then(function (info) {
+            if (!info || info.available !== true) return [];
+            if (!Array.isArray(info.episodes) || info.episodes.indexOf(episodeNumber) === -1) return [];
+            if (!((wantSub && info.sub === true) || (wantDub && info.dub === true))) return [];
+            if (!info.path || !info.origin) return [];
+
+            var watchPath = String(info.path).replace(/^\/watch\//, "");
+            var split = watchPath.lastIndexOf("-");
+            if (split <= 0) return [];
+
+            var origin = String(info.origin).replace(/\/+$/, "");
+            var slug = watchPath.substring(0, split);
+            var betaId = watchPath.substring(split + 1);
+            var masterUrl = origin + "/hls/" + betaId + "-" + slug + "/E" + pad4(episodeNumber) + "/master.m3u8";
+
+            return verifyMaster(masterUrl, origin + "/").then(function (master) {
+                if (!master) return [];
+                return [{
+                    name: "Ani.Pm \u2022 Multi-Dub",
+                    title: "Ani.Pm \u2022 Multi-Dub",
+                    url: master,
+                    type: "hls",
+                    quality: "Auto",
+                    referer: origin + "/",
+                    headers: { "User-Agent": USER_AGENT, Referer: origin + "/" },
+                    subtitles: []
+                }];
+            });
+        }).then(null, function () {
+            return [];
+        });
+    }
+
+    function languagesOf(entry, anime) {
+        var all = ["sub", "dub"];
+        var out = [];
+        var i;
+        if (entry) {
+            for (i = 0; i < all.length; i++) {
+                if (entry[all[i]] === true) out.push(all[i]);
+            }
+            return out;
+        }
+        for (i = 0; i < all.length; i++) {
+            if ((anime[all[i] + "Count"] || 0) > 0) out.push(all[i]);
+        }
+        return out.length ? out : all;
+    }
+
+    function gather(lists) {
+        var seenSubtitles = Object.create(null);
+        var seenUrls = Object.create(null);
+        var streams = flatten(lists);
+        var out = [];
+        for (var i = 0; i < streams.length; i++) {
+            var stream = streams[i];
+            if (stream.raw) {
+                stream.subtitles = buildSubtitles(stream.raw, seenSubtitles);
+                delete stream.raw;
+            }
+            if (seenUrls[stream.url] === true) continue;
+            seenUrls[stream.url] = true;
+            if (!stream.subtitles.length) delete stream.subtitles;
+            out.push(stream);
+        }
+        return out;
+    }
+
+    function collect(anime, query) {
+        return fetchSeries(anime.id).then(function (series) {
+            var seriesId = series && series.id != null ? series.id : anime.id;
+            var anilistIdRaw = (series && series.anilistId) || anime.anilistId;
+            var anilistId = anilistIdRaw != null ? String(anilistIdRaw).trim() : "";
+
+            var episodes = (series && series.episodes) || [];
+            var entry = null;
+            for (var i = 0; i < episodes.length; i++) {
+                if (episodes[i] && episodes[i].number === query.episodeNumber) {
+                    entry = episodes[i];
+                    break;
+                }
+            }
+            if (episodes.length && !entry) return [];
+
+            var languages = languagesOf(entry, anime);
+            if (!languages.length) return [];
+
+            var packagesPromise = anilistId
+                ? fetchJson(BASE_URL + "/api/anime/anipm-server/_packages?anilistId=" + encodeURIComponent(anilistId), BASE_URL + "/")
+                : Promise.resolve(null);
+
+            var tasks = languages.map(function (language) {
+                return function () {
+                    return fetchLanguageStreams(seriesId, query.episodeNumber, language, packagesPromise);
+                };
+            });
+            if (anilistId) {
+                tasks.push(function () {
+                    return fetchBetaStreams(anilistId, query.episodeNumber, languages.indexOf("sub") !== -1, languages.indexOf("dub") !== -1);
+                });
+            }
+            return runAll(tasks, function (task) { return task(); }).then(gather);
+        });
+    }
+
+    var query = buildQuery();
+    if (!query) return Promise.resolve([]);
+
+    return fetchTmdbDetails(tmdbId, mediaType, query.season).then(function (details) {
+        if (!details || !details.titles.length) return null;
+        return findAnime(details, query.isTv, query.season);
+    }).then(function (anime) {
+        if (!anime) return [];
+        return collect(anime, query);
+    }).then(null, function () {
         return [];
-    }
-};
+    });
+}
 
-module.exports = { getStreams };
+module.exports = { getStreams: getStreams };

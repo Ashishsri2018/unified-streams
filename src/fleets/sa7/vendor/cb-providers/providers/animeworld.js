@@ -402,7 +402,8 @@ function getStreams(tmdbId, mediaType = "tv", season = 1, episode = 1) {
           streamSources.push({
             url: ifr,
             server: "Zephyrix Player",
-            lang: "Multi-Audio"
+            lang: "Multi-Audio",
+            isZephyrix: true
           });
         }
       }
@@ -412,10 +413,16 @@ function getStreams(tmdbId, mediaType = "tv", season = 1, episode = 1) {
           const rawB64 = player1Match[1];
           let decoded = "";
           if (typeof atob === "function") {
-            try { decoded = atob(rawB64); } catch (_) {}
+            try {
+              decoded = atob(rawB64);
+            } catch (_) {
+            }
           }
           if (!decoded && typeof Buffer !== "undefined") {
-            try { decoded = Buffer.from(rawB64, "base64").toString("utf8"); } catch (_) {}
+            try {
+              decoded = Buffer.from(rawB64, "base64").toString("utf8");
+            } catch (_) {
+            }
           }
           const list = JSON.parse(decoded);
           if (Array.isArray(list)) {
@@ -438,6 +445,60 @@ function getStreams(tmdbId, mediaType = "tv", season = 1, episode = 1) {
       const finalStreams = [];
       const seen = /* @__PURE__ */ new Set();
       for (const src of streamSources) {
+        if (src.isZephyrix) {
+          try {
+            const hashMatch = src.url.match(/\/video\/([a-zA-Z0-9]+)/);
+            if (hashMatch) {
+              const hash = hashMatch[1];
+              const zRes = yield fetch(`https://play.zephyrix.org/player/index.php?data=${hash}&do=getVideo`, {
+                method: "POST",
+                headers: {
+                  "User-Agent": DEFAULT_HEADERS["User-Agent"],
+                  "X-Requested-With": "XMLHttpRequest",
+                  "Content-Type": "application/x-www-form-urlencoded",
+                  "Referer": src.url
+                },
+                body: `hash=${hash}&r=${encodeURIComponent(BASE_URL + "/")}`
+              });
+              if (zRes.ok) {
+                const zData = yield zRes.json();
+                const zUrl = zData && (zData.securedLink || zData.videoSource);
+                if (zUrl && !seen.has(zUrl)) {
+                  seen.add(zUrl);
+                  const card = formatCholeCard({
+                    provider: "AnimeWorld",
+                    title: mediaInfo.title,
+                    year: mediaInfo.year,
+                    season: isSeries ? s : null,
+                    episode: isSeries ? e : null,
+                    server: src.server,
+                    quality: "1080p",
+                    defaultLang: src.lang
+                  });
+                  const zHeaders = {
+                    "Referer": "https://play.zephyrix.org/",
+                    "User-Agent": DEFAULT_HEADERS["User-Agent"]
+                  };
+                  finalStreams.push({
+                    name: card.name,
+                    title: card.title,
+                    quality: card.quality,
+                    url: zUrl,
+                    headers: zHeaders,
+                    behaviorHints: {
+                      proxyHeaders: {
+                        request: zHeaders
+                      }
+                    },
+                    type: zUrl.includes(".m3u8") ? "m3u8" : "mp4",
+                    provider: "animeworld"
+                  });
+                }
+              }
+            }
+          } catch (_) {
+          }
+        }
         if (src.isAbyss) {
           const decSources = yield decodeAbyssSources(src.url);
           if (decSources.length > 0) {
@@ -455,77 +516,27 @@ function getStreams(tmdbId, mediaType = "tv", season = 1, episode = 1) {
                   size: ds.size ? ds.size / (1024 * 1024) > 1024 ? (ds.size / (1024 * 1024 * 1024)).toFixed(2) + " GB" : (ds.size / (1024 * 1024)).toFixed(0) + " MB" : "",
                   defaultLang: src.lang
                 });
+                const sHeaders = {
+                  "Referer": "https://playhydrax.com/",
+                  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+                };
                 finalStreams.push({
                   name: card.name,
                   title: card.title,
                   quality: card.quality,
                   url: ds.url,
-                  headers: {
-                    "Referer": "https://playhydrax.com/",
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+                  headers: sHeaders,
+                  behaviorHints: {
+                    proxyHeaders: {
+                      request: sHeaders
+                    }
                   },
                   type: ds.url.includes(".m3u8") ? "m3u8" : "mp4",
                   provider: "animeworld"
                 });
               }
             }
-          } else if (!seen.has(src.url)) {
-            seen.add(src.url);
-            const card = formatCholeCard({
-              provider: "AnimeWorld",
-              title: mediaInfo.title,
-              year: mediaInfo.year,
-              season: isSeries ? s : null,
-              episode: isSeries ? e : null,
-              server: src.server,
-              quality: "1080p",
-              defaultLang: src.lang
-            });
-            const isAbyssStream = src.url.includes("sssrr.org") || src.url.includes("abyss");
-            finalStreams.push({
-              name: card.name,
-              title: card.title,
-              quality: card.quality,
-              url: src.url,
-              headers: isAbyssStream ? {
-                "Referer": "https://playhydrax.com/",
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
-              } : {
-                "Referer": `${BASE_URL}/`,
-                "User-Agent": DEFAULT_HEADERS["User-Agent"]
-              },
-              type: src.url.includes(".m3u8") ? "m3u8" : "mp4",
-              provider: "animeworld"
-            });
           }
-        } else if (src.url && !seen.has(src.url)) {
-          seen.add(src.url);
-          const card = formatCholeCard({
-            provider: "AnimeWorld",
-            title: mediaInfo.title,
-            year: mediaInfo.year,
-            season: isSeries ? s : null,
-            episode: isSeries ? e : null,
-            server: src.server,
-            quality: "1080p",
-            defaultLang: src.lang
-          });
-          const isAbyssStream = src.url.includes("sssrr.org") || src.url.includes("abyss");
-          finalStreams.push({
-            name: card.name,
-            title: card.title,
-            quality: card.quality,
-            url: src.url,
-            headers: isAbyssStream ? {
-              "Referer": "https://playhydrax.com/",
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
-            } : {
-              "Referer": `${BASE_URL}/`,
-              "User-Agent": DEFAULT_HEADERS["User-Agent"]
-            },
-            type: src.url.includes(".m3u8") ? "m3u8" : "mp4",
-            provider: "animeworld"
-          });
         }
       }
       return finalStreams;

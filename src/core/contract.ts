@@ -23,6 +23,8 @@ export interface ProviderCatalogEntry {
   upstreamEnabled: boolean;
   /** True when an upstream-disabled provider is explicitly adopted by policy. */
   adopted?: boolean;
+  /** Derived from the loaded module where the fleet supports it. */
+  hasSettings?: boolean;
   loaded: boolean;
   locked: boolean;
   missing: boolean;

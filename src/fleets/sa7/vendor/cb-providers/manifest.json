@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "name": "CB Provider Repo",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Auto-generated Nuvio provider plugin managed by Chole Bhature Ecosystem.",
   "providers": [
     {
@@ -15,15 +15,24 @@
         "tv"
       ],
       "filename": "providers/moviesdrive.js",
-      "enabled": true,
+      "enabled": false,
       "formats": [
         "mp4",
         "m3u8"
       ],
-      "logo": "https://www.google.com/s2/favicons?domain=moviesdrives.my&sz=128",
+      "logo": "https://www.google.com/s2/favicons?domain=new5.moviesdrive.cyou&sz=128",
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Hindi",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -42,10 +51,19 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "https://www.google.com/s2/favicons?domain=4khdhub.click&sz=128",
+      "logo": "https://www.google.com/s2/favicons?domain=4khdhub.one&sz=128",
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Hindi",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -64,10 +82,19 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "https://www.google.com/s2/favicons?domain=new6.hdhub4u.fo&sz=128",
+      "logo": "https://www.google.com/s2/favicons?domain=new17.hdhub4u.cl&sz=128",
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Hindi",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -86,10 +113,19 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=new1.vegamovies.lease&sz=128",
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Hindi",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -112,6 +148,14 @@
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Hindi",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -125,14 +169,21 @@
         "tv"
       ],
       "filename": "providers/redflix.js",
-      "enabled": true,
+      "enabled": false,
       "formats": [
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=redflix.biz&sz=128",
       "contentLanguage": [
         "en"
+      ],
+      "category": "general",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -156,6 +207,15 @@
       "contentLanguage": [
         "ja",
         "en"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Anime",
+        "Subtitles",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -179,6 +239,15 @@
       "contentLanguage": [
         "ja",
         "en"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Anime",
+        "Subtitles",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -197,10 +266,19 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=desicinemas.tv&sz=128",
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "regional",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Regional",
+        "Hindi",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -221,6 +299,14 @@
       "logo": "https://image.similarpng.com/file/similarpng/very-thumbnail/2021/05/Letter-D-logo-design-template-with-geometric-shape-style-on-transparent-background-PNG.png",
       "contentLanguage": [
         "en"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -238,9 +324,17 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://image.similarpng.com/file/similarpng/very-thumbnail/2021/05/Letter-D-logo-design-template-with-geometric-shape-style-on-transparent-background-PNG.png",
       "contentLanguage": [
         "en"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -263,6 +357,14 @@
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Hindi",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -281,10 +383,19 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "https://www.google.com/s2/favicons?domain=moviesmod.farm&sz=128",
+      "logo": "https://www.google.com/s2/favicons?domain=moviesmod.free&sz=128",
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Hindi",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -303,9 +414,17 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=movix.cash&sz=128",
       "contentLanguage": [
         "fr"
+      ],
+      "category": "regional",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Regional",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -319,15 +438,22 @@
         "tv"
       ],
       "filename": "providers/playimdb.js",
-      "enabled": true,
+      "enabled": false,
       "formats": [
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=imdb.com&sz=128",
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -346,9 +472,18 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=ww.topcartoons.tv&sz=128",
       "contentLanguage": [
         "en"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Cartoon",
+        "Subtitles",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -367,10 +502,19 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://torrentio.strem.fun/images/logo_v1.png",
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Torrent",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -389,9 +533,16 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=vidrock.net&sz=128",
       "contentLanguage": [
         "en"
+      ],
+      "category": "general",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -411,10 +562,19 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=reanime.to&sz=128",
       "contentLanguage": [
         "ja",
         "en"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Anime",
+        "Subtitles",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -434,10 +594,19 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=watchanimeworld.one&sz=128",
       "contentLanguage": [
         "ja",
         "en"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Anime",
+        "Subtitles",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -457,10 +626,20 @@
         "mp4",
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=animesalt.cx&sz=128",
       "contentLanguage": [
         "ja",
         "en"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Anime",
+        "Subtitles",
+        "Hindi",
+        "MP4",
+        "M3U8"
       ]
     },
     {
@@ -479,31 +658,18 @@
       "formats": [
         "m3u8"
       ],
-      "logo": "",
+      "logo": "https://www.google.com/s2/favicons?domain=anizen.tr&sz=128",
       "contentLanguage": [
         "ja",
         "en"
-      ]
-    },
-    {
-      "id": "netmirror",
-      "name": "NetMirror",
-      "description": "Streaming links from netmirror. Automatically disabled on iOS due to compatibility issues.",
-      "version": "1.0.3",
-      "author": "Chole Bhature",
-      "supportedTypes": [
-        "movie",
-        "tv"
       ],
-      "filename": "providers/netmirror.js",
-      "enabled": true,
-      "formats": [
-        "m3u8"
-      ],
-      "logo": "https://net22.cc/favicon.ico",
-      "contentLanguage": [
-        "en",
-        "hi"
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Anime",
+        "Subtitles",
+        "M3U8"
       ]
     },
     {
@@ -525,6 +691,14 @@
       "contentLanguage": [
         "en",
         "ja"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Anime",
+        "Subtitles",
+        "M3U8"
       ]
     },
     {
@@ -538,15 +712,24 @@
         "tv"
       ],
       "filename": "providers/multimovies.js",
-      "enabled": true,
+      "enabled": false,
       "formats": [
         "m3u8",
         "mp4"
       ],
-      "logo": "https://www.google.com/s2/favicons?domain=multimovies.garden&sz=128",
+      "logo": "https://www.google.com/s2/favicons?domain=m1.multimovies.bar&sz=128",
       "contentLanguage": [
         "en",
         "hi"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Hindi",
+        "M3U8",
+        "MP4"
       ]
     },
     {
@@ -570,6 +753,16 @@
         "en",
         "hi",
         "ja"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Cartoon",
+        "Subtitles",
+        "Hindi",
+        "M3U8",
+        "MP4"
       ]
     },
     {
@@ -592,6 +785,16 @@
       "contentLanguage": [
         "hi",
         "en"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Cartoon",
+        "Subtitles",
+        "Hindi",
+        "M3U8",
+        "MP4"
       ]
     },
     {
@@ -618,6 +821,75 @@
         "bn",
         "mr",
         "pa"
+      ],
+      "category": "regional",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Regional",
+        "Hindi",
+        "MP4"
+      ]
+    },
+    {
+      "id": "hdplay4u",
+      "name": "HDPlay4u",
+      "description": "Direct HLS streams for Movies & TV Series from HDPlay4u",
+      "version": "1.0.0",
+      "author": "Chole Bhature",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hdplay4u.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=hdplay4u.tv&sz=128",
+      "contentLanguage": [
+        "en",
+        "hi"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Hindi",
+        "English",
+        "M3U8"
+      ]
+    },
+    {
+      "id": "anikoto",
+      "name": "Anikoto",
+      "description": "Anime streaming in Sub & Dub HD from Anikoto",
+      "version": "1.0.0",
+      "author": "Chole Bhature",
+      "supportedTypes": [
+        "anime",
+        "tv",
+        "movie"
+      ],
+      "filename": "providers/anikoto.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=anikoto.net&sz=128",
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Anime",
+        "Sub",
+        "Dub",
+        "M3U8"
       ]
     }
   ],
@@ -1104,27 +1376,6 @@
       ]
     },
     {
-      "id": "netmirror",
-      "name": "NetMirror",
-      "description": "Streaming links from netmirror. Automatically disabled on iOS due to compatibility issues.",
-      "version": "1.0.3",
-      "author": "Chole Bhature",
-      "supportedTypes": [
-        "movie",
-        "tv"
-      ],
-      "filename": "providers/netmirror.js",
-      "enabled": true,
-      "formats": [
-        "m3u8"
-      ],
-      "logo": "https://net22.cc/favicon.ico",
-      "contentLanguage": [
-        "en",
-        "hi"
-      ]
-    },
-    {
       "id": "anikage",
       "name": "AniKage",
       "description": "AniKage anime streaming with multi-subtitles and multi-servers",
@@ -1236,6 +1487,94 @@
         "bn",
         "mr",
         "pa"
+      ]
+    },
+    {
+      "id": "ls2allanimes",
+      "name": "LS2AllAnimes",
+      "description": "Multi-language Anime & Animated Movies in Hindi, Tamil, Telugu, Malayalam, English & Japanese",
+      "version": "1.0.0",
+      "author": "Chole Bhature",
+      "supportedTypes": [
+        "anime",
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/ls2allanimes.js",
+      "enabled": true,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=ls2allanimes.fun&sz=128",
+      "contentLanguage": [
+        "hi",
+        "ta",
+        "te",
+        "ml",
+        "en",
+        "ja"
+      ]
+    },
+    {
+      "id": "hdplay4u",
+      "name": "HDPlay4u",
+      "description": "Direct HLS streams for Movies & TV Series from HDPlay4u",
+      "version": "1.0.0",
+      "author": "Chole Bhature",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hdplay4u.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=hdplay4u.tv&sz=128",
+      "contentLanguage": [
+        "en",
+        "hi"
+      ],
+      "category": "general",
+      "maxResolution": "4K",
+      "tags": [
+        "Nuvio",
+        "4K",
+        "Hindi",
+        "English",
+        "M3U8"
+      ]
+    },
+    {
+      "id": "anikoto",
+      "name": "Anikoto",
+      "description": "Anime streaming in Sub & Dub HD from Anikoto",
+      "version": "1.0.0",
+      "author": "Chole Bhature",
+      "supportedTypes": [
+        "anime",
+        "tv",
+        "movie"
+      ],
+      "filename": "providers/anikoto.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://www.google.com/s2/favicons?domain=anikoto.net&sz=128",
+      "contentLanguage": [
+        "ja",
+        "en"
+      ],
+      "category": "anime",
+      "maxResolution": "1080p",
+      "tags": [
+        "Nuvio",
+        "Anime",
+        "Sub",
+        "Dub",
+        "M3U8"
       ]
     }
   ],

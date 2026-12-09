@@ -17,16 +17,8 @@ const AUDIO = [
 ];
 
 function resolveApiToken() {
-    let token = SCRAPER_SETTINGS && SCRAPER_SETTINGS.cinemaTvToken;
-    if (!token) return "";
-    token = String(token).trim();
-    if (token.startsWith("gc_session=")) {
-        token = token.slice("gc_session=".length).trim();
-    }
-    if (token.toLowerCase().startsWith("bearer ")) {
-        token = token.slice(7).trim();
-    }
-    return token;
+    const token = SCRAPER_SETTINGS && SCRAPER_SETTINGS.cinemaTvToken;
+    return token ? String(token).trim() : "";
 }
 
 async function httpGetJson(url, options) {
@@ -136,7 +128,7 @@ function resolveResolutionSettings() {
     return {
         enable2160p: s.enable2160p !== false,
         enable1080p: s.enable1080p !== false,
-        enable720p: s.enable720p !== false,
+        enable720p: s.enable720p === true,
     };
 }
 

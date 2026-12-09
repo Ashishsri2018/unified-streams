@@ -6,6 +6,9 @@ import {
   matchesEpisode,
   parseEpisodeRanges,
 } from '../../src/fleets/vega/pipeline/episodes.js';
+import { streamMatchesEpisode as coreStreamMatchesEpisode } from '../../src/core/episodeMatch.js';
+import { mergeAndFilterStreams } from '../../src/addon/merge.js';
+import type { StreamFilterConfig } from '../../src/addon/filters.js';
 
 const require = createRequire(import.meta.url);
 const { streamMatchesEpisode, parseEpisodeMarkers } = require(
@@ -97,5 +100,73 @@ describe('SA7 episode post-filter', () => {
     expect(streamMatchesEpisode({ filename: 'One.Piece.S21E1099.mkv' }, 21, 1100)).toBe(
       false,
     );
+  });
+});
+
+describe('gateway episode guard (core port)', () => {
+  const filters: StreamFilterConfig = {
+    minRes: null,
+    maxRes: null,
+    includeUnknownRes: true,
+    maxSizeGB: null,
+    includeUnknownSize: true,
+    subtitleMode: 'all',
+    subtitleLangs: [],
+    includeUnknownSubtitleLang: true,
+  };
+
+  it('matches the SA7 guard semantics', () => {
+    expect(coreStreamMatchesEpisode({ filename: 'Show.S01E02.1080p.mkv' }, 1, 3)).toBe(false);
+    expect(coreStreamMatchesEpisode({ filename: 'Show.S01E03.1080p.mkv' }, 1, 3)).toBe(true);
+    expect(coreStreamMatchesEpisode({ filename: 'Show.S02E03.1080p.mkv' }, 1, 3)).toBe(false);
+    expect(coreStreamMatchesEpisode({ filename: 'Show.S01.Complete.1080p' }, 1, 3)).toBe(true);
+    expect(coreStreamMatchesEpisode({ url: 'https://cdn.test/v.mp4' }, 1, 3)).toBe(true);
+    expect(coreStreamMatchesEpisode({}, 1, 3)).toBe(true);
+  });
+
+  it('drops explicitly wrong-episode streams during gateway merge', () => {
+    const merged = mergeAndFilterStreams(
+      [
+        {
+          fleet: 'nuvio',
+          streams: [
+            { title: 'Wrong ep', url: 'https://cdn.test/Show.S01E02.1080p.mkv' },
+            { title: 'Right ep', url: 'https://cdn.test/Show.S01E03.1080p.mkv' },
+            { title: 'Season 1 Complete 1080p', url: 'https://cdn.test/pack.mkv' },
+            { title: 'Unmarked', url: 'https://cdn.test/plain.mp4' },
+          ],
+        },
+      ],
+      filters,
+      100,
+      undefined,
+      { season: 1, episode: 3 },
+    );
+
+    const titles = merged.map((s) => s.title ?? '');
+    expect(titles).toHaveLength(3);
+    expect(titles).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Right ep'),
+        expect.stringContaining('Season 1 Complete'),
+        expect.stringContaining('Unmarked'),
+      ]),
+    );
+    expect(titles.some((t) => t.includes('Wrong ep'))).toBe(false);
+  });
+
+  it('keeps everything when no episode context is supplied', () => {
+    const merged = mergeAndFilterStreams(
+      [
+        {
+          fleet: 'nuvio',
+          streams: [{ title: 'Wrong ep', url: 'https://cdn.test/Show.S01E02.1080p.mkv' }],
+        },
+      ],
+      filters,
+      100,
+    );
+
+    expect(merged).toHaveLength(1);
   });
 });

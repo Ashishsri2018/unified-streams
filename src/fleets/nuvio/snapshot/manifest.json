@@ -1,11 +1,11 @@
 {
   "name": "Eclipsia",
-  "version": "12.3.0",
+  "version": "12.7.0",
   "scrapers": [
     {
       "id": "brellor",
       "name": "Brellor.",
-      "description": "Internet Archive • Classic/Vintage",
+      "description": "Internet Archive \u2022 Classic/Vintage",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -25,7 +25,7 @@
     {
       "id": "bdix-cf",
       "name": "Circle FTP.",
-      "description": "Circle • 1080p • Mainstream • Regional",
+      "description": "BDIX \u2022 1080p \u2022 Mainstream \u2022 Regional",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -49,7 +49,7 @@
     {
       "id": "bdix-df",
       "name": "DhakaFlix FTP.",
-      "description": "DhakaFlix • Up-to 2160p • Mainstream • Regional",
+      "description": "BDIX \u2022 Up-to 2160p \u2022 Mainstream \u2022 Regional",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -73,7 +73,7 @@
     {
       "id": "durnel",
       "name": "Durnel.",
-      "description": "CTGMovies • 1080p • Mainstream • Regional",
+      "description": "CTGMovies \u2022 1080p \u2022 Mainstream \u2022 Regional",
       "version": "3.2.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -99,7 +99,7 @@
     {
       "id": "esvyl",
       "name": "Esvyl.",
-      "description": "VidBolt • 1080p • Mainstream • Anime",
+      "description": "VidBolt \u2022 1080p \u2022 Mainstream \u2022 Anime",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -120,7 +120,7 @@
     {
       "id": "evyrith",
       "name": "Evyrith.",
-      "description": "Vidrock • 1080p • Mainstream",
+      "description": "Vidrock \u2022 1080p \u2022 Mainstream",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -141,7 +141,7 @@
     {
       "id": "fastrion",
       "name": "Fastrion.",
-      "description": "MultiMovies • 1080p • Mainstream",
+      "description": "SweetFox \u2022 1080p \u2022 Mainstream",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -163,7 +163,7 @@
     {
       "id": "fendrix",
       "name": "Fendrix.",
-      "description": "Cinejoy • 1080p • Mainstream",
+      "description": "Cinejoy \u2022 Up-to 2160p \u2022 Mainstream",
       "version": "1.6.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -183,7 +183,7 @@
     {
       "id": "bdix-fh",
       "name": "FlixHub FTP.",
-      "description": "FlixHub • 1080p • Mainstream • Regional",
+      "description": "BDIX \u2022 1080p \u2022 Mainstream \u2022 Regional",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -207,7 +207,7 @@
     {
       "id": "fjoral",
       "name": "Fjoral.",
-      "description": "GramCinema • Up-to 4k • Requires Setup",
+      "description": "GramCinema \u2022 Up-to 4k \u2022 Requires Setup",
       "version": "1.2.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -229,9 +229,30 @@
       "hasSettings": true
     },
     {
+      "id": "fyndra",
+      "name": "Fyndra.",
+      "description": "FshareTV \u2022 Vintage Movies",
+      "version": "1.4.0",
+      "author": "Eclipsia",
+      "supportedTypes": [
+        "movie"
+      ],
+      "filename": "providers/fyndra.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
       "id": "fyron",
       "name": "Fyron.",
-      "description": "KissKH • K-Drama • Anime",
+      "description": "KissKH \u2022 K-Drama \u2022 Anime",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -255,7 +276,7 @@
     {
       "id": "gravix",
       "name": "Gravix.",
-      "description": "AnimeWorld • Multi Dub • Anime",
+      "description": "AnimeWorld \u2022 Multi Dub \u2022 Anime",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -280,7 +301,7 @@
     {
       "id": "haylox",
       "name": "Haylox.",
-      "description": "Vidlink • 1080p • Mainstream",
+      "description": "Vidlink \u2022 1080p \u2022 Mainstream",
       "version": "2.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -300,7 +321,7 @@
     {
       "id": "hexion",
       "name": "Hexion.",
-      "description": "4kHdHub • Up-to 4k • Multi-lang",
+      "description": "4kHdHub \u2022 Up-to 4k \u2022 Multi-lang",
       "version": "1.5.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -324,7 +345,7 @@
     {
       "id": "ilvyrel",
       "name": "Ilvyrel.",
-      "description": "ToonWorld4All • Multi Dub • Anime",
+      "description": "ToonWorld4All \u2022 Multi Dub \u2022 Anime",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -350,11 +371,12 @@
     {
       "id": "jhaeros",
       "name": "Jhaeros.",
-      "description": "MovieLinkBD • Up-to 2160p • Mainstream • Regional",
+      "description": "MovieLinkBD \u2022 Up-to 2160p \u2022 Mainstream \u2022 Regional",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
-        "movie"
+        "movie",
+        "tv"
       ],
       "filename": "providers/jhaeros.js",
       "enabled": true,
@@ -373,7 +395,7 @@
     {
       "id": "jyniq",
       "name": "Jyniq.",
-      "description": "Wikimedia • Classic/Vintage",
+      "description": "Wikimedia \u2022 Classic/Vintage",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -393,7 +415,7 @@
     {
       "id": "karnis",
       "name": "Karnis.",
-      "description": "Castle • 1080p • Mainstream • Regional",
+      "description": "Castle \u2022 1080p \u2022 Mainstream \u2022 Regional",
       "version": "1.6.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -418,7 +440,7 @@
     {
       "id": "kethrax",
       "name": "Kethrax.",
-      "description": "VixSrc • Italian & English",
+      "description": "VixSrc \u2022 Italian & English",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -440,7 +462,7 @@
     {
       "id": "kryxalia",
       "name": "Kryxalia.",
-      "description": "MoviesHunt • Up-to 4k • Mainstream • Regional",
+      "description": "Vidly \u2022 Up-to 4k \u2022 Mainstream \u2022 Regional",
       "version": "1.5.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -459,7 +481,7 @@
     {
       "id": "lenyr",
       "name": "Lenyr.",
-      "description": "AniZone • Multi Dub • Anime",
+      "description": "AniZone \u2022 Multi Dub \u2022 Anime",
       "version": "2.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -481,7 +503,7 @@
     {
       "id": "lyrin",
       "name": "Lyrin.",
-      "description": "BanglaPlex • 1080p • Regional",
+      "description": "BanglaPlex \u2022 1080p \u2022 Regional",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -504,7 +526,7 @@
     {
       "id": "maelith",
       "name": "Maelith.",
-      "description": "Mapple • Up-to 2160p • Mainstream",
+      "description": "Mapple \u2022 Up-to 2160p \u2022 Mainstream",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -525,7 +547,7 @@
     {
       "id": "mavonyx",
       "name": "Mavonyx.",
-      "description": "MovieBox • Up-to 4k • Multi Dub",
+      "description": "MovieBox \u2022 Up-to 4k \u2022 Multi Dub",
       "version": "1.7.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -548,9 +570,32 @@
       "hasSettings": true
     },
     {
+      "id": "noctyx",
+      "name": "Noctyx.",
+      "description": "Toonix \u2022 Anime \u2022 Hindi",
+      "version": "1.1.0",
+      "author": "Eclipsia",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/noctyx.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "en",
+        "hi"
+      ]
+    },
+    {
       "id": "novus",
       "name": "Novus.",
-      "description": "Dulo • Up-to 4k • Mainstream",
+      "description": "Fli \u2022 Up-to 4k \u2022 Mainstream",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -572,7 +617,7 @@
     {
       "id": "nyxora",
       "name": "Nyxora.",
-      "description": "VidFast • 1080p • Mainstream",
+      "description": "VidFast \u2022 1080p \u2022 Mainstream",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -596,7 +641,7 @@
     {
       "id": "onyxia",
       "name": "Onyxia.",
-      "description": "Ani.Pm • Sub/Dub/HardSub • Anime",
+      "description": "Ani.Pm \u2022 Sub/Dub/HardSub \u2022 Anime",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -618,7 +663,7 @@
     {
       "id": "ozeris",
       "name": "Ozeris.",
-      "description": "Anv • Sub/Dub • Anime",
+      "description": "Anv \u2022 Sub/Dub \u2022 Anime",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -639,7 +684,7 @@
     {
       "id": "phraxis",
       "name": "Phraxis.",
-      "description": "DooFlix • 1080p • Mainstream",
+      "description": "Play4u \u2022 1080p \u2022 Mainstream",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -656,13 +701,20 @@
       "logo": "",
       "contentLanguage": [
         "en",
-        "hi"
+        "hi",
+        "ta",
+        "te",
+        "ml",
+        "kn"
+      ],
+      "disabledPlatforms": [
+        "ios"
       ]
     },
     {
       "id": "praxiel",
       "name": "Praxiel.",
-      "description": "Re:ANIME • Sub/Dub • Anime",
+      "description": "Re:ANIME \u2022 Sub/Dub \u2022 Anime",
       "version": "1.2.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -684,7 +736,7 @@
     {
       "id": "pynvix",
       "name": "Pynvix.",
-      "description": "ShowBox • Up-to 4k • Requires Setup",
+      "description": "ShowBox \u2022 Up-to 4k \u2022 Requires Setup",
       "version": "1.8.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -712,7 +764,7 @@
     {
       "id": "qorva",
       "name": "Qorva.",
-      "description": "KatWorld • 1080p • K-Drama",
+      "description": "KatWorld \u2022 1080p \u2022 K-Drama",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -735,7 +787,7 @@
     {
       "id": "quinox",
       "name": "Quinox.",
-      "description": "VidNest • 1080p • Mainstream",
+      "description": "VidNest \u2022 1080p \u2022 Mainstream \u2022 Anime",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -751,9 +803,9 @@
       "logo": "",
       "contentLanguage": [
         "en",
+        "hi",
         "es",
         "ja",
-        "hi",
         "ta",
         "te"
       ]
@@ -784,7 +836,7 @@
     {
       "id": "rylvane",
       "name": "Rylvane.",
-      "description": "WcoFlix • HardSub/Dub • Anime",
+      "description": "WcoFlix \u2022 HardSub/Dub \u2022 Anime",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -800,12 +852,13 @@
       "contentLanguage": [
         "en",
         "ja"
-      ]
+      ],
+      "hasSettings": true
     },
     {
       "id": "rynara",
       "name": "Rynara",
-      "description": "Vidy • Up-to 4k • Mainstream",
+      "description": "Vidy \u2022 Up-to 4k \u2022 Mainstream",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -821,12 +874,13 @@
       "logo": "",
       "contentLanguage": [
         "en"
-      ]
+      ],
+      "hasSettings": true
     },
     {
       "id": "solunix",
       "name": "Solunix.",
-      "description": "VegaMovies (HC & VC) • Up-to 4k • Mainstream",
+      "description": "VegaMovies (HC & VC) \u2022 Up-to 4k \u2022 Mainstream",
       "version": "1.4.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -850,7 +904,7 @@
     {
       "id": "soryn",
       "name": "Soryn.",
-      "description": "Netmirror • 1080p • Mainstream • Regional",
+      "description": "Netmirror \u2022 1080p \u2022 Mainstream \u2022 Regional",
       "version": "3.4.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -873,7 +927,7 @@
     {
       "id": "svartok",
       "name": "Svartok.",
-      "description": "CinemaCity • Multi Dub • Mainstream",
+      "description": "Vivarium \u2022 Multi Dub \u2022 Mainstream",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -889,24 +943,14 @@
       ],
       "logo": "",
       "contentLanguage": [
-        "en",
-        "bn",
-        "hi",
-        "cs",
-        "fr",
-        "de",
-        "hu",
-        "it",
-        "pl",
-        "pt",
-        "es",
-        "tr"
-      ]
+        "en"
+      ],
+      "hasSettings": true
     },
     {
       "id": "sylphera",
       "name": "Sylphera.",
-      "description": "Dexter • Up-to 4K • Mainstream",
+      "description": "Cno \u2022 Up-to 4K \u2022 Mainstream",
       "version": "1.3.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -928,7 +972,7 @@
     {
       "id": "tyvrel",
       "name": "Tyvrel.",
-      "description": "Nxsha • 1080p • Mainstream",
+      "description": "Nxsha \u2022 1080p \u2022 Mainstream",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -948,9 +992,32 @@
       ]
     },
     {
+      "id": "vitrix",
+      "name": "Vitrix.",
+      "description": "AniLight \u2022 Sub/Dub \u2022 Anime",
+      "version": "1.1.0",
+      "author": "Eclipsia",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vitrix.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "en",
+        "jp"
+      ]
+    },
+    {
       "id": "vornix",
       "name": "Vornix.",
-      "description": "MoviesDrive • Up-to 4k • Mainstream • Regional",
+      "description": "MoviesDrive \u2022 Up-to 4k \u2022 Mainstream \u2022 Regional",
       "version": "1.8.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -977,7 +1044,7 @@
     {
       "id": "vyranel",
       "name": "Vyranel.",
-      "description": "AnimeCube • Donghua",
+      "description": "AnimeCube \u2022 Donghua",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -999,7 +1066,7 @@
     {
       "id": "waelum",
       "name": "Waelum.",
-      "description": "BingeBang • Mainstream • Up-to 4k",
+      "description": "BingeBang \u2022 Mainstream \u2022 Up-to 4k",
       "version": "1.3.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -1022,7 +1089,7 @@
     {
       "id": "wrenok",
       "name": "Wrenok.",
-      "description": "Purstream • French & English",
+      "description": "Purstream \u2022 French & English",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -1044,7 +1111,7 @@
     {
       "id": "xandril",
       "name": "Xandril.",
-      "description": "AniChan • Sub/Dub/HardSub • Anime",
+      "description": "AniChan \u2022 Sub/Dub/HardSub \u2022 Anime",
       "version": "1.5.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -1056,7 +1123,7 @@
       "formats": [
         "mp4",
         "m3u8",
-        "mpd"
+        "mkv"
       ],
       "logo": "",
       "contentLanguage": [
@@ -1067,7 +1134,7 @@
     {
       "id": "xylos",
       "name": "Xylos.",
-      "description": "AniKage • Sub/Dub • Anime",
+      "description": "AniKage \u2022 Sub/Dub \u2022 Anime",
       "version": "1.1.0",
       "author": "Eclipsia",
       "supportedTypes": [
@@ -1089,32 +1156,9 @@
       ]
     },
     {
-      "id": "zevran",
-      "name": "Zevran.",
-      "description": "VAplayer  • 1080p • Mainstream",
-      "version": "1.1.0",
-      "author": "Eclipsia",
-      "supportedTypes": [
-        "movie",
-        "tv",
-        "series"
-      ],
-      "filename": "providers/zevran.js",
-      "enabled": true,
-      "formats": [
-        "mp4",
-        "mkv",
-        "m3u8"
-      ],
-      "logo": "",
-      "contentLanguage": [
-        "en"
-      ]
-    },
-    {
       "id": "zyrvael",
       "name": "Zyrvael.",
-      "description": "Anikoto • Sub/Dub • Anime",
+      "description": "Anikoto \u2022 Sub/Dub \u2022 Anime",
       "version": "1.3.0",
       "author": "Eclipsia",
       "supportedTypes": [

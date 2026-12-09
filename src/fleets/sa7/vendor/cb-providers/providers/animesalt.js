@@ -274,10 +274,16 @@ function getStreams(tmdbId, mediaType = "tv", season = 1, episode = 1) {
             const rawB64 = decodeURIComponent(dataMatch[1]);
             let decodedStr = "";
             if (typeof atob === "function") {
-              try { decodedStr = atob(rawB64); } catch (_) {}
+              try {
+                decodedStr = atob(rawB64);
+              } catch (_) {
+              }
             }
             if (!decodedStr && typeof Buffer !== "undefined") {
-              try { decodedStr = Buffer.from(rawB64, "base64").toString("utf-8"); } catch (_) {}
+              try {
+                decodedStr = Buffer.from(rawB64, "base64").toString("utf-8");
+              } catch (_) {
+              }
             }
             const list = JSON.parse(decodedStr);
             for (const item of list) {
@@ -309,6 +315,14 @@ function getStreams(tmdbId, mediaType = "tv", season = 1, episode = 1) {
                     headers: {
                       "Referer": "https://playhydrax.com/",
                       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+                    },
+                    behaviorHints: {
+                      proxyHeaders: {
+                        request: {
+                          "Referer": "https://playhydrax.com/",
+                          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+                        }
+                      }
                     },
                     type: ds.url.includes(".m3u8") ? "m3u8" : "mp4",
                     provider: "animesalt"

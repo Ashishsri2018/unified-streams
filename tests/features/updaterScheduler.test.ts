@@ -21,6 +21,7 @@ import {
   fetchGitHubDefaultBranch,
 } from '../../src/core/updater/fetchers.js';
 import { updateSa7Providers } from '../../src/core/updater/sa7.js';
+import { FORK_PATCH_EPOCH } from '../../src/core/updater/forkPatches.js';
 import {
   BRANCH_FALLBACK_TTL_MS,
   BRANCH_RESOLUTION_TTL_MS,
@@ -76,11 +77,13 @@ describe('updater scheduler fleet updates', () => {
     });
 
     expect(await scheduler.checkFleet('sa7')).toBe(true);
+    // First-ever install has a stale fork-patch epoch (0), so it is forced.
     expect(updateSa7Providers).toHaveBeenCalledWith({
       dataDir: tmpDir,
       sha,
       source: SA7_SOURCE,
       githubToken: undefined,
+      force: true,
     });
     expect(reload).toHaveBeenCalledTimes(1);
 
@@ -96,6 +99,59 @@ describe('updater scheduler fleet updates', () => {
     vi.mocked(updateSa7Providers).mockClear();
     reload.mockClear();
 
+    expect(await scheduler.checkFleet('sa7')).toBe(true);
+    expect(updateSa7Providers).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    scheduler.stop();
+  });
+
+  it('force-reinstalls SA7 once when the recorded fork-patch epoch is stale', async () => {
+    // Pre-patch state file: SHA already current, no forkPatchEpoch field.
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, 'sa7-updater-state.json'),
+      JSON.stringify({ sha, etag: null, fetchedAt: Date.now(), forkPatchEpoch: 0 }),
+    );
+    vi.mocked(fetchGitHubHead).mockResolvedValue({ sha });
+    vi.mocked(updateSa7Providers).mockResolvedValue({
+      changed: true,
+      sha,
+      providerCount: 2,
+      root: path.join(tmpDir, 'sa7', 'cb-providers'),
+    });
+
+    const { workers, reload } = makeWorkers(true);
+    const scheduler = new UpdaterScheduler(workers, {
+      dataDir: tmpDir,
+      minHours: 20,
+      maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
+      updateOnStart: false,
+    });
+
+    // Same SHA, stale epoch: must reinstall (forced) so patches land.
+    expect(await scheduler.checkFleet('sa7')).toBe(true);
+    expect(updateSa7Providers).toHaveBeenCalledWith({
+      dataDir: tmpDir,
+      sha,
+      source: SA7_SOURCE,
+      githubToken: undefined,
+      force: true,
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    const state = JSON.parse(
+      fs.readFileSync(path.join(tmpDir, 'sa7-updater-state.json'), 'utf-8'),
+    ) as { forkPatchEpoch?: number };
+    expect(state.forkPatchEpoch).toBe(FORK_PATCH_EPOCH);
+
+    vi.mocked(updateSa7Providers).mockClear();
+    reload.mockClear();
+
+    // Epoch now current: unchanged SHA skips again.
     expect(await scheduler.checkFleet('sa7')).toBe(true);
     expect(updateSa7Providers).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
@@ -394,11 +450,13 @@ describe('updater scheduler fleet updates', () => {
 
     ready = true;
     await vi.advanceTimersByTimeAsync(1_000);
+    // First-ever install has a stale fork-patch epoch (0), so it is forced.
     expect(updateSa7Providers).toHaveBeenCalledWith({
       dataDir: tmpDir,
       sha,
       source: SA7_SOURCE,
       githubToken: undefined,
+      force: true,
     });
 
     scheduler.stop();

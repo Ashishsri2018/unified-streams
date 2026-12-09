@@ -51,10 +51,38 @@ describe('nuvio scraper loading', () => {
     });
 
     expect(globalThis.__evalCount).toBe(1);
+    expect(loaded.hasSettings).toBe(true);
     expect(loaded.settings).toEqual({ flag: true, token: 'default-token' });
     expect(await loaded.getStreams(1, 'movie')).toEqual([
       { name: 'true:default-token', url: 'http://example.com/v' },
     ]);
+  });
+
+  it('exposes a bare global cheerio for scrapers that never require it', async () => {
+    // lyrin/qyrvaen call `cheerio.load()` without requiring the module; the
+    // loader publishes the app copy on globalThis (like CryptoJS).
+    const bareCheerioCode = `
+      async function getStreams() {
+        const $ = cheerio.load('<p>hybrid</p>');
+        return [{ name: $('p').text(), url: 'http://example.com/v.mp4' }];
+      }
+      module.exports = { getStreams };
+    `;
+
+    const loaded = await loadScraper({
+      entry: { ...entry, id: 'lyrin', name: 'Lyrin' },
+      code: bareCheerioCode,
+      tmdbApiKey: null,
+      envSettings: {},
+      fetchTimeoutMs: 1000,
+    });
+
+    expect(await loaded.getStreams(1, 'movie')).toEqual([
+      { name: 'hybrid', url: 'http://example.com/v.mp4' },
+    ]);
+    // No onSettings export in this scraper: derived flag must be false even
+    // though the manifest entry above declares hasSettings: true.
+    expect(loaded.hasSettings).toBe(false);
   });
 
   it('keeps environment overrides without a second compile', async () => {

@@ -1,296 +1,499 @@
 {
-  "activeSha": "a52ea5da770585f155fd1991076c856f3de041ea",
+  "activeSha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
   "previousSha": null,
   "headEtag": null,
-  "lastCheck": "2026-11-22T10:57:58Z",
-  "lastSuccess": "2026-11-22T10:57:58Z",
-  "nextCheck": "2026-11-22T10:57:58Z",
+  "lastCheck": "2026-12-09T13:27:19Z",
+  "lastSuccess": "2026-12-09T13:27:19Z",
+  "nextCheck": "2026-12-09T13:27:19Z",
   "lastError": null,
   "providers": {
     "vega": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "2.52",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "autoEmbed": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "3.12",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "cncverse": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.7",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "drive": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "2.30",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "multi": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.5",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "4khdhub": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "2.21",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "1cinevood": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.38",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "world4u": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.8",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "katmovies": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.39",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "mod": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "2.14",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "uhd": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "2.2",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "protonMovies": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.7",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "cinemaLuxe": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.21",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "filmyfly": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.10",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "movieBox": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "2.5",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "movieBoxWeb": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
-      "version": "2.9",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "2.15",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "gokuHD": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.7",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "dramacool": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.4",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "mkvDrama": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.74",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "eonMovies": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.18",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "movies4u": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.32",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "kmMovies": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "2.35",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "zeefliz": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
-      "version": "1.40",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.41",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "katMovieFix": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.18",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "ringz": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.2",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "netflixMirror": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
-      "version": "2.11",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "2.13",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "primeMirror": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
-      "version": "2.10",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "2.12",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "disneyMirror": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
-      "version": "2.2",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "2.4",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "hdhub4u": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "2.30",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "ogomovies": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.1",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "a111477": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.8",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "vadapav": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.1",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "moviesApi": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.1",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "moviezwap": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.4",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "showbox": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.8",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "ridoMovies": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.4",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "flixhq": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.1",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "primewire": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.4",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "hiAnime": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.2",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "animetsu": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.10",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "tokyoInsider": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.1",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "kissKh": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.5",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "dooflix": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.5",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "luxMovies": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "2.37",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "topmovies": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.18",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "guardahd": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "2.0",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "skyMovieHD": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.18",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "Joya9tv": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.20",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "uniquestream": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.2",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "torrentio": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.21",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "cinefreak": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.99",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "anikoto": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
-      "version": "2.1",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "2.3",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "kickAssAnime": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.6",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "animesub": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.8",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "everything": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
-      "version": "1.5",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.6",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "castle": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.2",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "animesalt": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.2",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "animeworld": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.0",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "movielinkdb": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.02",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "mxplayer": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.3",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "youtube": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.4",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "kartoons": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.10",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "1flex": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
-      "version": "1.0.6",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.1.1",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "internetArchive": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.2",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "rareanimes": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.0",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "durbinLive": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.4",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "liveTgTv": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.6",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "aniDream": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.4",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     },
     "extraflix": {
-      "sha": "a52ea5da770585f155fd1991076c856f3de041ea",
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
       "version": "1.0",
-      "installedAt": "2026-11-22T10:57:58Z",
+      "installedAt": "2026-12-09T13:27:19Z",
+      "status": "active",
+      "error": null
+    },
+    "kartoons2": {
+      "sha": "b186be4ef617ded1cfd52c4b2f5a43505e654107",
+      "version": "1.01",
+      "installedAt": "2026-12-09T13:27:19Z",
       "status": "active",
       "error": null
     }

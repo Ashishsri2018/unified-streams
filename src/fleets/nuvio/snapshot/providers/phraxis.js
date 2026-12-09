@@ -1,198 +1,228 @@
-const BASE_URL = "https://jerso441ceg.com";
-const API_BASE = "https://links.watchkar.com"
-const TMDB_URL = "https://api.themoviedb.org/3";
-const TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
-const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
+function getStreams(tmdbId, mediaType, season, episode) {
+    var BASE_URL = "https://play4u.org";
+    var TMDB_URL = "https://api.themoviedb.org/3";
+    var TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
+    var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
+    var IS_TV = typeof setTimeout === "undefined" && typeof TextEncoder === "undefined" && typeof crypto === "undefined";
 
-const parseJson = (text) => {
-    try {
-        return JSON.parse(text);
-    } catch {
-        return null;
+    mediaType = String(mediaType || "").toLowerCase().trim();
+    if (mediaType === "series" || mediaType === "show" || mediaType === "other") mediaType = "tv";
+
+    function sortTag(rank) {
+        var bits = Math.max(0, 3 - rank).toString(2);
+        while (bits.length < 20) bits = "0" + bits;
+        return bits.replace(/./g, function (b) { return b === "1" ? "\uFEFF" : "\u200B"; });
     }
-};
 
-const originHeaders = (origin, referer = `${origin}/`) => ({
-    "User-Agent": USER_AGENT,
-    Referer: referer,
-    Origin: origin,
-});
-
-async function request(url, { method = "GET", headers } = {}) {
-    try {
-        const res = await fetch(url, {
-            method,
-            headers: { "User-Agent": USER_AGENT, ...headers },
-            ...(method === "POST" && { body: "" }),
-        });
-        return res.ok ? (await res.text()).trim() : null;
-    } catch {
-        return null;
-    }
-}
-
-const getText = (url, headers) => request(url, { headers });
-const getJson = async (url, headers) => parseJson(await request(url, { headers }));
-
-const post = (url, headers) =>
-    request(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
-    });
-
-function createStream({ url, quality = "1080p", audio, headers }) {
-    let parsed;
-    try {
-        parsed = new URL(url);
-    } catch {
-        return null;
-    }
-    return {
-        name: ["DooFlix", audio].filter(Boolean).join(" \u2022 "),
-        title: ["DooFlix", audio].filter(Boolean).join(" \u2022 "),
-        url: parsed.href.replace(/\[/g, "%5B").replace(/\]/g, "%5D"),
-        quality,
-        type: parsed.pathname.toLowerCase().endsWith(".m3u8") ? "m3u8" : "video",
-        ...(headers && { headers }),
-    };
-}
-
-function decodeFlightPayload(html) {
-    let payload = "";
-    if (!html) return payload;
-    const marker = 'self.__next_f.push([1,"';
-    let index = html.indexOf(marker);
-    while (index >= 0) {
-        const start = index + marker.length;
-        let end = start;
-        while (end < html.length && html[end] !== '"') end += html[end] === "\\" ? 2 : 1;
-        const chunk = parseJson(`"${html.slice(start, end)}"`);
-        if (chunk) payload += chunk;
-        index = html.indexOf(marker, end);
-    }
-    return payload;
-}
-
-function readConfigField(source, field) {
-    const pattern = new RegExp(
-        `(?:^|[\\s,{])["']?${field}["']?\\s*:\\s*(["'])((?:\\\\.|(?!\\1)[^\\\\])*)\\1`
-    );
-    const match = pattern.exec(source);
-    return match ? match[2].replace(/\\(.)/g, "$1") : null;
-}
-
-function parsePlayerConfig(html) {
-    const anchor = /(?:let\s+p3\s*=|HDVBPlayer\()\s*\{/.exec(html || "");
-    if (!anchor) return null;
-    const source = html.slice(anchor.index + anchor[0].length - 1);
-    const key = readConfigField(source, "key");
-    const file = readConfigField(source, "file");
-    return key && file ? { key, file } : null;
-}
-
-function findFolder(nodes, field, value) {
-    if (!Array.isArray(nodes)) return null;
-    const node = nodes.find((candidate) => candidate && candidate[field] === value);
-    return (node && node.folder) || null;
-}
-
-function resolveEntries(playlist, context) {
-    if (!context.isSeries) return playlist;
-    const seasonFolder = findFolder(playlist, "id", String(context.season));
-    return findFolder(seasonFolder, "episode", String(context.episode));
-}
-
-async function fetchTmdbDetails(tmdbId, isSeries) {
-    const data = await getJson(
-        `${TMDB_URL}/${isSeries ? "tv" : "movie"}/${tmdbId}?api_key=${TMDB_KEY}&language=en&append_to_response=external_ids`
-    );
-    const imdbId = data?.external_ids?.imdb_id ?? data?.imdb_id;
-    return { imdbId: /^tt\d+$/.test(imdbId ?? "") ? imdbId : null };
-}
-
-async function fetchCacheStreams(context) {
-    const key = context.isSeries
-        ? `tv_${context.tmdbId}_s${context.season}_e${context.episode}`
-        : `movie_${context.tmdbId}`;
-    const cache = await getJson(
-        `${BASE_URL}/m2download/m2download_cache.php?type=${context.isSeries ? "tv" : "movie"}&key=${encodeURIComponent(key)}`
-    );
-
-    const pages = new Map();
-    for (const entry of cache?.data ?? []) {
-        const url = entry?.stablePageUrl;
-        if (url && String(entry.provider).toUpperCase() === "DOTFLIX" && !pages.has(url)) {
-            pages.set(url, { url, quality: entry.quality || "1080p" });
+    function pad(value) {
+        var text = String(value);
+        while (text.length < 2) {
+            text = "0" + text;
         }
+        return text;
     }
 
-    const streams = await Promise.all(
-        [...pages.values()].map(async (page) => {
-            const payload = decodeFlightPayload(await getText(page.url, { Referer: page.url }));
-            const url = (payload.match(/"cloudflareFileUrl":"(https?:\/\/[^"]+)"/) || [])[1];
-            return url ? createStream({ url, quality: page.quality }) : null;
-        })
-    );
-    return streams.filter(Boolean);
-}
-
-async function fetchPlayerStreams(context) {
-    if (!context.imdbId) return [];
-
-    const playUrl = `${BASE_URL}/play/${context.imdbId}`;
-    const config = parsePlayerConfig(await getText(playUrl, { Referer: `${BASE_URL}/` }));
-    if (!config) return [];
-
-    const listUrl = new URL(config.file, playUrl);
-    const playlist = parseJson(
-        await post(listUrl.href, { "X-CSRF-TOKEN": config.key, ...originHeaders(BASE_URL, playUrl) })
-    );
-    if (!Array.isArray(playlist)) return [];
-
-    const entries = resolveEntries(playlist, context);
-    if (!entries) return [];
-
-    const streams = await Promise.all(
-        entries.map(async (entry) => {
-            const file = String(entry?.file ?? "").replace(/^~/, "").trim();
-            if (!file) return null;
-            const body = await post(`${listUrl.origin}/playlist/${file}.txt`, {
-                "X-CSRF-TOKEN": config.key,
-                ...originHeaders(listUrl.origin, listUrl.href),
+    function fetchText(url, headers) {
+        return Promise.resolve()
+            .then(function () {
+                return fetch(url, { headers: headers });
+            })
+            .then(function (response) {
+                return response.ok ? response.text() : null;
+            })
+            .then(null, function () {
+                return null;
             });
-            const url = (body || "").replace(/^"|"$/g, "");
-            if (!url.startsWith("http")) return null;
-            const language = String(entry.title || "");
-            return createStream({
-                url,
-                audio: language !== "Multi" ? language : "",
-                headers: originHeaders(listUrl.origin),
+    }
+
+    function fetchJson(url, headers) {
+        return fetchText(url, headers).then(function (text) {
+            return JSON.parse(text);
+        }).then(null, function () { return null; });
+    }
+
+    function buildQuery() {
+        if (mediaType !== "movie" && mediaType !== "tv") return null;
+        var isSeries = mediaType === "tv";
+        var id = String(tmdbId || "").trim();
+        if (!/^tt\d+$/.test(id) && !/^\d+$/.test(id)) return null;
+        if (isSeries && (season == null || episode == null)) return null;
+        return { id: id, isSeries: isSeries };
+    }
+
+    function imdbIdOf(query) {
+        if (/^tt\d+$/.test(query.id)) return Promise.resolve(query.id);
+        var url = TMDB_URL + "/" + (query.isSeries ? "tv" : "movie") + "/" + query.id +
+            "/external_ids?api_key=" + encodeURIComponent(TMDB_KEY);
+        return fetchJson(url, { "User-Agent": USER_AGENT }).then(function (data) {
+            return (data && data.imdb_id) || null;
+        });
+    }
+
+    function pageUrlOf(query, imdbId) {
+        if (!query.isSeries) return BASE_URL + "/watch/" + imdbId;
+        return BASE_URL + "/series/" + imdbId + "/s-" + pad(season) + "/ep-" + pad(episode);
+    }
+
+    function readState(html) {
+        var marker = html.indexOf("window.__PA_PLAY__");
+        var start = marker < 0 ? -1 : html.indexOf("{", marker);
+        if (start < 0) return null;
+        var depth = 0;
+        var inString = false;
+        var escaped = false;
+        var i;
+        for (i = start; i < html.length; i++) {
+            var ch = html.charAt(i);
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (ch === "\\") escaped = true;
+                else if (ch === '"') inString = false;
+            } else if (ch === '"') {
+                inString = true;
+            } else if (ch === "{") {
+                depth++;
+            } else if (ch === "}") {
+                depth--;
+                if (depth === 0) return JSON.parse(html.slice(start, i + 1));
+            }
+        }
+        return null;
+    }
+
+    function readPageXorKey(html) {
+        var found = html.match(/window\.__PA_SEAL_KEY__\s*=\s*"([^"]+)"/);
+        return found ? found[1] : null;
+    }
+
+    function decode(text) {
+        var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        var data = text.replace(/[\t\n\f\r ]/g, "");
+        if (data.length % 4 === 0) data = data.replace(/={1,2}$/, "");
+        if (data.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(data)) return null;
+        var out = "";
+        var acc = 0;
+        var bits = 0;
+        var i;
+        for (i = 0; i < data.length; i++) {
+            acc = (acc << 6) | alphabet.indexOf(data.charAt(i));
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                out += String.fromCharCode((acc >> bits) & 255);
+                acc = acc & ((1 << bits) - 1);
+            }
+        }
+        return out;
+    }
+
+    function unseal(value, overrideKey) {
+        if (typeof value !== "string") return "";
+        if (value.substring(0, 4) !== "pa!~") return value;
+        var key = overrideKey || "pa4u-stream-seal-v1";
+        var base64 = value.substring(4).replace(/-/g, "+").replace(/_/g, "/");
+        var binary = decode(base64 + "===".slice(0, (4 - base64.length % 4) % 4));
+        if (binary === null) return "";
+        var out = "";
+        var i;
+        for (i = 0; i < binary.length; i++) {
+            out += String.fromCharCode(binary.charCodeAt(i) ^ key.charCodeAt(i % key.length));
+        }
+        return out;
+    }
+
+    function looksPlayableUrl(candidate) {
+        if (typeof candidate !== "string" || candidate.length < 16) return false;
+        if (!/^https?:\/\/[A-Za-z0-9.-]+(:\d+)?\//.test(candidate)) return false;
+        return !/[\x00-\x20\x7f-\uffff]/.test(candidate);
+    }
+
+    function withHlsHint(candidate) {
+        if (!looksPlayableUrl(candidate)) return null;
+        return candidate + (candidate.indexOf("?") < 0 ? "?type=.m3u8" : "&type=.m3u8");
+    }
+
+    function heightOf(stream) {
+        var heights = (stream.qualities || []).map(function (quality) {
+            var match = String(quality.label || quality.slug || "").match(/\d{3,4}/);
+            return parseInt(quality.height, 10) || (match ? parseInt(match[0], 10) : 0);
+        });
+        var best = 0;
+        var i;
+        for (i = 0; i < heights.length; i++) {
+            if (heights[i] > best) best = heights[i];
+        }
+        return best;
+    }
+
+    function labelOf(stream) {
+        var names = (stream.languages || [])
+            .map(function (language) { return language && language.name; })
+            .filter(Boolean);
+        if (names.length > 2) return "Play4u \u2022 Multi-Dub";
+        return names.length ? "Play4u \u2022 " + names.join(" \u2022 ") : "Play4u";
+    }
+
+    function collect(streams, pageKey) {
+        return streams
+            .filter(function (stream) { return stream && stream.m3u8_url; })
+            .map(function (stream, index) {
+                var decoded = unseal(stream.m3u8_url, pageKey);
+                if (!looksPlayableUrl(decoded) && pageKey) decoded = unseal(stream.m3u8_url);
+                return {
+                    order: index,
+                    height: heightOf(stream),
+                    url: withHlsHint(decoded),
+                    label: labelOf(stream)
+                };
             });
+    }
+
+    function select(candidates) {
+        var seen = {};
+        return candidates
+            .filter(function (candidate) {
+                if (candidate.height < 1080 || !candidate.url) return false;
+                var key = "k" + candidate.url;
+                if (seen[key]) return false;
+                seen[key] = true;
+                return true;
+            })
+            .sort(function (a, b) {
+                return (b.height - a.height) || (a.order - b.order);
+            });
+    }
+
+    function toStream(candidate) {
+        var label = (IS_TV && mediaType === "tv" ? "" : sortTag(candidate.height >= 2160 ? 3 : candidate.height >= 1440 ? 2 : 1)) + candidate.label;
+        return {
+            name: label,
+            title: label,
+            url: candidate.url,
+            quality: candidate.height + "p",
+            headers: { "User-Agent": USER_AGENT, Referer: BASE_URL + "/", Origin: BASE_URL }
+        };
+    }
+
+    function load(query, imdbId) {
+        if (!imdbId) return [];
+        return fetchText(pageUrlOf(query, imdbId), { "User-Agent": USER_AGENT, Referer: BASE_URL + "/" })
+            .then(function (html) {
+                var state = html && readState(html);
+                if (!state || !state.ok || !Array.isArray(state.streams)) return [];
+                return select(collect(state.streams, readPageXorKey(html))).map(toStream);
+            });
+    }
+
+    var query = buildQuery();
+    if (!query) return Promise.resolve([]);
+    return imdbIdOf(query)
+        .then(function (imdbId) {
+            return load(query, imdbId);
         })
-    );
-    return streams.filter(Boolean);
+        .then(null, function () {
+            return [];
+        });
 }
 
-async function getStreams(tmdbId, mediaType, season, episode) {
-    if (!/^\d+$/.test(String(tmdbId))) return [];
-
-    const isSeries = mediaType === "tv";
-    const seasonNumber = parseInt(season, 10);
-    const episodeNumber = parseInt(episode, 10);
-    if (isSeries && (isNaN(seasonNumber) || isNaN(episodeNumber))) return [];
-
-    const details = await fetchTmdbDetails(tmdbId, isSeries);
-    const context = {
-        tmdbId: String(tmdbId),
-        isSeries,
-        season: seasonNumber,
-        episode: episodeNumber,
-        ...details,
-    };
-    const PROVIDERS = [fetchCacheStreams, fetchPlayerStreams];
-    const results = await Promise.allSettled(PROVIDERS.map((provider) => provider(context)));
-    const streams = results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
-    return [...new Map(streams.map((stream) => [stream.url, stream])).values()];
-}
-
-module.exports = { getStreams };
+module.exports = { getStreams: getStreams };

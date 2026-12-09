@@ -99,6 +99,8 @@ export interface NuvioRawStream {
 export interface LoadedScraper {
   entry: NuvioScraperEntry;
   settings: Record<string, unknown>;
+  /** Derived from the evaluated module actually exporting onSettings(). */
+  hasSettings: boolean;
   getStreams: (
     tmdbId: number,
     mediaType: "movie" | "tv",

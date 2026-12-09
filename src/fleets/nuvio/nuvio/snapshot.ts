@@ -168,6 +168,12 @@ export class SnapshotManager {
     const loaded = new Set(
       (snapshot?.scrapers ?? []).map((scraper) => scraper.entry.id.toLowerCase()),
     );
+    const loadedHasSettings = new Map(
+      (snapshot?.scrapers ?? []).map((scraper) => [
+        scraper.entry.id.toLowerCase(),
+        scraper.hasSettings,
+      ]),
+    );
     const entries = snapshot?.entries ?? [];
     const known = new Set(entries.map((entry) => entry.id.toLowerCase()));
     const hard = new Set(this.config.hardDisabledProviders.map((id) => id.toLowerCase()));
@@ -181,6 +187,9 @@ export class SnapshotManager {
         enabled: (entry.enabled || this.isAdopted(entry.id)) && this.isEnabled(entry.id),
         upstreamEnabled: entry.enabled,
         adopted: this.isAdopted(entry.id),
+        // Manifest hasSettings mismatches are common; prefer the derived
+        // flag from the evaluated module when the scraper is loaded.
+        hasSettings: loadedHasSettings.get(key) ?? entry.hasSettings,
         loaded: loaded.has(key),
         locked: hard.has(key),
         missing: false,
@@ -202,6 +211,7 @@ export class SnapshotManager {
         enabled: false,
         upstreamEnabled: false,
         adopted: false,
+        hasSettings: false,
         loaded: false,
         locked: hard.has(key),
         missing: true,
@@ -263,6 +273,7 @@ export class SnapshotManager {
           fetchTimeoutMs: this.config.httpTimeoutMs,
           openWebView: this.openWebView,
           resolveProxyDispatcher: (url) => this.resolveProxyDispatcher(url),
+          logger: this.logger,
         });
         next.push(scraper);
       } catch (error) {
@@ -754,6 +765,7 @@ export class SnapshotManager {
             fetchTimeoutMs: this.config.httpTimeoutMs,
             openWebView: this.openWebView,
             resolveProxyDispatcher: (url) => this.resolveProxyDispatcher(url),
+          logger: this.logger,
           });
           return { entry, scraper };
         } catch (error) {

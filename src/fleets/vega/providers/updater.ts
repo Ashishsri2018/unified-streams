@@ -9,6 +9,7 @@ import {
 } from "../../../core/policy.js";
 import { isAdoptedUpstreamDisabled } from "../../../core/providerPolicy.js";
 import { readTarGz } from "../../../core/tarball.js";
+import { applyVegaForkPatches } from "../../../core/updater/forkPatches.js";
 import type {
   HealthProviderStatus,
   HealthReport,
@@ -823,6 +824,20 @@ export class Updater {
       await this.installSnapshotDirectory(staging, finalDir);
       stagingExists = false;
 
+      // Local overlay fixes for known upstream bugs (see core/updater/
+      // forkPatches.ts). Fail-soft: a drifted pattern skips that patch with a
+      // warning instead of failing the install.
+      try {
+        const patchSummary = await applyVegaForkPatches(finalDir, {
+          warn: (message) => this.logger.warn("provider_fork_patch_skipped", { message }),
+        });
+        if (patchSummary.applied > 0) {
+          this.logger.info("provider_fork_patches_applied", { ...patchSummary });
+        }
+      } catch (error) {
+        this.logger.warn("provider_fork_patches_failed", { error: errorMessage(error) });
+      }
+
       unloadProviderModules(finalDir);
       const selection = {
         enabled: this.config.enabledProviders,
@@ -1225,6 +1240,16 @@ export class Updater {
       const entries = parseManifest(manifestBytes);
       const urls = parseUrls(urlsBytes);
       if (entries.length === 0) return null;
+
+      // Covers the seeded baseline and restarts of an installed snapshot;
+      // already-patched files are detected and skipped silently. Fail-soft.
+      try {
+        await applyVegaForkPatches(dir, {
+          warn: (message) => this.logger.warn("provider_fork_patch_skipped", { message }),
+        });
+      } catch (error) {
+        this.logger.warn("provider_fork_patches_failed", { error: errorMessage(error) });
+      }
 
       const bundles = new Map<string, ProviderBundle>();
       const enabledEntries = entries.filter((entry) => this.isActive(entry));

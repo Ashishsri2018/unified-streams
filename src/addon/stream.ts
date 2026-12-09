@@ -269,6 +269,9 @@ export async function handleStreamRoute(
                 now: ctx.manifestProxy.now,
               }
             : undefined,
+          parsedId.season !== undefined && parsedId.episode !== undefined
+            ? { season: parsedId.season, episode: parsedId.episode }
+            : undefined,
         );
         const gramCinemaRefresh = ctx.gramCinemaRefresh;
         const survivingStreams =

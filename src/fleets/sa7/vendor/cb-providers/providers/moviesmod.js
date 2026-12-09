@@ -57,7 +57,12 @@ var __async = (__this, __arguments, generator) => {
     step((generator = generator.apply(__this, __arguments)).next());
   });
 };
-var import_cheerio_without_node_native2 = __toESM(require("cheerio-without-node-native"));
+var _cheerioRaw = require("cheerio-without-node-native");
+var _cheerio = _cheerioRaw && _cheerioRaw.default && (typeof _cheerioRaw.default.load === "function" || typeof _cheerioRaw.default === "function") ? _cheerioRaw.default : _cheerioRaw;
+var loadHtml = function(h) {
+  return _cheerio && _cheerio.load ? _cheerio.load(h) : _cheerio ? _cheerio(h) : null;
+};
+var import_cheerio_without_node_native2 = { default: { load: loadHtml }, load: loadHtml };
 var DOMAINS_URL = "https://cdn.jsdelivr.net/gh/phisher98/TVVVV@main/domains.json";
 var FALLBACK_DOMAIN = "https://moviesmod.meme";
 var TMDB_API_KEY = "1865f43a0549ca50d341dd9ab8b29f49";
@@ -245,7 +250,7 @@ function formatCholeCard(opt) {
     size: size || ""
   };
 }
-var import_cheerio_without_node_native = __toESM(require("cheerio-without-node-native"));
+var import_cheerio_without_node_native = { default: { load: loadHtml }, load: loadHtml };
 var cachedDomain = "https://moviesmod.meme";
 var cachedDomainTs = 0;
 function bypassThenaukriadda(step1Action, sid) {
@@ -289,7 +294,8 @@ function bypassThenaukriadda(step1Action, sid) {
       } else if (cookieName) {
         goUrl = `https://en.thenaukriadda.in/?lp_go=${cookieName}`;
       }
-      if (!goUrl || !cookieName) return null;
+      if (!goUrl || !cookieName)
+        return null;
       const r3 = yield fetch(goUrl, {
         headers: __spreadProps(__spreadValues({}, HEADERS), {
           "Cookie": `${cookieName}=${cookieVal}`,
@@ -310,11 +316,12 @@ function bypassThenaukriadda(step1Action, sid) {
 function getMainUrl() {
   return __async(this, null, function* () {
     const now = Date.now();
-    if (now - cachedDomainTs < 4 * 60 * 60 * 1000 && cachedDomain) {
+    if (now - cachedDomainTs < 4 * 60 * 60 * 1e3 && cachedDomain) {
       return cachedDomain;
     }
     try {
-      const res = yield fetch(DOMAINS_URL, { signal: AbortSignal.timeout(3000),
+      const res = yield fetch(DOMAINS_URL, {
+        signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(3e3) : void 0,
         headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }
       });
       if (res.ok) {
@@ -325,7 +332,8 @@ function getMainUrl() {
           return cachedDomain;
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    }
     return cachedDomain || FALLBACK_DOMAIN;
   });
 }
@@ -469,13 +477,22 @@ function extractVideoSeed(finallink) {
 function instantLink(url) {
   return __async(this, null, function* () {
     try {
-      if (url.includes("cdn.video-gen.xyz")) {
+      if (url.includes("video-gen.xyz")) {
         const res = yield fetch(url, { headers: HEADERS, redirect: "follow" });
         if (res.url && res.url.includes("url=")) {
-          const redirected = res.url.split("url=")[1];
-          if (redirected && !redirected.includes("?url="))
-            return redirected;
-          return yield extractVideoSeed(redirected);
+          try {
+            const u = new URL(res.url);
+            const target = u.searchParams.get("url");
+            if (target && !target.includes("?url="))
+              return target;
+            if (target)
+              return yield extractVideoSeed(target);
+          } catch (_) {
+            const redirected = decodeURIComponent(res.url.split("url=")[1].split("&")[0]);
+            if (redirected && !redirected.includes("?url="))
+              return redirected;
+            return yield extractVideoSeed(redirected);
+          }
         }
       }
       if (url.includes("?url=")) {
@@ -630,13 +647,13 @@ function getStreams(tmdbId, mediaType, seasonNum = 1, episodeNum = 1) {
       const query = details.title || details.imdbId;
       const searchUrl = mediaType === "movie" ? `${mainUrl.replace(/\/$/, "")}/search/${encodeURIComponent(query)}` : `${mainUrl.replace(/\/$/, "")}/search/${encodeURIComponent(query)} ${seasonNum}`;
       console.log(`[MoviesMod] Searching at: ${searchUrl}`);
-      const searchRes = yield fetch(searchUrl, { headers: __spreadProps(__spreadValues({}, HEADERS), { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }), cfKiller: true, signal: AbortSignal.timeout(3500) });
+      const searchRes = yield fetch(searchUrl, { headers: __spreadProps(__spreadValues({}, HEADERS), { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }), cfKiller: true, signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(3500) : void 0 });
       const searchHtml = yield searchRes.text();
       const $search = import_cheerio_without_node_native2.default.load(searchHtml);
       let targetUrl = $search("article a").first().attr("href") || $search("#content_box article a").first().attr("href");
       if (!targetUrl && details.imdbId && details.imdbId !== query) {
         const fallbackQuery = mediaType === "movie" ? `${mainUrl.replace(/\/$/, "")}/search/${encodeURIComponent(details.imdbId)}` : `${mainUrl.replace(/\/$/, "")}/search/${encodeURIComponent(details.imdbId)} ${seasonNum}`;
-        const fallbackRes = yield fetch(fallbackQuery, { headers: __spreadProps(__spreadValues({}, HEADERS), { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }), cfKiller: true, signal: AbortSignal.timeout(3500) });
+        const fallbackRes = yield fetch(fallbackQuery, { headers: __spreadProps(__spreadValues({}, HEADERS), { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }), cfKiller: true, signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(3500) : void 0 });
         const fallbackHtml = yield fallbackRes.text();
         const $fallback = import_cheerio_without_node_native2.default.load(fallbackHtml);
         targetUrl = $fallback("article a").first().attr("href") || $fallback("#content_box article a").first().attr("href");
@@ -659,7 +676,8 @@ function getStreams(tmdbId, mediaType, seasonNum = 1, episodeNum = 1) {
         return qualityRegex.test(text) && !text.includes("MoviesMod");
       });
       for (const entry of entries.get().slice(0, 2)) {
-        if (allStreams.length >= 2) break;
+        if (allStreams.length >= 2)
+          break;
         const quality = getIndexQuality($(entry).text());
         let linkEl = $(entry).next().find(`a:contains('${aTag}')`).first();
         if (!linkEl.length) {
@@ -674,7 +692,35 @@ function getStreams(tmdbId, mediaType, seasonNum = 1, episodeNum = 1) {
           allStreams.push(...streams);
         }
       }
-      return allStreams;
+      const validStreams = [];
+      for (const s of allStreams) {
+        if (!s || !s.url)
+          continue;
+        if (s.url.startsWith("http%3A") || s.url.startsWith("https%3A")) {
+          try {
+            s.url = decodeURIComponent(s.url);
+          } catch (_) {
+          }
+        }
+        if (/\.(?:zip|rar|7z|tar|gz)(?:$|\?)/i.test(s.url))
+          continue;
+        if (s.url.includes("workers.dev") || s.url.includes("driveseed.org/zfile") || s.url.includes("driveseed.org/file") || s.url.includes("driveseed.org/wfile") || s.url.includes("googleusercontent.com")) {
+          try {
+            const probe = yield fetch(s.url, {
+              headers: { "User-Agent": "Mozilla/5.0", "Range": "bytes=0-100" },
+              signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(2500) : void 0
+            });
+            const ct = (probe.headers.get("content-type") || "").toLowerCase();
+            if (probe.status >= 400 || ct.includes("text/html") || ct.includes("application/json") || ct.includes("application/zip") || !probe.ok && probe.status !== 206) {
+              continue;
+            }
+          } catch (_) {
+            continue;
+          }
+        }
+        validStreams.push(s);
+      }
+      return validStreams;
     } catch (e) {
       console.error("[MoviesMod] Error:", e.message);
       return [];
@@ -704,11 +750,13 @@ function processModLink(url, referer, quality, mediaType, episodeNum, details, s
           const u = new URL(source);
           naukriSid = u.searchParams.get("sid") || "";
           naukriAction = `${u.protocol}//${u.host}${u.pathname}`;
-        } catch (_) {}
+        } catch (_) {
+        }
       }
       if (naukriSid) {
         const bypassed = yield bypassThenaukriadda(naukriAction, naukriSid);
-        if (bypassed) finalLink = bypassed;
+        if (bypassed)
+          finalLink = bypassed;
       }
       if (!finalLink && !source)
         return [];
@@ -721,6 +769,13 @@ function processModLink(url, referer, quality, mediaType, episodeNum, details, s
       if (finalLink && finalLink.includes("driveseed")) {
         const streams = yield extractDriveseedPage(finalLink);
         results.push(...streams.map((s) => {
+          let finalUrl = s.url;
+          if (finalUrl && (finalUrl.startsWith("http%3A") || finalUrl.startsWith("https%3A"))) {
+            try {
+              finalUrl = decodeURIComponent(finalUrl);
+            } catch (_) {
+            }
+          }
           const card = formatCholeCard({
             provider: "MoviesMod",
             title,
@@ -731,10 +786,10 @@ function processModLink(url, referer, quality, mediaType, episodeNum, details, s
             server: s.name || "Driveseed",
             quality: s.quality || quality,
             size: s.size || "",
-            url: s.url
+            url: finalUrl
           });
           return __spreadProps(__spreadValues({}, card), {
-            url: s.url,
+            url: finalUrl,
             provider: "moviesmod"
           });
         }));

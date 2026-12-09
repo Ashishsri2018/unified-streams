@@ -1,0 +1,233 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { promises as fs, readdirSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import {
+  applySa7ForkPatches,
+  applyVegaForkPatches,
+  patchNuvioProviderCode,
+} from '../../src/core/updater/forkPatches.js';
+import { deriveFleetEnv, loadAppEnv } from '../../src/core/env.js';
+import { parseVegaSettings } from '../../src/core/fleetSettings.js';
+
+let tmpDir = '';
+
+function makeLogger() {
+  const warnings: string[] = [];
+  return {
+    warnings,
+    logger: {
+      warn: (message: string) => {
+        warnings.push(message);
+      },
+    },
+  };
+}
+
+async function writeFixture(relativePath: string, content: string): Promise<string> {
+  const filePath = path.join(tmpDir, relativePath);
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, content, 'utf-8');
+  return filePath;
+}
+
+function baselineDir(): string {
+  const root = path.resolve('src/fleets/vega/providers-baseline/Zenda-Cross');
+  const [sha] = readdirSync(root);
+  return path.join(root, sha);
+}
+
+function vendorProvider(id: string): string {
+  return path.resolve(`src/fleets/sa7/vendor/cb-providers/providers/${id}.js`);
+}
+
+beforeEach(async () => {
+  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fork-patches-'));
+});
+
+afterEach(async () => {
+  await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('fork patch applier (fail-soft)', () => {
+  it('applies the atomic gdflix steps together and is idempotent', async () => {
+    const fixture = [
+      'function*(){try{let wafCookies;try{yield axios.get(link)}catch(e){}',
+      'const streamLinks2=[],res=yield axios(link);return streamLinks2}catch(error){return streamLinks}}',
+    ].join('\n');
+    const file = await writeFixture('drive/stream.js', fixture);
+    const { warnings, logger } = makeLogger();
+
+    const first = await applyVegaForkPatches(tmpDir, logger);
+    const patched = await fs.readFile(file, 'utf-8');
+    expect(patched).toContain('let streamLinks2=[];try{let wafCookies;');
+    expect(patched).toContain('streamLinks2=[];const res=yield axios(link)');
+    expect(patched).toContain('catch(error){return streamLinks2}');
+    expect(first.applied).toBeGreaterThan(0);
+
+    warnings.length = 0;
+    const second = await applyVegaForkPatches(tmpDir, logger);
+    expect(second.applied).toBe(0);
+    expect(second.alreadyApplied).toBeGreaterThan(0);
+    expect(warnings.some((w) => w.includes('vega-drive-gdflix-catch'))).toBe(false);
+  });
+
+  it('skips the whole rule without touching the file when one step drifts', async () => {
+    // Step B changed upstream: A and C must NOT be applied on their own
+    // (C alone would reference an out-of-scope variable again).
+    const fixture = [
+      'try{let wafCookies;try{yield axios.get(link)}catch(e){}',
+      'const links=[],res=yield axios(link);return links}catch(error){return streamLinks}',
+    ].join('\n');
+    const file = await writeFixture('drive/stream.js', fixture);
+    const { warnings, logger } = makeLogger();
+
+    const summary = await applyVegaForkPatches(tmpDir, logger);
+
+    expect(await fs.readFile(file, 'utf-8')).toBe(fixture);
+    expect(summary.applied).toBe(0);
+    expect(warnings.some((w) => w.includes('upstream pattern changed'))).toBe(true);
+  });
+
+  it('never throws on a completely missing snapshot tree', async () => {
+    const { logger } = makeLogger();
+    await expect(applyVegaForkPatches(tmpDir, logger)).resolves.toBeDefined();
+    await expect(applySa7ForkPatches(tmpDir, logger)).resolves.toBeDefined();
+  });
+
+  it('patches real Vega baseline bundles and keeps them syntactically valid', async () => {
+    const baseline = baselineDir();
+    for (const rel of [
+      'drive/stream.js',
+      'luxMovies/stream.js',
+      'castle/stream.js',
+      '4khdhub/stream.js',
+      'aniDream/stream.js',
+    ]) {
+      await writeFixture(rel, await fs.readFile(path.join(baseline, rel), 'utf-8'));
+    }
+    await writeFixture('animesalt/settings.js', '// settings\n');
+    await writeFixture(
+      'manifest.json',
+      JSON.stringify([
+        { value: 'animesalt', version: '1.2', hasSettings: true },
+        { value: 'drive', version: '2.30', hasSettings: true },
+      ]),
+    );
+    const { logger } = makeLogger();
+
+    await applyVegaForkPatches(tmpDir, logger);
+
+    const drive = await fs.readFile(path.join(tmpDir, 'drive/stream.js'), 'utf-8');
+    expect(drive).toContain('catch(error){return streamLinks2}');
+    expect(drive).not.toContain('catch(error){return streamLinks}');
+    expect(() => new vm.Script(drive)).not.toThrow();
+
+    const lux = await fs.readFile(path.join(tmpDir, 'luxMovies/stream.js'), 'utf-8');
+    expect(lux).toContain(')||[])[1]||link;try{const filepressLink');
+    expect(() => new vm.Script(lux)).not.toThrow();
+
+    const castle = await fs.readFile(path.join(tmpDir, 'castle/stream.js'), 'utf-8');
+    expect(castle).not.toContain('||episodes[0]');
+    expect(() => new vm.Script(castle)).not.toThrow();
+
+    const hd = await fs.readFile(path.join(tmpDir, '4khdhub/stream.js'), 'utf-8');
+    expect(hd).toContain('for(let attempts=0;attempts<10&&vcloudLink.includes("Invalid Request");attempts++){');
+    expect(() => new vm.Script(hd)).not.toThrow();
+
+    const dream = await fs.readFile(path.join(tmpDir, 'aniDream/stream.js'), 'utf-8');
+    expect(dream).toContain('buffer=buffer.slice(-8192);');
+    expect(() => new vm.Script(dream)).not.toThrow();
+
+    await expect(fs.access(path.join(tmpDir, 'animesalt/settings.js'))).rejects.toThrow();
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(tmpDir, 'manifest.json'), 'utf-8'),
+    ) as Array<Record<string, unknown>>;
+    expect(manifest.find((e) => e.value === 'animesalt')?.hasSettings).toBe(false);
+    expect(manifest.find((e) => e.value === 'drive')?.hasSettings).toBe(true);
+  });
+
+  it('patches real SA7 vendor files and keeps them syntactically valid', async () => {
+    for (const id of ['moviesdrive', 'moviesmod', 'hdhub4u', 'multimovies', 'kurage', 'castle', 'anizen']) {
+      await writeFixture(`providers/${id}.js`, await fs.readFile(vendorProvider(id), 'utf-8'));
+    }
+    const { logger } = makeLogger();
+
+    const summary = await applySa7ForkPatches(tmpDir, logger);
+    expect(summary.applied).toBe(8);
+
+    const moviesdrive = await fs.readFile(path.join(tmpDir, 'providers/moviesdrive.js'), 'utf-8');
+    expect(moviesdrive).toContain('Season\\s*0*${seasonNum}(?!\\d)');
+
+    const moviesmod = await fs.readFile(path.join(tmpDir, 'providers/moviesmod.js'), 'utf-8');
+    expect(moviesmod).toContain('(S${String(seasonNum).padStart(2, "0")}|Season ${seasonNum})');
+
+    const hdhub4u = await fs.readFile(path.join(tmpDir, 'providers/hdhub4u.js'), 'utf-8');
+    expect(hdhub4u).toContain('} else {\n            domainCacheTimestamp = now;');
+
+    const multimovies = await fs.readFile(path.join(tmpDir, 'providers/multimovies.js'), 'utf-8');
+    expect(multimovies).toContain('const titleOk');
+    expect(multimovies).toContain('if (!titleOk || !yearOk) continue;');
+
+    const kurage = await fs.readFile(path.join(tmpDir, 'providers/kurage.js'), 'utf-8');
+    expect(kurage).toContain('if (!server || typeof server.url !== "string" || !server.url) return;');
+
+    const castle = await fs.readFile(path.join(tmpDir, 'providers/castle.js'), 'utf-8');
+    expect(castle).toContain('episodes[0] && episodes[0].id != null ? episodes[0].id.toString() : null');
+
+    const hdhub4uSa7 = await fs.readFile(path.join(tmpDir, 'providers/hdhub4u.js'), 'utf-8');
+    expect(hdhub4uSa7).toContain('function getRedirectLinks(url, depth = 0)');
+    expect(hdhub4uSa7).toContain('return depth >= 5 ? null : yield getRedirectLinks(newUrl, depth + 1);');
+
+    const anizen = await fs.readFile(path.join(tmpDir, 'providers/anizen.js'), 'utf-8');
+    expect(anizen).not.toContain('ul.ep-range a, a[data-ids]');
+    expect(anizen).toContain("__none__");
+
+    for (const id of ['moviesdrive', 'moviesmod', 'hdhub4u', 'multimovies', 'kurage', 'castle', 'anizen']) {
+      const code = await fs.readFile(path.join(tmpDir, `providers/${id}.js`), 'utf-8');
+      expect(() => new vm.Script(code), id).not.toThrow();
+    }
+  });
+
+  it('patches real Nuvio snapshot files in memory and keeps them syntactically valid', async () => {
+    const wrap = (code: string) =>
+      `(function(module,exports,require,fetch,TMDB_API_KEY,SCRAPER_SETTINGS,openWebView,__filename,__dirname){${code}\n})`;
+    for (const id of ['zyrvael', 'pynvix', 'quinox']) {
+      const code = await fs.readFile(
+        path.resolve(`src/fleets/nuvio/snapshot/providers/${id}.js`),
+        'utf-8',
+      );
+      const patched = patchNuvioProviderCode(code, id);
+      expect(patched.applied, id).toHaveLength(1);
+      expect(patched.skipped, id).toHaveLength(0);
+      expect(() => new vm.Script(wrap(patched.code)), id).not.toThrow();
+    }
+
+    const zyrvael = await fs.readFile(
+      path.resolve('src/fleets/nuvio/snapshot/providers/zyrvael.js'),
+      'utf-8',
+    );
+    const patchedZyrvael = patchNuvioProviderCode(zyrvael, 'zyrvael');
+    expect(patchedZyrvael.code).toContain('SCRAPER_SETTINGS.enable720p');
+    expect(patchedZyrvael.code).not.toContain('quality: "1080p",');
+
+    const drifted = zyrvael.replace('quality: "1080p",', 'quality: otherQuality,');
+    const driftResult = patchNuvioProviderCode(drifted, 'zyrvael');
+    expect(driftResult.code).toBe(drifted);
+    expect(driftResult.skipped).toHaveLength(1);
+  });
+
+  it('seeds unseeded Vega kv keys from defaults.env', () => {
+    const appEnv = loadAppEnv({});
+    const vegaEnv = deriveFleetEnv(appEnv, 'vega', 7003);
+    const raw = vegaEnv.PROVIDER_SETTINGS_JSON;
+    expect(raw).toBeDefined();
+    const settings = parseVegaSettings(raw);
+    expect(settings.kv).toMatchObject({
+      everything_skipTimings: true,
+      vega_skipTimings: true,
+      vega_quickDownload: true,
+    });
+  });
+});

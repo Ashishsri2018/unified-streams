@@ -5,6 +5,7 @@ import type { ProxyAgent } from "undici";
 import type { LoadedScraper, LoggerLike, NuvioScraperEntry } from "../types.js";
 import { openWebView as defaultOpenWebView, type WebViewOpener } from "../../../core/browser.js";
 import type { NetworkTracker } from "../../../core/networkClassifier.js";
+import { patchNuvioProviderCode } from "../../../core/updater/forkPatches.js";
 import { withTimeout } from "../util/concurrency.js";
 import { nativeFetch } from "../util/nativeFetch.js";
 import { gramCinemaLazyFetch } from "./gramCinemaLazy.js";
@@ -12,8 +13,15 @@ import { normalizeVixsrcStream, stripVixsrcH } from "./kethraxFetch.js";
 
 const ON_SETTINGS_TIMEOUT_MS = 3000;
 
-const cryptoGlobal = globalThis as typeof globalThis & { CryptoJS?: typeof CryptoJS };
+const cryptoGlobal = globalThis as typeof globalThis & {
+  CryptoJS?: typeof CryptoJS;
+  cheerio?: typeof cheerio;
+};
 cryptoGlobal.CryptoJS ??= CryptoJS;
+// Some snapshot scrapers (lyrin, qyrvaen) call a bare global `cheerio.load()`
+// without ever requiring the module; expose the app copy like CryptoJS above
+// so those providers stop throwing ReferenceError on every call.
+cryptoGlobal.cheerio ??= cheerio;
 
 export interface ScraperNetworkContext {
   tracker: NetworkTracker;
@@ -33,6 +41,7 @@ export interface LoadScraperOptions {
   fetchImpl?: typeof fetch;
   openWebView?: WebViewOpener;
   resolveProxyDispatcher?: (url: string) => ProxyAgent | undefined;
+  logger?: LoggerLike;
 }
 
 export type ProviderFetchInterceptor = (
@@ -384,8 +393,15 @@ async function collectDefaults(onSettings: unknown): Promise<Record<string, unkn
 
 export async function loadScraper(options: LoadScraperOptions): Promise<LoadedScraper> {
   const settings: Record<string, unknown> = { ...options.envSettings };
+  // Fail-soft overlay fixes for known upstream bugs, applied to the code
+  // string in memory (files on disk are never modified). A drifted pattern
+  // warns and keeps the original code.
+  const patched = patchNuvioProviderCode(options.code, options.entry.id);
+  for (const ruleId of patched.skipped) {
+    options.logger?.warn("nuvio_fork_patch_skipped", { provider: options.entry.id, rule: ruleId });
+  }
   const base = {
-    code: options.code,
+    code: patched.code,
     tmdbApiKey: options.tmdbApiKey,
     fetchTimeoutMs: options.fetchTimeoutMs,
     filename: options.entry.filename,
@@ -415,6 +431,7 @@ export async function loadScraper(options: LoadScraperOptions): Promise<LoadedSc
   return {
     entry: options.entry,
     settings,
+    hasSettings: typeof evaluated.onSettings === "function",
     getStreams: async (tmdbId, mediaType, season, episode) => {
       const result = await getStreams(tmdbId, mediaType, season, episode);
       if (!Array.isArray(result)) return [];

@@ -16,7 +16,8 @@
     "bdix-df",
     "bdix-fh",
     "jyniq",
-    "mxplayer"
+    "mxplayer",
+    "maelith"
   ],
   "adoptUpstreamDisabled": [],
   "duplicates": {
@@ -175,7 +176,6 @@
           "ilvyrel",
           "jhaeros",
           "kryxalia",
-          "maelith",
           "nyxora",
           "onyxia",
           "ozeris",

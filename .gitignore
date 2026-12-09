@@ -15,7 +15,6 @@ config/provider-audit.csv
 bugs.md
 memory-improvement.md
 improvements.md
-provider-bugs.md
 cloudflare/proxy-worker/
 ui-redesign-plan.md
 optimization-notes.md

@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { readTarGz } from '../tarball.js';
+import { applySa7ForkPatches } from './forkPatches.js';
 import { DEFAULT_SOURCE_REPOS } from './sources.js';
 
 const UPSTREAM_REPO = DEFAULT_SOURCE_REPOS.sa7;
@@ -36,6 +37,9 @@ export interface Sa7UpdateOptions {
   timeoutMs?: number;
   archiveTimeoutMs?: number;
   archiveEnabled?: boolean;
+  /** Rebuild the snapshot even when UPSTREAM_COMMIT already matches `sha`
+   * (used to apply fork patches to installs made before they existed). */
+  force?: boolean;
 }
 
 export interface Sa7UpdateResult {
@@ -281,7 +285,7 @@ export async function updateSa7Providers(options: Sa7UpdateOptions): Promise<Sa7
   const root = path.join(fleetDir, 'cb-providers');
 
   const currentCount = await readCurrentProviderCount(root, options.sha);
-  if (currentCount !== null) {
+  if (currentCount !== null && !options.force) {
     return { changed: false, sha: options.sha, providerCount: currentCount, root };
   }
 
@@ -328,6 +332,24 @@ export async function updateSa7Providers(options: Sa7UpdateOptions): Promise<Sa7
 
     for (const [filename, text] of source.providers) {
       await fs.writeFile(path.join(staging, filename), text, 'utf-8');
+    }
+
+    // Local overlay fixes for known upstream bugs (see forkPatches.ts).
+    // Fail-soft: a drifted pattern skips that patch instead of failing the
+    // install; the unpatched upstream copy is used as-is.
+    try {
+      const patchSummary = await applySa7ForkPatches(staging, {
+        warn: (message) => console.warn(message),
+      });
+      if (patchSummary.applied > 0) {
+        console.log(
+          `[sa7-updater] fork patches applied: ${patchSummary.applied} (already: ${patchSummary.alreadyApplied}, skipped: ${patchSummary.skipped})`,
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `[sa7-updater] fork patches failed (${error instanceof Error ? error.message : String(error)}); continuing unpatched`,
+      );
     }
 
     let movedOld = false;

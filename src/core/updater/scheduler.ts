@@ -6,6 +6,7 @@ import {
   fetchCodebergDefaultBranch,
 } from './fetchers.js';
 import { updateSa7Providers } from './sa7.js';
+import { FORK_PATCH_EPOCH } from './forkPatches.js';
 import {
   BRANCH_FALLBACK_TTL_MS,
   BRANCH_RESOLUTION_TTL_MS,
@@ -211,7 +212,12 @@ export class UpdaterScheduler {
         return 'failed';
       }
 
-      if (current.sha && current.sha === remoteHead.sha) {
+      // SA7 fork patches apply at install time, so an unchanged upstream SHA
+      // must not skip the install when the recorded patch epoch is stale
+      // (e.g. first boot after the patch epoch was introduced).
+      const patchEpochStale = fleet === 'sa7' && current.forkPatchEpoch !== FORK_PATCH_EPOCH;
+
+      if (current.sha && current.sha === remoteHead.sha && !patchEpochStale) {
         this.stateStores[fleet].update({
           lastCheck: Date.now(),
           etag: remoteHead.etag ?? current.etag,
@@ -221,7 +227,7 @@ export class UpdaterScheduler {
         return 'ok';
       }
 
-      await this.installUpdate(fleet, remoteHead.sha);
+      await this.installUpdate(fleet, remoteHead.sha, patchEpochStale);
 
       this.stateStores[fleet].update({
         sha: remoteHead.sha,
@@ -230,6 +236,7 @@ export class UpdaterScheduler {
         lastCheck: Date.now(),
         lastSuccess: Date.now(),
         lastError: null,
+        ...(fleet === 'sa7' ? { forkPatchEpoch: FORK_PATCH_EPOCH } : {}),
       });
 
       logger.info('updater.installed', { fleet, sha: remoteHead.sha });
@@ -299,6 +306,7 @@ export class UpdaterScheduler {
   private async installUpdate(
     fleet: 'sa7' | 'nuvio' | 'vega',
     sha: string,
+    forcePatchReinstall = false,
   ): Promise<void> {
     if (fleet === 'sa7') {
       const result = await updateSa7Providers({
@@ -306,6 +314,7 @@ export class UpdaterScheduler {
         sha,
         source: this.options.sa7Source,
         githubToken: this.options.githubToken,
+        force: forcePatchReinstall,
       });
       logger.info('updater.download.completed', {
         fleet,

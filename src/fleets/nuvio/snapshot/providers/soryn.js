@@ -1,291 +1,278 @@
-"use strict";
+function getStreams(tmdbId, mediaType, season, episode) {
+    var BASE_URL = "https://tv.imgcdn.kim/newtv/";
+    var TMDB_API = "https://api.themoviedb.org/3";
+    var TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
+    var IS_TV = typeof setTimeout === "undefined" && typeof TextEncoder === "undefined" && typeof crypto === "undefined";
+    var A_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0 /OS.GatuNewTV v1.0";
+    var S_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0";
+    var REFERER = "https://net52.cc";
+    var PLTFRMS = [
+        { ott: "nf", label: "Netflix" },
+        { ott: "pv", label: "Prime Video" },
+        { ott: "hs", label: "Disney+ Hotstar" }
+    ];
 
-const PROVIDER = "Netmirror";
-const BASE_URL = "https://net27.cc";
-const TMDB_API = "https://api.themoviedb.org/3";
-const TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
-const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36";
-const PLATFORM_MAP = {
-    netflix: { ott: "nf" },
-    primevideo: { ott: "pv" },
-    hotstar: { ott: "hs" },
-    disney: { ott: "hs" },
-};
-const NEW_TV_BASE_HEADERS = {
-    "Cache-Control": "no-cache, no-store, must-revalidate",
-    "Pragma": "no-cache",
-    "Expires": "0",
-    "X-Requested-With": "NetmirrorNewTV v1.0",
-    "User-Agent": `Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0 /OS.GatuNewTV v1.0`,
-    "Accept": "application/json, text/plain, */*",
-};
-const PLAYBACK_HEADERS = {
-    "Referer": "https://videodownloader.site/",
-    "User-Agent": USER_AGENT,
-};
-const NET27_HEADERS = {
-    "Accept": "application/json, text/plain, */*",
-    "Referer": `${BASE_URL}/`,
-    "User-Agent": USER_AGENT,
-};
-const NEW_TV_DOMAINS = [
-    "aHR0cHM6Ly9tb2JpbGVkZXRlY3RzLmNvbQ==",
-    "aHR0cHM6Ly9tb2JpbGVkZXR0LmFwcA==",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LmFydA==",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LmNj",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LmNsaWNr",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0Lmluaw==",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LmxpdmU=",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LnBybw==",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LnNob3A=",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LnNpdGU=",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LnNwYWNl",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LnN0b3Jl",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0LnZpcA==",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0Lndpa2k=",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0Lnh5eg==",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0cy5hcnQ=",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0cy5jYw==",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0cy5pbmZv",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0cy5pbks=",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0cy5saXZl",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0cy5wcm8=",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0cy5zdG9yZQ==",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0cy50b3A=",
-    "aHR0cHM6Ly9tb2JpZGV0ZWN0cy54eXo=",
-];
+    mediaType = String(mediaType || "").toLowerCase().trim();
+    if (mediaType === "series" || mediaType === "show" || mediaType === "other") mediaType = "tv";
 
-let resolvedApiUrl = "";
+    function runAll(list, fn) {
+        if (!IS_TV) {
+            return Promise.all(list.map(function (item) {
+                return Promise.resolve().then(function () { return fn(item); }).then(null, function () { return null; });
+            }));
+        }
+        var results = [];
+        return list.reduce(function (chain, item) {
+            return chain
+                .then(function () { return fn(item); })
+                .then(function (r) { results.push(r); }, function () { results.push(null); });
+        }, Promise.resolve()).then(function () { return results; });
+    }
 
-function meetsQualityFilter(quality) {
-    if (quality === "Auto") return true;
-    const num = parseInt(quality, 10);
-    return !isNaN(num) && num >= 720;
-}
+    function toQueryString(params) {
+        return Object.keys(params).map(function (key) {
+            return encodeURIComponent(key) + "=" + encodeURIComponent(params[key]);
+        }).join("&");
+    }
 
-function buildNewTvHeaders(ott) {
-    return { ...NEW_TV_BASE_HEADERS, Ott: ott };
-}
-
-function buildNewTvPlayerHeaders(ott) {
-    return { ...NEW_TV_BASE_HEADERS, Ott: ott, Usertoken: "" };
-}
-
-async function resolveApiUrl() {
-    if (resolvedApiUrl) return resolvedApiUrl;
-    for (const encoded of NEW_TV_DOMAINS) {
-        const base = atob(encoded).replace(/\/$/, "");
-        try {
-            const res = await fetch(`${base}/checknewtv.php`, {
-                headers: { ...NEW_TV_BASE_HEADERS, "User-Agent": USER_AGENT },
+    function request(route, ott, params, extraHeaders) {
+        var headers = {
+            "x-requested-with": "NetmirrorNewTV v1.0",
+            "User-Agent": A_UA,
+            "Accept": "application/json"
+        };
+        if (ott) headers.ott = ott;
+        if (extraHeaders) {
+            Object.keys(extraHeaders).forEach(function (key) {
+                headers[key] = extraHeaders[key];
             });
-            const data = await res.json();
-            if (data && data.token_hash) {
-                resolvedApiUrl = atob(data.token_hash).replace(/\/$/, "");
-                return resolvedApiUrl;
+        }
+        var query = params ? "?" + toQueryString(params) : "";
+        return fetch(BASE_URL + route + query, { headers: headers }).then(function (response) {
+            if (!response.ok) return null;
+            return response.json();
+        }).then(null, function () {
+            return null;
+        });
+    }
+
+    function base64Decode(input) {
+        var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        var data = String(input).replace(/[\t\n\f\r ]/g, "");
+        if (data.length % 4 === 0) data = data.replace(/==?$/, "");
+        if (data.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(data)) throw new Error("Invalid base64");
+        var out = "";
+        var buffer = 0;
+        var bits = 0;
+        for (var i = 0; i < data.length; i++) {
+            buffer = (buffer << 6) | alphabet.indexOf(data.charAt(i));
+            bits += 6;
+            if (bits === 24) {
+                out += String.fromCharCode((buffer >> 16) & 255, (buffer >> 8) & 255, buffer & 255);
+                buffer = 0;
+                bits = 0;
             }
-        } catch (_) { }
+        }
+        if (bits === 12) out += String.fromCharCode((buffer >> 4) & 255);
+        if (bits === 18) out += String.fromCharCode((buffer >> 10) & 255, (buffer >> 2) & 255);
+        return out;
     }
-    return null;
-}
 
-async function fetchJson(url, headers) {
-    try {
-        const res = await fetch(url, { headers });
-        if (!res.ok) return null;
-        return await res.json();
-    } catch (_) {
-        return null;
+    function getUserToken() {
+        return request("otp.php", null, null, { otp: base64Decode("MTExMTEx") }).then(function (data) {
+            if (data && data.status === "ok" && data.usertoken) return String(data.usertoken);
+            return "";
+        });
     }
-}
 
-async function fetchFromNetflixDirect(tmdbId, mediaType, season, episode) {
-    const url = mediaType === "tv"
-        ? `${BASE_URL}/api/embed-tmdb/${tmdbId}?type=tv&s=${season}&e=${episode}`
-        : `${BASE_URL}/api/embed-tmdb/${tmdbId}`;
+    function hasValidStreamToken(link) {
+        var match = /[?&]in=([^&#]*)/.exec(String(link || ""));
+        if (!match || !match[1]) return false;
+        return match[1].toLowerCase().indexOf("unknown") !== 0;
+    }
 
-    const data = await fetchJson(url, NET27_HEADERS);
-    if (!data || data.ok !== true) return [];
+    function normalizeTitle(value) {
+        return String(value || "")
+            .toLowerCase()
+            .replace(/&/g, " and ")
+            .replace(/[^a-z0-9]+/g, " ")
+            .replace(/^\s+|\s+$/g, "");
+    }
 
-    const subtitles = (data.captions || []).map(c => {
-        const subUrl = c.url && c.url.startsWith("/") ? `${BASE_URL}${c.url}` : c.url;
-        return { url: subUrl, language: c.lang || "en", name: c.name || "English", headers: PLAYBACK_HEADERS };
-    });
+    function fetchTmdbInfo(id, type) {
+        var isMovie = type === "movie";
+        return fetch(TMDB_API + "/" + (isMovie ? "movie" : "tv") + "/" + id + "?api_key=" + encodeURIComponent(TMDB_KEY)).then(function (response) {
+            if (!response.ok) return null;
+            return response.json().then(function (data) {
+                var title = isMovie ? data.title : data.name;
+                var originalTitle = isMovie ? data.original_title : data.original_name;
+                var titles = [];
+                if (title) titles.push(title);
+                if (originalTitle && originalTitle !== title) titles.push(originalTitle);
+                return {
+                    titles: titles,
+                    year: parseInt(String(data.release_date || data.first_air_date || "").slice(0, 4), 10) || null
+                };
+            });
+        }).then(null, function () {
+            return null;
+        });
+    }
 
-    const streams = [];
+    function isYearMatch(post, expectedYear) {
+        if (!expectedYear) return true;
+        var postYear = parseInt(String(post.year || ""), 10);
+        if (!postYear) return true;
+        return Math.abs(postYear - expectedYear) <= 1;
+    }
 
-    if (data.streams && data.streams.length > 0) {
-        for (const stream of data.streams) {
-            const quality = `${stream.resolution}p`;
-            if (meetsQualityFilter(quality)) {
-                streams.push({
-                    name: `${PROVIDER} • ${quality}`,
-                    title: `${PROVIDER} • ${quality}`,
-                    url: stream.url,
-                    quality,
-                    headers: PLAYBACK_HEADERS,
-                    subtitles,
+    function scoreTitleMatch(candidateTitle, expectedTitle) {
+        if (candidateTitle === expectedTitle) return 2;
+        if (candidateTitle.indexOf(expectedTitle) === 0 || expectedTitle.indexOf(candidateTitle) === 0) return 1;
+        return 0;
+    }
+
+    function findTitle(ott, info, type) {
+        var expectedType = type === "movie" ? "m" : "t";
+        var seenIds = [];
+        var candidates = [];
+
+        function searchStep(i) {
+            if (i >= info.titles.length) return Promise.resolve();
+            var title = info.titles[i];
+            return request("search.php", ott, { s: title }).then(function (data) {
+                if (!data && i === 0) return;
+                var results = data && Array.isArray(data.searchResult) ? data.searchResult : [];
+                var expectedTitle = normalizeTitle(title);
+                for (var j = 0; j < results.length; j++) {
+                    var result = results[j];
+                    if (!result || !result.id || seenIds.indexOf(result.id) !== -1) continue;
+                    seenIds.push(result.id);
+                    var score = scoreTitleMatch(normalizeTitle(result.t), expectedTitle);
+                    if (score > 0) candidates.push({ id: String(result.id), score: score, index: candidates.length });
+                }
+                if (candidates.some(function (candidate) { return candidate.score === 2; })) return;
+                return searchStep(i + 1);
+            });
+        }
+
+        function postStep(list, i) {
+            if (i >= list.length) return Promise.resolve(null);
+            return request("post.php", ott, { id: list[i].id }).then(function (post) {
+                if (!post && i === 0) return null;
+                if (!post || post.type !== expectedType) return postStep(list, i + 1);
+                if (!isYearMatch(post, info.year)) return postStep(list, i + 1);
+                return { id: String(post.main_id || list[i].id), post: post };
+            });
+        }
+
+        return searchStep(0).then(function () {
+            candidates.sort(function (a, b) {
+                return (b.score - a.score) || (a.index - b.index);
+            });
+            return postStep(candidates.slice(0, 3), 0);
+        });
+    }
+
+    function parseSeasonNumber(label, index) {
+        var match = /(\d+)/.exec(String(label || "").replace(/\(\s*\d+\s*EP\s*\)/i, ""));
+        return match ? parseInt(match[1], 10) : index + 1;
+    }
+
+    function findEpisodeId(ott, post, seasonNumber, episodeNumber) {
+        var seasons = Array.isArray(post.season) ? post.season : [];
+        var targetSeason = null;
+        for (var i = 0; i < seasons.length; i++) {
+            if (parseSeasonNumber(seasons[i].s, i) === Number(seasonNumber)) {
+                targetSeason = seasons[i];
+                break;
+            }
+        }
+        if (!targetSeason || !targetSeason.id) return Promise.resolve(null);
+
+        function pageStep(page) {
+            if (page > 12) return Promise.resolve(null);
+            return request("episodes.php", ott, { id: targetSeason.id, page: String(page) }).then(function (data) {
+                if (!data) return null;
+                var episodes = Array.isArray(data.episodes) ? data.episodes : [];
+                for (var j = 0; j < episodes.length; j++) {
+                    var item = episodes[j];
+                    if (item && item.id && parseInt(String(item.ep), 10) === Number(episodeNumber)) return String(item.id);
+                }
+                if (!(Number(data.nextPageShow) === 1 && Number(data.nextPage) > page)) return null;
+                return pageStep(page + 1);
+            });
+        }
+
+        return pageStep(1);
+    }
+
+    function getCatalogStreams(catalog, info, token, query) {
+        var isMovie = query.mediaType === "movie";
+        return findTitle(catalog.ott, info, query.mediaType).then(function (found) {
+            if (!found) return [];
+            var contentIdPromise = isMovie ? Promise.resolve(found.id) : findEpisodeId(catalog.ott, found.post, query.season, query.episode);
+            return contentIdPromise.then(function (contentId) {
+                if (!contentId) return [];
+                return request("player.php", catalog.ott, { id: contentId }, { usertoken: token }).then(function (player) {
+                    if (!player || player.status === "otp" || !hasValidStreamToken(player.video_link)) return [];
+
+                    var masterUrl = String(player.video_link);
+                    var streamHeaders = {
+                        "Referer": String(player.referer || REFERER),
+                        "User-Agent": S_UA
+                    };
+
+                    var label = "NetMirror \u2022 " + catalog.label;
+                    return [{
+                        name: label,
+                        title: label,
+                        url: masterUrl,
+                        quality: "Auto",
+                        type: "hls",
+                        headers: streamHeaders
+                    }];
                 });
-            }
-        }
-    } else if (data.mp4) {
-        streams.push({
-            name: `${PROVIDER} • Auto`,
-            title: `${PROVIDER} • Auto`,
-            url: data.mp4,
-            quality: "Auto",
-            headers: PLAYBACK_HEADERS,
-            subtitles,
+            });
         });
     }
 
-    return streams;
-}
-
-async function fetchEpisodesPage(seasonId, page, seasonNumber, ott, apiBase) {
-    const episodes = [];
-    let pg = page;
-    while (true) {
-        const data = await fetchJson(`${apiBase}/newtv/episodes.php?id=${seasonId}&page=${pg}`, buildNewTvHeaders(ott));
-        if (!data || !data.episodes) break;
-        for (const ep of data.episodes) {
-            if (!ep) continue;
-            const epNum = ep.ep ? parseInt(ep.ep) : ep.epNum ? parseInt(ep.epNum.replace("E", "")) : null;
-            const sNum = seasonNumber || (ep.sNum ? parseInt(ep.sNum.replace("S", "")) : null);
-            episodes.push({ id: ep.id, s: sNum, ep: epNum });
-        }
-        if (data.nextPageShow !== 1) break;
-        pg++;
-    }
-    return episodes;
-}
-
-async function getAllEpisodes(postData, ott, apiBase) {
-    const episodes = [];
-    const selectedSeasonIdx = postData.season
-        ? postData.season.findIndex(s => s.selected === true)
-        : -1;
-    const selectedSeasonId = selectedSeasonIdx >= 0
-        ? postData.season[selectedSeasonIdx].id
-        : postData.nextPageSeason;
-    const selectedSeasonNumber = selectedSeasonIdx >= 0 ? selectedSeasonIdx + 1 : null;
-
-    if (postData.episodes) {
-        for (const ep of postData.episodes) {
-            if (!ep) continue;
-            const epNum = ep.ep ? parseInt(ep.ep) : ep.epNum ? parseInt(ep.epNum.replace("E", "")) : null;
-            const sNum = selectedSeasonNumber || (ep.sNum ? parseInt(ep.sNum.replace("S", "")) : null);
-            episodes.push({ id: ep.id, s: sNum, ep: epNum });
-        }
+    function buildQuery() {
+        if (!/^\d+$/.test(String(tmdbId))) return null;
+        if (mediaType !== "movie" && mediaType !== "tv") return null;
+        if (mediaType === "tv" && (season == null || episode == null)) return null;
+        return { tmdbId: String(tmdbId), mediaType: mediaType, season: season, episode: episode };
     }
 
-    const extraPageFetches = [];
+    var query = buildQuery();
+    if (!query) return Promise.resolve([]);
 
-    if (postData.nextPageShow === 1 && selectedSeasonId) {
-        extraPageFetches.push(fetchEpisodesPage(selectedSeasonId, 2, selectedSeasonNumber, ott, apiBase));
-    }
+    return runAll(["token", "info"], function (kind) {
+        return kind === "token" ? getUserToken() : fetchTmdbInfo(query.tmdbId, query.mediaType);
+    }).then(function (pair) {
+        var token = pair[0];
+        var info = pair[1];
+        if (!token) return [];
+        if (!info || !info.titles.length) return [];
 
-    if (postData.season) {
-        for (let i = 0; i < postData.season.length; i++) {
-            const s = postData.season[i];
-            if (s.id && s.id !== selectedSeasonId) {
-                extraPageFetches.push(fetchEpisodesPage(s.id, 1, i + 1, ott, apiBase));
+        return runAll(PLTFRMS, function (catalog) {
+            return getCatalogStreams(catalog, info, token, query);
+        }).then(function (results) {
+            var seenUrls = [];
+            var streams = [];
+            for (var i = 0; i < results.length; i++) {
+                var list = results[i] || [];
+                for (var j = 0; j < list.length; j++) {
+                    if (seenUrls.indexOf(list[j].url) !== -1) continue;
+                    seenUrls.push(list[j].url);
+                    streams.push(list[j]);
+                }
             }
-        }
-    }
-
-    const extra = await Promise.all(extraPageFetches);
-    for (const batch of extra) episodes.push(...batch);
-
-    return episodes;
-}
-
-async function fetchFromPlatform(platformKey, title, mediaType, season, episode) {
-    const { ott } = PLATFORM_MAP[platformKey];
-    const apiBase = await resolveApiUrl();
-    if (!apiBase) return [];
-
-    const searchData = await fetchJson(
-        `${apiBase}/newtv/search.php?s=${encodeURIComponent(title)}`,
-        buildNewTvHeaders(ott),
-    );
-    if (!searchData || !searchData.searchResult || searchData.searchResult.length === 0) return [];
-
-    const contentId = searchData.searchResult[0].id;
-
-    const postData = await fetchJson(
-        `${apiBase}/newtv/post.php?id=${contentId}`,
-        { ...buildNewTvPlayerHeaders(ott), Lastep: "" },
-    );
-    if (!postData) return [];
-
-    let targetId;
-    if (mediaType === "tv") {
-        const episodes = await getAllEpisodes(postData, ott, apiBase);
-        const target = episodes.find(ep => ep && ep.s === season && ep.ep === episode);
-        if (!target) return [];
-        targetId = target.id;
-    } else {
-        const isSeries = postData.type === "t" || (postData.episodes && postData.episodes.filter(e => e !== null).length > 0);
-        if (isSeries) return [];
-        targetId = postData.main_id || contentId;
-    }
-
-    const response = await fetchJson(
-        `${apiBase}/newtv/player.php?id=${targetId}`,
-        buildNewTvPlayerHeaders(ott),
-    );
-    if (!response || response.status !== "ok" || !response.video_link) return [];
-
-    const label = platformKey.charAt(0).toUpperCase() + platformKey.slice(1);
-    return [{
-        name: `${PROVIDER} • ${label}`,
-        title: `${PROVIDER} • ${label}`,
-        url: response.video_link,
-        quality: "Auto",
-        headers: { Referer: response.referer || apiBase },
-    }];
-}
-
-async function getStreams(tmdbId, mediaType, season, episode) {
-    try {
-        if (mediaType === "tv" && (season == null || episode == null)) return [];
-
-        const tmdbData = await fetchJson(
-            `${TMDB_API}/${mediaType === "tv" ? "tv" : "movie"}/${tmdbId}?api_key=${TMDB_KEY}`,
-            { "User-Agent": USER_AGENT, "Accept": "application/json" },
-        );
-        if (!tmdbData) return [];
-
-        const title = mediaType === "tv" ? tmdbData.name : tmdbData.title;
-        if (!title) return [];
-
-        const [netflixDirect, ...platformResults] = await Promise.all([
-            fetchFromNetflixDirect(tmdbId, mediaType, season, episode),
-            ...["primevideo", "hotstar", "disney"].map(p =>
-                fetchFromPlatform(p, title, mediaType, season, episode).catch(() => [])
-            ),
-        ]);
-
-        let streams = [...(netflixDirect || [])];
-
-        if (streams.length === 0) {
-            streams = await fetchFromPlatform("netflix", title, mediaType, season, episode).catch(() => []);
-        }
-
-        for (const batch of platformResults) {
-            if (batch && batch.length > 0) streams.push(...batch);
-        }
-
-        const seen = new Set();
-        return streams.filter(s => {
-            if (!s.url || !meetsQualityFilter(s.quality) || seen.has(s.url)) return false;
-            seen.add(s.url);
-            return true;
+            return streams;
         });
-    } catch (_) {
+    }).then(null, function () {
         return [];
-    }
+    });
 }
 
-module.exports = { getStreams };
+module.exports = { getStreams: getStreams };

@@ -253,16 +253,23 @@ function getMainUrl() {
     if (cachedMainUrl)
       return cachedMainUrl;
     try {
-      const response = yield fetch("https://cdn.jsdelivr.net/gh/phisher98/TVVVV@main/domains.json", { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(3000) });
+      const response = yield fetch("https://cdn.jsdelivr.net/gh/phisher98/TVVVV@main/domains.json", { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(3e3) });
       const data = yield response.json();
-      let d = data.moviesdrive || "https://new1.moviesdrive.cyou";
+      let d = data.moviesdrive || "https://new6.moviesdrive.cyou";
       if (d.includes(".beer") || !d.includes("moviesdrive")) {
-        d = "https://new1.moviesdrive.cyou";
+        d = "https://new6.moviesdrive.cyou";
+      }
+      try {
+        const probe = yield fetch(d, { method: "HEAD", headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(2500) });
+        if (!probe.ok && probe.status >= 400)
+          throw new Error("unreachable");
+      } catch (_) {
+        d = "https://new6.moviesdrive.cyou";
       }
       cachedMainUrl = d;
       return cachedMainUrl;
     } catch (e) {
-      return "https://new1.moviesdrive.cyou";
+      return "https://new6.moviesdrive.cyou";
     }
   });
 }
@@ -270,8 +277,8 @@ function hubCloudExtractor(url, referer) {
   return __async(this, null, function* () {
     var _a;
     try {
-      let currentUrl = url.replace(/hubcloud\.(ink|dad|cx|lol|top|rocks|site|buzz)/gi, "hubcloud.ist");
-      const pageResponse = yield fetch(currentUrl, { headers: __spreadProps(__spreadValues({}, HEADERS), { Referer: referer }) });
+      let currentUrl = url.replace(/hubcloud\.(ink|dad|cx|lol|top|rocks|site|buzz|ist)/gi, "hubcloud.mov");
+      const pageResponse = yield fetch(currentUrl, { headers: __spreadProps(__spreadValues({}, HEADERS), { Referer: referer }), signal: AbortSignal.timeout(6e3) });
       let pageData = yield pageResponse.text();
       let finalUrl = currentUrl;
       if (!currentUrl.includes("hubcloud.php")) {
@@ -373,7 +380,7 @@ function getStreams(tmdbId, mediaType, seasonNum = 1, episodeNum = 1) {
       let match = null;
       console.log(`[MoviesDrive] Searching at: ${mainUrl}/search.php?q=${imdbId}`);
       try {
-        const searchRes = yield fetch(`${mainUrl}/search.php?q=${imdbId}`, { headers: HEADERS, signal: AbortSignal.timeout(4000) });
+        const searchRes = yield fetch(`${mainUrl}/search.php?q=${imdbId}`, { headers: HEADERS, signal: AbortSignal.timeout(4e3) });
         if (searchRes.ok) {
           const ct = searchRes.headers.get("content-type") || "";
           if (ct.includes("json")) {
@@ -381,12 +388,13 @@ function getStreams(tmdbId, mediaType, seasonNum = 1, episodeNum = 1) {
             match = (_a2 = searchData == null ? void 0 : searchData.hits) == null ? void 0 : _a2.map((h) => h.document).find((d) => d.imdb_id === imdbId);
           }
         }
-      } catch (_) {}
+      } catch (_) {
+      }
       const mediaTitle = tmdbData.title || tmdbData.name;
       if (!match && mediaTitle) {
         console.log(`[MoviesDrive] IMDb search failed, falling back to title search: ${mediaTitle}`);
         try {
-          const titleRes = yield fetch(`${mainUrl}/search.php?q=${encodeURIComponent(mediaTitle)}`, { headers: HEADERS, signal: AbortSignal.timeout(4000) });
+          const titleRes = yield fetch(`${mainUrl}/search.php?q=${encodeURIComponent(mediaTitle)}`, { headers: HEADERS, signal: AbortSignal.timeout(4e3) });
           if (titleRes.ok) {
             const ct = titleRes.headers.get("content-type") || "";
             if (ct.includes("json")) {
@@ -394,7 +402,8 @@ function getStreams(tmdbId, mediaType, seasonNum = 1, episodeNum = 1) {
               match = ((_b = titleData == null ? void 0 : titleData.hits) == null ? void 0 : _b.map((h) => h.document).find((d) => d.imdb_id === imdbId || d.post_title && d.post_title.toLowerCase().includes(mediaTitle.toLowerCase()))) || ((_d = (_c = titleData == null ? void 0 : titleData.hits) == null ? void 0 : _c[0]) == null ? void 0 : _d.document);
             }
           }
-        } catch (_) {}
+        } catch (_) {
+        }
       }
       if (!match) {
         console.log("[MoviesDrive] No match found on MoviesDrive");
@@ -402,29 +411,35 @@ function getStreams(tmdbId, mediaType, seasonNum = 1, episodeNum = 1) {
       }
       const permalink = match.permalink;
       const href = permalink.startsWith("http") ? permalink : `${mainUrl}${permalink}`;
-      const pageRes = yield fetch(href, { headers: HEADERS });
+      const pageRes = yield fetch(href, { headers: HEADERS, signal: AbortSignal.timeout(6e3) });
       const pageHtml = yield pageRes.text();
       const $ = import_cheerio_without_node_native2.default.load(pageHtml);
       const allLinks = [];
       if (mediaType === "movie") {
         const downloadLinks = $("h5 > a, p > a.btn, a[href*='search-recover'], a[href*='hubcloud']").map((i, el) => $(el).attr("href")).get();
-        for (const dLink of [...new Set(downloadLinks)]) {
+        for (const dLink of [...new Set(downloadLinks)].slice(0, 4)) {
           const extracted = yield extractMdrive(dLink);
-          for (const server of extracted) {
-            const streams = yield loadExtractor(server, href);
-            allLinks.push(...streams.map((s) => __spreadProps(__spreadValues({}, s), __spreadValues({
-              provider: "moviesdrive"
-            }, formatCholeCard({
-              provider: "MoviesDrive",
-              title: tmdbData.title || tmdbData.name,
-              year: tmdbData.release_date ? tmdbData.release_date.split("-")[0] : "",
-              filename: s.realFilename || match.post_title || "",
-              server: s.name,
-              quality: `${s.quality}p`,
-              size: s.size || "",
-              url: s.url
-            })))));
+          const streamArrays = yield Promise.allSettled(extracted.slice(0, 4).map((server) => loadExtractor(server, href)));
+          for (const res of streamArrays) {
+            if (res.status !== "fulfilled" || !Array.isArray(res.value))
+              continue;
+            for (const s of res.value) {
+              allLinks.push(__spreadProps(__spreadValues({}, s), __spreadValues({
+                provider: "moviesdrive"
+              }, formatCholeCard({
+                provider: "MoviesDrive",
+                title: tmdbData.title || tmdbData.name,
+                year: tmdbData.release_date ? tmdbData.release_date.split("-")[0] : "",
+                filename: s.realFilename || match.post_title || "",
+                server: s.name,
+                quality: `${s.quality}p`,
+                size: s.size || "",
+                url: s.url
+              }))));
+            }
           }
+          if (allLinks.length >= 4)
+            break;
         }
       } else {
         const stag = `Season ${seasonNum}`;
@@ -472,7 +487,8 @@ function getStreams(tmdbId, mediaType, seasonNum = 1, episodeNum = 1) {
 function extractMdrive(url) {
   return __async(this, null, function* () {
     try {
-      const res = yield fetch(url, { headers: __spreadProps(__spreadValues({}, HEADERS), { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }) });
+      url = url.replace(/hubcloud\.(ink|dad|cx|lol|top|rocks|site|buzz|ist)/gi, "hubcloud.mov");
+      const res = yield fetch(url, { headers: __spreadProps(__spreadValues({}, HEADERS), { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }), signal: AbortSignal.timeout(6e3) });
       const html = yield res.text();
       if (url.includes("search-recover.php")) {
         const qMatch = html.match(/const Q_INITIAL\s*=\s*"([^"]+)"/);
@@ -490,7 +506,7 @@ function extractMdrive(url) {
           });
           const data = yield apiRes.json();
           if (data.hits) {
-            return data.hits.map((h) => h.url ? h.url.replace(/hubcloud\.(ink|dad|cx|lol|top|rocks|site|buzz)/gi, "hubcloud.ist") : null).filter((u) => !!u);
+            return data.hits.map((h) => h.url ? h.url.replace(/hubcloud\.(ink|dad|cx|lol|top|rocks|site|buzz|ist)/gi, "hubcloud.mov") : null).filter((u) => !!u);
           }
         }
       }

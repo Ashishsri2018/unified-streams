@@ -11,6 +11,9 @@ export interface UpdaterState {
   lastSuccess: number | null;
   nextRun: number | null;
   lastError: string | null;
+  // forkPatches.FORK_PATCH_EPOCH recorded at last successful install.
+  // Absent/0 in pre-patch state files, which reads as stale.
+  forkPatchEpoch: number;
 }
 
 const DEFAULT_STATE: UpdaterState = {
@@ -21,6 +24,7 @@ const DEFAULT_STATE: UpdaterState = {
   lastSuccess: null,
   nextRun: null,
   lastError: null,
+  forkPatchEpoch: 0,
 };
 
 export class UpdaterStateStore {
@@ -38,7 +42,11 @@ export class UpdaterStateStore {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
         const parsed = JSON.parse(raw) as unknown;
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return { ...DEFAULT_STATE, ...(parsed as Partial<UpdaterState>) };
+          const merged = { ...DEFAULT_STATE, ...(parsed as Partial<UpdaterState>) };
+          if (!Number.isInteger(merged.forkPatchEpoch) || merged.forkPatchEpoch < 0) {
+            merged.forkPatchEpoch = 0;
+          }
+          return merged;
         }
       } catch {
         // Fall back to default
