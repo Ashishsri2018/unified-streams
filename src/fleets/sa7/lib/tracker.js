@@ -48,13 +48,28 @@ function safeUrlPath(rawUrl) {
   }
 }
 
-function isBinaryContentType(contentType) {
-  const normalized = String(contentType || '')
+function normalizedContentType(contentType) {
+  return String(contentType || '')
     .split(';')[0]
     .trim()
     .toLowerCase();
+}
+
+function isBinaryContentType(contentType) {
+  const normalized = normalizedContentType(contentType);
   if (!normalized || TEXTUAL_CONTENT_TYPE.test(normalized)) return false;
   return BINARY_MEDIA_CONTENT_TYPE.test(normalized);
+}
+
+// Narrower than TEXTUAL_CONTENT_TYPE: only markup/script payloads count as
+// interstitials (HubCloud serves its redirect page as text/html at a
+// filename-shaped URL). text/plain at a media path stays blocked.
+const INTERSTITIAL_CONTENT_TYPE =
+  /^(?:text\/html|application\/(?:xhtml\+xml|json|ld\+json|xml|javascript|ecmascript))/i;
+
+function isInterstitialContentType(contentType) {
+  const normalized = normalizedContentType(contentType);
+  return normalized !== '' && INTERSTITIAL_CONTENT_TYPE.test(normalized);
 }
 
 function boundedRangeBytes(rangeHeader) {
@@ -109,7 +124,12 @@ function assertSafeSa7Response(url, response, request = {}) {
     throw new Error(`blocked binary response (${contentType}) from ${host}`);
   }
   const path = safeUrlPath(response.url || url || '');
-  if (ARCHIVE_OR_MEDIA_PATH.test(path) && !safeRangeProbe) {
+  // HubCloud-style interstitials are HTML pages served at download URLs
+  // whose path ends in the filename (e.g. .../Movie.2024.mkv). Blocking on
+  // extension alone destroys those providers before they can parse the
+  // redirect script; the binary-type and oversized checks above already
+  // stop actual media bodies, so interstitial responses pass regardless of path.
+  if (ARCHIVE_OR_MEDIA_PATH.test(path) && !safeRangeProbe && !isInterstitialContentType(contentType)) {
     throw new Error(`blocked media/archive response from ${host}`);
   }
 }

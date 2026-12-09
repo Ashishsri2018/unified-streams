@@ -216,3 +216,32 @@ describe('SA7 response guard', () => {
     expect(tracker.attempts[0]).toMatchObject({ status: 206, ok: true });
   });
 });
+
+describe('SA7 response guard media-path rule', () => {
+  it('allows textual interstitials served at media-looking download urls', () => {
+    const url = 'https://floral-dawn.example.workers.dev/download/Movie.2024.1080p.mkv';
+    expect(() =>
+      assertSafeSa7Response(
+        url,
+        response(url, { 'content-type': 'text/html; charset=utf-8', 'content-length': '12000' }),
+      ),
+    ).not.toThrow();
+  });
+
+  it('still blocks media paths with no textual content-type', () => {
+    const url = 'https://floral-dawn.example.workers.dev/file.zip';
+    expect(() =>
+      assertSafeSa7Response(url, response(url, { 'content-length': '12000' })),
+    ).toThrow(/blocked media\/archive response/);
+  });
+
+  it('still blocks binary bodies at media paths', () => {
+    const url = 'https://floral-dawn.example.workers.dev/Movie.2024.mkv';
+    expect(() =>
+      assertSafeSa7Response(
+        url,
+        response(url, { 'content-type': 'video/x-matroska', 'content-length': '12000' }),
+      ),
+    ).toThrow(/blocked binary response/);
+  });
+});
