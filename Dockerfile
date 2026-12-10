@@ -24,14 +24,15 @@ FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     PORT=7000 \
     DATA_DIR=/data \
-    HOME=/data \
-    TMPDIR=/data/tmp \
+    SNAPSHOT_DIR=/tmp/unified-streams \
+    HOME=/tmp/unified-streams \
+    TMPDIR=/tmp/unified-streams/tmp \
     MALLOC_ARENA_MAX=1 \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 
-RUN mkdir -p /data/tmp \
+RUN mkdir -p /tmp/unified-streams/tmp \
     && apt-get update \
-    && apt-get install -y --no-install-recommends dumb-init ca-certificates \
+    && apt-get install -y --no-install-recommends dumb-init gosu ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -54,11 +55,16 @@ COPY src/fleets/sa7 ./dist/fleets/sa7
 COPY src/fleets/nuvio/snapshot ./dist/fleets/nuvio/snapshot
 COPY src/fleets/vega/providers-baseline ./dist/fleets/vega/providers-baseline
 
-RUN chmod 755 /usr/local/bin/docker-entrypoint.sh \
-    && mkdir -p /data/tmp /data/sa7 /data/nuvio /data/vega \
-    && chown -R node:node /data
+# Baked per image build; scopes persisted stats history on platforms without
+# a deployment ID (Railway provides RAILWAY_DEPLOYMENT_ID instead).
+RUN date -u +%Y%m%dT%H%M%SZ > build-id.txt
 
-USER node
+RUN chmod 755 /usr/local/bin/docker-entrypoint.sh \
+    && mkdir -p /data /tmp/unified-streams/sa7 /tmp/unified-streams/nuvio /tmp/unified-streams/vega /tmp/unified-streams/tmp \
+    && chown -R node:node /data /tmp/unified-streams
+
+# Entrypoint starts as root so it can prepare the (root-owned) volume mount
+# at /data, then drops to node via gosu. See docker-entrypoint.sh.
 EXPOSE 7000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \

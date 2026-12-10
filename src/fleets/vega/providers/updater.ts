@@ -270,7 +270,7 @@ export class Updater {
     this.registry = options.registry;
     this.stateStore = options.stateStore;
     this.source = options.source;
-    this.providerRoot = providerRootDir(
+    this.providerRoot = options.config.providerRootDir ?? providerRootDir(
       options.config.dataDir,
       options.config.providerSource,
     );

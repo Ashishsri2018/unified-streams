@@ -31,7 +31,6 @@ function adminScript(): string {
     scriptNonce: 'nonce',
     settings: undefined,
     version: 1,
-    remoteBackupEnabled: false,
   });
   const match = /<script nonce="nonce">([\s\S]*?)<\/script>/.exec(html);
   if (!match) throw new Error('missing admin script');

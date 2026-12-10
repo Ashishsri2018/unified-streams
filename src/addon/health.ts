@@ -8,7 +8,14 @@ import {
   AggregateProviderMetric,
   ComponentHealthInfo,
   WorkerSnapshot,
+  computeRates,
 } from '../core/telemetry.js';
+import {
+  baseStatsFor,
+  mergeProviderStats,
+  type PersistedProviderStats,
+  type StatsBase,
+} from '../core/statsStore.js';
 import { StreamHandlerContext } from './stream.js';
 import { logger } from '../core/logger.js';
 import { readSystemDisk, type SystemDisk } from '../core/systemDisk.js';
@@ -36,6 +43,7 @@ export function aggregateFleetProviders(
   startedAt: number,
   latencies?: Record<string, number>,
   updater?: Record<string, WorkerSnapshot>,
+  statsBase?: StatsBase,
 ): {
   providers: AggregateProvidersReport;
   components: ComponentHealthInfo[];
@@ -104,6 +112,41 @@ export function aggregateFleetProviders(
       halfOpen += fleetHealth.providers.circuits?.halfOpen || 0;
 
       if (Array.isArray(fleetHealth.providers.stats)) {
+        // Merge persisted cumulative counters over this process's live ones
+        // so provider rates survive restarts (see core/statsStore.ts). The
+        // health payload is freshly parsed per request, so mutating the
+        // stat rows here only affects this report.
+        if (statsBase) {
+          for (const stat of fleetHealth.providers.stats) {
+            const persisted = baseStatsFor(statsBase, name, stat.id);
+            if (!persisted) continue;
+            const live: PersistedProviderStats = {
+              calls: stat.calls ?? 0,
+              ok: stat.ok ?? 0,
+              responded: stat.responded ?? Math.max(0, (stat.ok ?? 0) - (stat.empty ?? 0)),
+              empty: stat.empty ?? 0,
+              errors: stat.errors ?? 0,
+              timeouts: stat.timeouts ?? 0,
+              skipped: stat.skipped ?? 0,
+              lastError: stat.lastError ?? null,
+              lastSuccessAt: stat.lastSuccessAt ?? null,
+            };
+            const merged = mergeProviderStats(persisted, live);
+            const rates = computeRates(merged.ok, merged.empty, merged.errors, merged.timeouts);
+            stat.calls = merged.calls;
+            stat.ok = merged.ok;
+            stat.responded = merged.responded;
+            stat.empty = merged.empty;
+            stat.errors = merged.errors;
+            stat.timeouts = merged.timeouts;
+            stat.skipped = merged.skipped;
+            stat.responseRate = rates.responseRate;
+            stat.yieldRate = rates.yieldRate;
+            stat.lastError = merged.lastError;
+            stat.lastSuccessAt = merged.lastSuccessAt;
+          }
+        }
+
         for (const stat of fleetHealth.providers.stats) {
           const calls = stat.calls ?? 0;
           const ok = stat.ok ?? 0;
@@ -187,7 +230,7 @@ export async function buildHealthReport(ctx: StreamHandlerContext, startedAt: nu
       }
     : undefined;
 
-  const { providers, components } = aggregateFleetProviders(fleets, startedAt, latencies, updater);
+  const { providers, components } = aggregateFleetProviders(fleets, startedAt, latencies, updater, ctx.statsBase);
   const deadlineHits = Object.values(fleets).reduce((total, fleetHealth) => {
     if ('error' in fleetHealth) return total;
     return total + (fleetHealth.metrics?.deadlineHits ?? 0);

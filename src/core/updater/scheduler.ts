@@ -26,6 +26,8 @@ type CheckOutcome = 'ok' | 'failed' | 'skipped';
 
 export interface SchedulerOptions {
   dataDir: string;
+  /** Ephemeral root for the SA7 snapshot install; defaults to dataDir. */
+  snapshotDir?: string;
   minHours: number;
   maxHours: number;
   githubToken?: string;
@@ -310,7 +312,7 @@ export class UpdaterScheduler {
   ): Promise<void> {
     if (fleet === 'sa7') {
       const result = await updateSa7Providers({
-        dataDir: this.options.dataDir,
+        dataDir: this.options.snapshotDir ?? this.options.dataDir,
         sha,
         source: this.options.sa7Source,
         githubToken: this.options.githubToken,

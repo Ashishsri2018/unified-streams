@@ -13,6 +13,7 @@ import {
   parseScraperSettings,
   parseVegaSettings,
 } from './fleetSettings.js';
+import { DEFAULT_SOURCE_REPOS } from './updater/sources.js';
 import { RESIDENTIAL_PROXY_HOST_SUFFIXES } from './residentialProxyHosts.js';
 
 type Fleet = FleetName;
@@ -54,6 +55,18 @@ const OptionalHttpsOrigin = z.preprocess(
 export const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(7000),
   DATA_DIR: z.string().default('/data'),
+  // Ephemeral root for regenerable provider snapshots (SA7 cb-providers,
+  // Nuvio <sha>, Vega providers/). Unset falls back to DATA_DIR (local dev);
+  // production profiles pin this to container /tmp so the persistent volume
+  // only holds the small JSON stores that cannot be re-derived.
+  SNAPSHOT_DIR: z.preprocess(
+    (val) => {
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed ? trimmed : undefined;
+    },
+    z.string().min(1).optional(),
+  ),
   INSTANCE_PROFILE: z.string().regex(/^[A-Za-z0-9_-]+$/).default('generic'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   LOG_FORMAT: z.enum(['json', 'pretty']).default('json'),
@@ -160,6 +173,16 @@ export const EnvSchema = z.object({
   RESIDENTIAL_PROXY_PASSWORD: z.string().optional(),
   RESIDENTIAL_PROXY_HOSTS: z.string().optional(),
   RESIDENTIAL_PROXY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(10000),
+  // Injected by Railway per deployment (constant across sleep/wake of that
+  // deployment, new on every redeploy); scopes persisted stats history.
+  RAILWAY_DEPLOYMENT_ID: z.preprocess(
+    (val) => {
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed ? trimmed : undefined;
+    },
+    z.string().min(1).optional(),
+  ),
   ADDON_VERSION: z.string().default('1.0.0'),
   GIT_COMMIT: z.string().default('development'),
   // Updater tuning forwarded to fleet workers (omitted = worker defaults).
@@ -246,6 +269,17 @@ export function deriveAppToken(appSecret: string, role: AppSecretRole): string {
       32,
     ),
   ).toString('hex');
+}
+
+/**
+ * Root for regenerable provider snapshots. Production pins SNAPSHOT_DIR to
+ * ephemeral container disk (/tmp) so the billed persistent volume (DATA_DIR)
+ * only holds the small JSON stores; unset keeps the historical DATA_DIR
+ * layout for local development.
+ */
+export function resolveSnapshotDir(env: Pick<AppEnv, 'DATA_DIR' | 'SNAPSHOT_DIR'>): string {
+  const raw = env.SNAPSHOT_DIR?.trim();
+  return raw ? path.resolve(raw) : path.resolve(env.DATA_DIR);
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -393,6 +427,7 @@ export function deriveFleetEnv(
   }
 
   const fleetDataDir = path.join(env.DATA_DIR, fleet);
+  const snapshotDir = resolveSnapshotDir(env);
   const policyConfig = loadProviderPolicy();
   const profileName = resolvePolicyProfileName(policyConfig, env.INSTANCE_PROFILE);
   const policyPayload = buildProviderPolicyPayload(
@@ -454,7 +489,7 @@ export function deriveFleetEnv(
     outEnv.BREAKER_COOLDOWN_MS = String(env.CIRCUIT_COOLDOWN_MS);
     outEnv.PROVIDER_CONCURRENCY = String(env.SA7_CONCURRENCY);
 
-    const sa7Root = path.join(fleetDataDir, 'cb-providers');
+    const sa7Root = path.join(snapshotDir, 'sa7', 'cb-providers');
     const sa7Manifest = path.join(sa7Root, 'manifest.json');
     if (fs.existsSync(sa7Manifest)) {
       outEnv.PROVIDER_MANIFEST = sa7Manifest;
@@ -465,7 +500,7 @@ export function deriveFleetEnv(
     const distBundled = path.resolve(process.cwd(), 'dist/fleets/nuvio/snapshot');
     const srcBundled = path.resolve(process.cwd(), 'src/fleets/nuvio/snapshot');
     outEnv.NUVIO_BUNDLED_DIR = fs.existsSync(distBundled) ? distBundled : srcBundled;
-    outEnv.NUVIO_CACHE_DIR = fleetDataDir;
+    outEnv.NUVIO_CACHE_DIR = path.join(snapshotDir, 'nuvio');
     // Omitted NUVIO_BRANCH lets the worker resolve the repo's default branch.
     if (env.NUVIO_SOURCE) outEnv.NUVIO_SOURCE = env.NUVIO_SOURCE;
     if (env.NUVIO_BRANCH) outEnv.NUVIO_BRANCH = env.NUVIO_BRANCH;
@@ -521,6 +556,11 @@ export function deriveFleetEnv(
       outEnv.SCRAPER_SETTINGS_JSON = JSON.stringify(scraperSettings);
     }
   } else if (fleet === 'vega') {
+    // Provider snapshots (the bulk of Vega's disk) go to the ephemeral
+    // snapshot root; kv.json/cookies.json/provider-settings.json stay in
+    // fleetDataDir (DATA_DIR) via the worker DATA_DIR above.
+    const vegaOwner = (env.VEGA_SOURCE ?? DEFAULT_SOURCE_REPOS.vega).split('/')[0];
+    outEnv.PROVIDER_ROOT_DIR = path.join(snapshotDir, 'vega', 'providers', vegaOwner);
     outEnv.SEARCH_CONCURRENCY = String(env.SEARCH_CONCURRENCY);
     outEnv.SEARCH_TIMEOUT_MS = String(Math.min(env.SEARCH_TIMEOUT_MS, workerDeadlineMs));
     outEnv.META_TIMEOUT_MS = String(Math.min(15000, workerDeadlineMs));

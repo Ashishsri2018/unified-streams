@@ -126,6 +126,27 @@ export class ProviderCredentialsStore extends JsonConfigStore<ProviderCredential
     });
   }
 
+  /** Replace local state from a remote (Cloudflare) blob during startup.
+   * Same validation as the admin path: values that fail the credential
+   * schema (oversized, line breaks, non-strings) are dropped, never stored.
+   * Explicit nulls (cleared credentials) are kept. */
+  replaceFromRemote(remote: Record<string, unknown>): JsonConfigFile<ProviderCredentialField> {
+    const values: ProviderCredentialsFile['values'] = {};
+    for (const field of PROVIDER_CREDENTIAL_FIELDS) {
+      if (!hasOwn(remote, field)) continue;
+      const parsed = CredentialValueSchema.safeParse(remote[field]);
+      if (parsed.success) {
+        values[field] = parsed.data;
+      }
+    }
+    const state: JsonConfigFile<ProviderCredentialField> = {
+      version: this.get().version + 1,
+      updatedAt: new Date().toISOString(),
+      values,
+    };
+    return this.replace(state);
+  }
+
   /** Copy non-empty credential env vars into the store on first run only. */
   seedFromEnv(
     env: Pick<AppEnv, 'TMDB_API_KEY' | 'FEBBOX_UI_COOKIE' | 'GRAMCINEMA_TOKEN' | 'KARTOONS_TOKEN'>,

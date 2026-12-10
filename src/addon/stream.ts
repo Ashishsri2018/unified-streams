@@ -28,6 +28,7 @@ import type {
   RuntimeConfigValues,
 } from '../core/runtimeConfig.js';
 import type { RemoteSettingsClient } from '../core/remoteSettings.js';
+import type { StatsBase } from '../core/statsStore.js';
 
 export interface FleetReportEntry {
   fleet: string;
@@ -55,6 +56,7 @@ export interface StreamHandlerContext {
   gitCommit?: string;
   publicBaseUrl?: string;
   dataDir?: string;
+  statsBase?: StatsBase;
   maxStreams: number;
   globalDeadlineMs: number;
   workerTimeoutMs: number;

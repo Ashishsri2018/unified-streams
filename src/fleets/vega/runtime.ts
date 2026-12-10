@@ -113,7 +113,7 @@ export async function createRuntime(config: AppConfig, logger: LoggerLike): Prom
   });
 
   const stateStore = new StateStore({
-    providerRoot: providerRootDir(config.dataDir, config.providerSource),
+    providerRoot: config.providerRootDir ?? providerRootDir(config.dataDir, config.providerSource),
     logger,
   });
   const source = new SourceClient({

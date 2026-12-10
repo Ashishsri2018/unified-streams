@@ -235,36 +235,6 @@ describe('provider admin gateway', () => {
     expect(authed.text).toContain('.credential .clear input[type="checkbox"]');
   });
 
-  it('saves current overrides to Cloudflare when configured', async () => {
-    const save = vi.fn().mockResolvedValue({ version: 12, updatedAt: '2026-11-24T00:00:00.000Z' });
-    const remote = {
-      isConfigured: () => true,
-      save,
-    } as unknown as RemoteSettingsClient;
-    const app = makeApp('secret-token', remote);
-    const login = await request(app).post('/admin/login').type('form').send({ token: 'secret-token' });
-    const cookie = login.headers['set-cookie']?.[0] ?? '';
-
-    const res = await request(app)
-      .post('/admin/api/providers/save')
-      .set('Cookie', cookie);
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({
-      ok: true,
-      remoteVersion: 12,
-      remoteUpdatedAt: '2026-11-24T00:00:00.000Z',
-    });
-    expect(save).toHaveBeenCalledWith(store.get());
-
-    const unconfigured = makeApp('secret-token');
-    const login2 = await request(unconfigured).post('/admin/login').type('form').send({ token: 'secret-token' });
-    const cookie2 = login2.headers['set-cookie']?.[0] ?? '';
-    const rejected = await request(unconfigured)
-      .post('/admin/api/providers/save')
-      .set('Cookie', cookie2);
-    expect(rejected.status).toBe(503);
-  });
-
   it('toggles a provider, persists it, and rejects locked providers', async () => {
     const app = makeApp('secret-token');
     const login = await request(app).post('/admin/login').type('form').send({ token: 'secret-token' });
@@ -312,6 +282,39 @@ describe('provider admin gateway', () => {
     expect(reset.status).toBe(200);
     expect(store.getFleet('sa7')).toEqual({});
     expect(store.getVersion()).toBe(2);
+  });
+
+  it('auto-saves provider toggles to disk and Cloudflare (no manual save)', async () => {
+    const save = vi.fn().mockResolvedValue({ version: 12, updatedAt: '2026-11-24T00:00:00.000Z' });
+    const remote = {
+      isConfigured: () => true,
+      save,
+    } as unknown as RemoteSettingsClient;
+    const app = makeApp('secret-token', remote);
+    const login = await request(app).post('/admin/login').type('form').send({ token: 'secret-token' });
+    const cookie = login.headers['set-cookie']?.[0] ?? '';
+
+    const res = await request(app)
+      .post('/admin/api/providers/toggle')
+      .set('Cookie', cookie)
+      .send({ fleet: 'sa7', id: 'alpha', enabled: false });
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.remoteSaved).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fleets: expect.objectContaining({
+          sa7: expect.objectContaining({ alpha: false }),
+        }),
+      }),
+    );
+
+    // The old manual "Save to Cloudflare" endpoint is gone.
+    const manual = await request(app)
+      .post('/admin/api/providers/save')
+      .set('Cookie', cookie);
+    expect(manual.status).toBe(405);
   });
 
   it('stores provider credentials without echoing values', async () => {
@@ -547,6 +550,78 @@ describe('provider admin gateway', () => {
       expect(JSON.stringify(res.body)).not.toContain('secret-pass');
     } finally {
       fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it('backs up provider credentials to Cloudflare on every credentials save', async () => {
+    const credentialDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-credentials-remote-'));
+    try {
+      const credentialsStore = createProviderCredentialsStore({ dataDir: credentialDir });
+      credentialsStore.load();
+      const saved = vi.fn().mockResolvedValue({ version: 9, updatedAt: '2026-12-05T00:00:00.000Z' });
+      const remote = {
+        isConfigured: () => true,
+        save: saved,
+      } as unknown as RemoteSettingsClient;
+      const app = makeApp('secret-token', remote, credentialsStore);
+      const login = await request(app)
+        .post('/admin/login')
+        .type('form')
+        .send({ token: 'secret-token' });
+      const cookie = login.headers['set-cookie']?.[0] ?? '';
+
+      const res = await request(app)
+        .post('/admin/api/credentials')
+        .set('Cookie', cookie)
+        .send({ tmdbApiKey: 'tmdb-secret-value', kartoonsToken: null });
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.remoteSaved).toBe(true);
+      expect(saved).toHaveBeenCalledTimes(1);
+
+      const snapshot = saved.mock.calls[0][0] as { providerCredentials?: Record<string, unknown> };
+      expect(snapshot.providerCredentials).toBeDefined();
+      expect(snapshot.providerCredentials?.tmdbApiKey).toBe('tmdb-secret-value');
+      expect(snapshot.providerCredentials?.kartoonsToken).toBeNull();
+      // Secrets must not leak into the HTTP response body.
+      expect(JSON.stringify(res.body)).not.toContain('tmdb-secret-value');
+    } finally {
+      fs.rmSync(credentialDir, { recursive: true, force: true });
+    }
+  });
+
+  it('restores provider credentials from the Cloudflare blob, dropping invalid values', () => {
+    const credentialDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-credentials-restore-'));
+    try {
+      const store = createProviderCredentialsStore({ dataDir: credentialDir });
+      store.load();
+      expect(store.hasFile()).toBe(false);
+      const state = store.replaceFromRemote({
+        version: 4,
+        tmdbApiKey: 'tmdb-restored',
+        febboxUiCookie: null,
+        gramCinemaToken: 'line\nbreak',
+        kartoonsToken: 'x'.repeat(5000),
+        unknownField: 'ignored',
+      });
+      expect(state.version).toBe(1);
+      expect(fs.existsSync(path.join(credentialDir, 'provider-credentials.json'))).toBe(true);
+
+      const reloaded = createProviderCredentialsStore({ dataDir: credentialDir });
+      reloaded.load();
+      const resolution = reloaded.resolve({
+        TMDB_API_KEY: undefined,
+        FEBBOX_UI_COOKIE: undefined,
+        GRAMCINEMA_TOKEN: 'env-gram',
+        KARTOONS_TOKEN: 'env-kartoons',
+      });
+      expect(resolution.values.tmdbApiKey).toBe('tmdb-restored');
+      expect(resolution.status.fields.febboxUiCookie).toEqual({ configured: false, source: 'cleared' });
+      // Invalid remote values were dropped, so env fallback applies.
+      expect(resolution.values.gramCinemaToken).toBe('env-gram');
+      expect(resolution.values.kartoonsToken).toBe('env-kartoons');
+    } finally {
+      fs.rmSync(credentialDir, { recursive: true, force: true });
     }
   });
 

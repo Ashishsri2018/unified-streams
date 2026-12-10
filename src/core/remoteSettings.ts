@@ -6,6 +6,8 @@ export interface RemoteSettingsBlob extends ProviderOverridesFile {
   manifestProxy?: ManifestProxyConfigFile;
   /** Runtime config section, persisted so it survives container restarts on hosts without a volume. */
   runtimeConfig?: Record<string, unknown>;
+  /** Provider credentials section; same forever-persistence as runtimeConfig. */
+  providerCredentials?: Record<string, unknown>;
 }
 
 const RemoteSettingsResponseSchema = z.object({

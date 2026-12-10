@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   JsonConfigStore,
   hasOwn,
+  shouldRestoreFromRemote,
   type JsonConfigFile,
 } from '../../src/core/jsonConfigStore.js';
 
@@ -182,5 +183,12 @@ describe('JsonConfigStore', () => {
     store.update({ label: 'perms' });
     const mode = fs.statSync(filePath).mode & 0o777;
     expect(mode).toBe(0o600);
+  });
+});
+
+describe('shouldRestoreFromRemote', () => {
+  it('restores from D1 only when no disk file existed at load (disk > D1 > env/defaults)', () => {
+    expect(shouldRestoreFromRemote({ fileExistedAtLoad: false })).toBe(true);
+    expect(shouldRestoreFromRemote({ fileExistedAtLoad: true })).toBe(false);
   });
 });

@@ -9,6 +9,7 @@ import {
   loadAppEnv,
   deriveFleetEnv,
   resolveGramCinemaToken,
+  resolveSnapshotDir,
   type AppEnv,
 } from './core/env.js';
 import { ensureFleetDirs } from './core/fleetBootstrap.js';
@@ -25,6 +26,8 @@ import {
 } from './core/runtimeConfig.js';
 import { closeManifestProxyAgent, type SegmentProxyRuntime } from './addon/manifestProxy.js';
 import { RemoteSettingsClient, type RemoteSettingsBlob } from './core/remoteSettings.js';
+import { shouldRestoreFromRemote } from './core/jsonConfigStore.js';
+import { createStatsStore, resolveStatsScopeId } from './core/statsStore.js';
 import { WorkerClient } from './core/workerClient.js';
 import { MetadataResolver } from './core/metadata.js';
 import { createGatewayApp } from './addon/app.js';
@@ -133,6 +136,9 @@ async function main(): Promise<void> {
     onWarning: (message) => logger.warn('provider_credentials_invalid', { error: message }),
   });
   credentialsStore.load();
+  // Captured before env-seeding: a file created by the seed must not shadow
+  // the D1 restore below (see shouldRestoreFromRemote).
+  const credentialsFileExistedAtLoad = credentialsStore.hasFile();
   const seededCredentialFields = credentialsStore.seedFromEnv(env);
   applyProviderCredentials(env, credentialsStore.resolve(env).values);
 
@@ -141,6 +147,7 @@ async function main(): Promise<void> {
     onWarning: (message) => logger.warn('runtime_config_invalid', { error: message }),
   });
   runtimeConfigStore.load();
+  const runtimeFileExistedAtLoad = runtimeConfigStore.hasFile();
   const seededRuntimeConfigFields = runtimeConfigStore.seedFromEnv(env);
   applyRuntimeConfigToEnv(env, runtimeConfigStore.resolve(env));
 
@@ -188,6 +195,7 @@ async function main(): Promise<void> {
 
   const scheduler = new UpdaterScheduler(workers, {
     dataDir: env.DATA_DIR,
+    snapshotDir: resolveSnapshotDir(env),
     minHours: env.UPDATE_INTERVAL_MIN_HOURS,
     maxHours: env.UPDATE_INTERVAL_MAX_HOURS,
     githubToken: env.GITHUB_TOKEN,
@@ -205,12 +213,22 @@ async function main(): Promise<void> {
     onWarning: (message) => logger.warn('provider_overrides_invalid', { error: message }),
   });
   overridesStore.load();
+  const overridesFileExistedAtLoad = fs.existsSync(overridesStore.getFilePath());
+
+  // Cumulative provider counters survive restarts via DATA_DIR/stats.json
+  // (bounded: one row per provider, overwritten atomically every minute).
+  const statsStore = createStatsStore({
+    dataDir: env.DATA_DIR,
+    scopeId: resolveStatsScopeId(env.RAILWAY_DEPLOYMENT_ID),
+    onWarning: (message) => logger.warn('stats_store_warning', { error: message }),
+  });
 
   const manifestProxyStore = createManifestProxyStore({
     dataDir: env.DATA_DIR,
     onWarning: (message) => logger.warn('manifest_proxy_config_invalid', { error: message }),
   });
   manifestProxyStore.load();
+  const manifestProxyFileExistedAtLoad = fs.existsSync(manifestProxyStore.getFilePath());
 
   const manifestProxySecret = env.MANIFEST_PROXY_SECRET;
   if (!manifestProxySecret) {
@@ -266,31 +284,42 @@ async function main(): Promise<void> {
         migratedFromLegacy = Boolean(remote);
       }
       if (remote) {
-        const remoteOverrides = parseProviderOverrides(remote);
-        overridesStore.replace(remoteOverrides);
-        logger.info('provider_overrides.remote_loaded', {
-          key: settingsKey,
-          version: remoteOverrides.version,
-        });
+        // Disk > D1 > defaults for every section (see runtime restore below).
+        if (shouldRestoreFromRemote({ fileExistedAtLoad: overridesFileExistedAtLoad })) {
+          const remoteOverrides = parseProviderOverrides(remote);
+          overridesStore.replace(remoteOverrides);
+          logger.info('provider_overrides.remote_loaded', {
+            key: settingsKey,
+            version: remoteOverrides.version,
+          });
+        }
         const proxySection =
           typeof remote === 'object' && !Array.isArray(remote)
             ? (remote as Record<string, unknown>).manifestProxy
             : undefined;
-        if (proxySection) {
+        if (
+          proxySection &&
+          shouldRestoreFromRemote({ fileExistedAtLoad: manifestProxyFileExistedAtLoad })
+        ) {
           const proxyConfig = manifestProxyStore.replace(proxySection);
           logger.info('manifest_proxy_config.remote_loaded', { version: proxyConfig.version });
         }
-        // Runtime config travels in the same D1 row. Restore it when the local
-        // disk has nothing (fresh container) so admin saves survive restarts.
-        const remoteRuntimeConfig =
+        // Runtime config and provider credentials travel in the same D1 row
+        // alongside the overrides, so admin saves (proxy settings, disabled
+        // providers, credentials) survive wake and volumeless redeploys.
+        // Precedence disk > D1 > env/defaults: a pre-existing volume file
+        // always wins; D1 restores only when no file existed at load (which
+        // also beats this boot's env-seed); env/defaults seed the rest.
+        const remoteRecord =
           typeof remote === 'object' && !Array.isArray(remote)
-            ? (remote as Record<string, unknown>).runtimeConfig
+            ? (remote as Record<string, unknown>)
             : undefined;
+        const remoteRuntimeConfig = remoteRecord?.runtimeConfig;
         if (
           remoteRuntimeConfig &&
           typeof remoteRuntimeConfig === 'object' &&
           !Array.isArray(remoteRuntimeConfig) &&
-          !runtimeConfigStore.hasFile()
+          shouldRestoreFromRemote({ fileExistedAtLoad: runtimeFileExistedAtLoad })
         ) {
           const remoteRuntimeConfigRecord = remoteRuntimeConfig as Record<string, unknown>;
           const restored = runtimeConfigStore.replaceFromRemote(remoteRuntimeConfigRecord);
@@ -302,6 +331,24 @@ async function main(): Promise<void> {
             key: settingsKey,
             version: restored.version,
             fields: Object.keys(remoteRuntimeConfigRecord).filter(
+              (key) => key !== 'version' && key !== 'updatedAt',
+            ),
+          });
+        }
+        const remoteCredentials = remoteRecord?.providerCredentials;
+        if (
+          remoteCredentials &&
+          typeof remoteCredentials === 'object' &&
+          !Array.isArray(remoteCredentials) &&
+          shouldRestoreFromRemote({ fileExistedAtLoad: credentialsFileExistedAtLoad })
+        ) {
+          const remoteCredentialsRecord = remoteCredentials as Record<string, unknown>;
+          const restored = credentialsStore.replaceFromRemote(remoteCredentialsRecord);
+          applyProviderCredentials(env, credentialsStore.resolve(env).values);
+          logger.info('provider_credentials.remote_loaded', {
+            key: settingsKey,
+            version: restored.version,
+            fields: Object.keys(remoteCredentialsRecord).filter(
               (key) => key !== 'version' && key !== 'updatedAt',
             ),
           });
@@ -328,6 +375,23 @@ async function main(): Promise<void> {
 
   const stopFleets = await startFleets(env, overridesStore);
   scheduler.start();
+
+  async function flushStats(): Promise<void> {
+    try {
+      const entries = await Promise.all(
+        (Object.keys(workers) as Array<keyof typeof workers>).map(
+          async (fleet) => [fleet, await workers[fleet].getHealth(2000)] as const,
+        ),
+      );
+      statsStore.record(Object.fromEntries(entries));
+    } catch (error) {
+      logger.warn('stats.persist_failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  const statsTimer = setInterval(() => void flushStats(), 60_000);
+  if (statsTimer.unref) statsTimer.unref();
 
   const metadataResolver = new MetadataResolver(env.CINEMETA_URL, env.TMDB_API_KEY, env.JIKAN_URL, {
     tmdbUrl: env.TMDB_URL,
@@ -378,6 +442,7 @@ async function main(): Promise<void> {
     gitCommit: env.GIT_COMMIT,
     publicBaseUrl: env.PUBLIC_BASE_URL,
     dataDir: env.DATA_DIR,
+    statsBase: statsStore.getBase(),
     maxStreams: env.MAX_STREAMS,
     globalDeadlineMs: env.GLOBAL_DEADLINE_MS,
     workerTimeoutMs: env.BACKEND_TIMEOUT_MS,
@@ -424,6 +489,8 @@ async function main(): Promise<void> {
       });
       server.closeIdleConnections();
     });
+    clearInterval(statsTimer);
+    await withTimeout(flushStats(), 5000);
     await withTimeout(stopFleets(), 5000);
     if (ctx.manifestProxy) {
       await withTimeout(closeManifestProxyAgent(ctx.manifestProxy), 2000);

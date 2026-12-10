@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { isProviderEnabled, selectEnabledProviders, findDepartedProviderIds } from '../../src/core/policy.js';
 import { CircuitBreaker, clampTimeout } from '../../src/core/concurrency.js';
-import { deriveFleetEnv, loadAppEnv } from '../../src/core/env.js';
+import { deriveFleetEnv, loadAppEnv, resolveSnapshotDir } from '../../src/core/env.js';
 
 describe('provider policy and concurrency', () => {
   it('enforces shared allow and deny provider selection', () => {
@@ -77,6 +80,45 @@ describe('provider policy and concurrency', () => {
     const appEnv = loadAppEnv({ HTTP_TIMEOUT_MS: '25000' });
     expect(deriveFleetEnv(appEnv, 'nuvio', 7002).HTTP_TIMEOUT_MS).toBe('25000');
     expect(deriveFleetEnv(appEnv, 'vega', 7003).HTTP_TIMEOUT_MS).toBe('25000');
+  });
+
+  it('routes provider snapshots to SNAPSHOT_DIR and keeps fleet stores in DATA_DIR', () => {
+    const snapshotDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snapshot-env-'));
+    try {
+      // SA7 paths are only exported when a manifest exists at the target.
+      const sa7Root = path.join(snapshotDir, 'sa7', 'cb-providers');
+      fs.mkdirSync(path.join(sa7Root, 'providers'), { recursive: true });
+      fs.writeFileSync(path.join(sa7Root, 'manifest.json'), '{}');
+
+      const appEnv = loadAppEnv({ DATA_DIR: '/data-volume', SNAPSHOT_DIR: snapshotDir });
+      expect(resolveSnapshotDir(appEnv)).toBe(snapshotDir);
+
+      const sa7 = deriveFleetEnv(appEnv, 'sa7', 7001);
+      expect(sa7.PROVIDER_DIR).toBe(path.join(snapshotDir, 'sa7', 'cb-providers', 'providers'));
+      expect(sa7.PROVIDER_MANIFEST).toBe(path.join(sa7Root, 'manifest.json'));
+      expect(sa7.DATA_DIR).toBe('/data-volume/sa7');
+
+      const nuvio = deriveFleetEnv(appEnv, 'nuvio', 7002);
+      expect(nuvio.NUVIO_CACHE_DIR).toBe(path.join(snapshotDir, 'nuvio'));
+
+      const vega = deriveFleetEnv(appEnv, 'vega', 7003);
+      expect(vega.PROVIDER_ROOT_DIR).toBe(
+        path.join(snapshotDir, 'vega', 'providers', 'Zenda-Cross'),
+      );
+      // kv.json/cookies.json live under the worker DATA_DIR, i.e. the volume.
+      expect(vega.DATA_DIR).toBe('/data-volume/vega');
+    } finally {
+      fs.rmSync(snapshotDir, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to DATA_DIR for snapshots when SNAPSHOT_DIR is unset', () => {
+    const appEnv = loadAppEnv({ DATA_DIR: '/data-volume', SNAPSHOT_DIR: '   ' });
+    expect(resolveSnapshotDir(appEnv)).toBe('/data-volume');
+    expect(deriveFleetEnv(appEnv, 'nuvio', 7002).NUVIO_CACHE_DIR).toBe('/data-volume/nuvio');
+    expect(deriveFleetEnv(appEnv, 'vega', 7003).PROVIDER_ROOT_DIR).toBe(
+      '/data-volume/vega/providers/Zenda-Cross',
+    );
   });
 
   it('forwards NUVIO_SOURCE and NUVIO_BRANCH to the nuvio worker', () => {

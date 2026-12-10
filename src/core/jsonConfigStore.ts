@@ -22,6 +22,18 @@ export function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
+/**
+ * Decide whether a remote (D1) settings section should replace local state
+ * at boot. Precedence is disk > D1 > env/defaults: a file that existed at
+ * load is admin state on disk and always wins; only when no such file
+ * exists does the D1 copy restore (a file created by env-seeding during
+ * this boot did not exist at load, so D1 still beats the seed, and the
+ * seed in turn is the fallback when D1 has no section either).
+ */
+export function shouldRestoreFromRemote(options: { fileExistedAtLoad: boolean }): boolean {
+  return !options.fileExistedAtLoad;
+}
+
 export class JsonConfigStore<TField extends string> {
   private readonly filePath: string;
   private readonly fields: readonly TField[];

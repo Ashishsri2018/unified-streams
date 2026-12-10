@@ -165,19 +165,16 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
     const runtimeConfig = runtimeConfigStore
       ? serializeRuntimeConfigForRemote(runtimeConfigStore.get())
       : undefined;
+    const providerCredentials =
+      credentialsStore?.hasFile()
+        ? serializeRuntimeConfigForRemote(credentialsStore.get())
+        : undefined;
     return {
       ...overrides.get(),
       ...(proxyStore ? { manifestProxy: proxyStore.get() } : {}),
       ...(runtimeConfig ? { runtimeConfig } : {}),
+      ...(providerCredentials ? { providerCredentials } : {}),
     };
-  }
-
-  async function saveRemoteSnapshot(): Promise<{ version: number; updatedAt?: string }> {
-    const remote = ctx.remoteSettings;
-    if (!remote || !remote.isConfigured()) {
-      throw new Error('Cloudflare settings backup is not configured');
-    }
-    return remote.save(currentRemoteSnapshot());
   }
 
   async function saveRemoteSnapshotBestEffort(context: Record<string, unknown>): Promise<boolean> {
@@ -285,7 +282,6 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
         scriptNonce: nonce,
         settings: ctx.adminSettings,
         version: overrides.getVersion(),
-        remoteBackupEnabled: Boolean(ctx.remoteSettings?.isConfigured()),
         manifestProxyEnabled: Boolean(ctx.manifestProxy?.store),
         ...(credentialsStore ? { credentials: currentCredentialStatus() } : {}),
         ...(runtimeConfigStore ? { integrations: currentRuntimeConfigStatus() } : {}),
@@ -342,14 +338,23 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
         credentialsStore.update(parsed.data);
         ctx.cache.clear();
         const status = currentCredentialStatus();
+        // Back up every credential change to the instance Cloudflare row so
+        // admin edits survive volumeless redeploys (env values only seed
+        // when neither the volume file nor the D1 section exists).
+        const remoteSaved = await saveRemoteSnapshotBestEffort({
+          route: 'credentials',
+          fields: changed,
+        });
         logger.info('admin.provider_credentials_updated', {
           fields: changed,
           version: status?.version ?? credentialsStore.get().version,
+          remoteSaved,
         });
         res.status(200).json({
           ok: true,
           version: status?.version ?? credentialsStore.get().version,
           restartRequired: true,
+          remoteSaved,
           ...(status ? { fields: status.fields } : {}),
         });
       } catch (error) {
@@ -553,15 +558,24 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
           }
 
           ctx.cache.clear();
+          // Every admin change persists to disk (setOverride above) and to
+          // Cloudflare automatically; there is no manual save step.
+          const remoteSaved = await saveRemoteSnapshotBestEffort({
+            route: 'providers_toggle',
+            fleet,
+            provider: id,
+          });
           logger.info('admin.provider_selection', {
             fleet,
             provider: id,
             enabled,
             version: overrides.getVersion(),
+            remoteSaved,
           });
           res.status(200).json({
             ok: true,
             version: overrides.getVersion(),
+            remoteSaved,
             catalog: await readCatalog(),
           });
         } catch (error) {
@@ -789,43 +803,6 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       });
     },
   );
-
-  router.post('/api/providers/save', async (req, res) => {
-    if (!sameOrigin(req)) {
-      logger.warn('admin.origin_rejected', {
-        origin: req.header('origin')?.slice(0, 200),
-        host: req.header('host'),
-        forwardedHost: req.header('x-forwarded-host'),
-        route: 'save',
-      });
-      res.status(403).json({ error: 'Forbidden' });
-      return;
-    }
-    const remote = ctx.remoteSettings;
-    if (!remote || !remote.isConfigured()) {
-      res.status(503).json({ error: 'Cloudflare settings backup is not configured' });
-      return;
-    }
-
-    await serialize(async () => {
-      try {
-        const saved = await saveRemoteSnapshot();
-        logger.info('admin.provider_overrides_saved', {
-          version: overrides.getVersion(),
-          manifestProxyVersion: ctx.manifestProxy?.store?.getVersion() ?? 0,
-          remoteVersion: saved.version,
-        });
-        res.status(200).json({
-          ok: true,
-          remoteVersion: saved.version,
-          ...(saved.updatedAt ? { remoteUpdatedAt: saved.updatedAt } : {}),
-        });
-      } catch (error) {
-        logger.error('admin.provider_overrides_save_failed', error);
-        res.status(502).json({ ok: false, error: 'Failed to save overrides to Cloudflare' });
-      }
-    });
-  });
 
   return router;
 }

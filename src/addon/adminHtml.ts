@@ -10,7 +10,6 @@ export interface AdminPageOptions {
   scriptNonce: string;
   settings: AdminRuntimeSettings | undefined;
   version: number;
-  remoteBackupEnabled: boolean;
   manifestProxyEnabled?: boolean;
   credentials?: ProviderCredentialsStatus;
   integrations?: RuntimeConfigStatus;
@@ -681,25 +680,7 @@ providerRows.addEventListener("click", (event) => {
 });
 
 searchInput.addEventListener("input", applySearch);
-async function saveToCloudflare() {
-  const button = document.getElementById("save-remote");
-  setStatus("Saving overrides to Cloudflare...");
-  if (button) button.disabled = true;
-  try {
-    const response = await fetch("/admin/api/providers/save", { method: "POST" });
-    const data = await response.json();
-    if (response.status === 401) { window.location.href = "/admin"; return; }
-    if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
-    setStatus("Saved to Cloudflare (remote v" + data.remoteVersion + ").");
-  } catch (error) {
-    setStatus("Cloudflare save failed: " + (error && error.message ? error.message : String(error)));
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
 document.getElementById("refresh").addEventListener("click", () => void load());
-document.getElementById("save-remote").addEventListener("click", () => void saveToCloudflare());
 document.getElementById("logout").addEventListener("click", async () => {
   await fetch("/admin/logout", { method: "POST" });
   window.location.href = "/admin";
@@ -1020,7 +1001,6 @@ setInterval(loadHealth, 15000);`;
     <span class="badge"><span class="dot"></span><span id="policy-version">policy v${options.version}</span></span>
     <a class="button" href="${escapeHtml(options.configureUrl)}">Configure</a>
     <button type="button" id="refresh">Refresh</button>
-    <button type="button" id="save-remote"${options.remoteBackupEnabled ? '' : ' disabled title="Set the Cloudflare Worker URL to enable remote backup"'}>Save to Cloudflare</button>
     <button type="button" id="logout">Sign out</button>
   </div>
 </header>
@@ -1107,7 +1087,7 @@ ${residentialHtml}
     <div class="setting"><span>System available</span><strong id="mem-sys-available">—</strong></div>
   </div>
 </section>
-<p class="footer">Locked providers are hard-disabled by policy. Providers disabled upstream stay inactive unless listed in <code>adoptUpstreamDisabled</code>. Overrides are stored in DATA_DIR/provider-overrides.json. Use Save to Cloudflare to restore them after a deploy on hosts without a persistent disk; remote settings take precedence when present at startup.</p>`,
+<p class="footer">Locked providers are hard-disabled by policy. Providers disabled upstream stay inactive unless listed in <code>adoptUpstreamDisabled</code>. Overrides are stored in DATA_DIR/provider-overrides.json and backed up to this instance's Cloudflare settings row automatically on every change (toggles, credentials, proxy and manifest-proxy settings alike); remote settings take precedence when present at startup, so they are restored after a deploy even on hosts without a persistent disk.</p>`,
     scripts,
   });
 }

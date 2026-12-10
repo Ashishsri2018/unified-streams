@@ -9,6 +9,8 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 export interface AppConfig {
   port: number;
   dataDir: string;
+  /** Ephemeral provider-snapshot root; null keeps snapshots under dataDir. */
+  providerRootDir: string | null;
   providerSource: string;
   providerBranch: string;
   providerSha: string | null;
@@ -132,6 +134,7 @@ const schema = z.object({
   PROXY_ENABLED: envBool(false),
   PROXY_SECRET: optionalString,
   SETTINGS_FILE: optionalString,
+  PROVIDER_ROOT_DIR: optionalString,
   PROVIDER_SETTINGS_JSON: optionalString,
   RESIDENTIAL_PROXY_ENABLED: envBool(false),
   RESIDENTIAL_PROXY_URL: optionalString,
@@ -229,6 +232,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     settingsFile: path.resolve(
       value.SETTINGS_FILE ?? path.join(value.DATA_DIR, "provider-settings.json"),
     ),
+    providerRootDir: value.PROVIDER_ROOT_DIR ? path.resolve(value.PROVIDER_ROOT_DIR) : null,
     providerSettingsJson: value.PROVIDER_SETTINGS_JSON,
     logLevel: value.LOG_LEVEL,
     cinemetaUrl: value.CINEMETA_URL.replace(/\/+$/, ""),

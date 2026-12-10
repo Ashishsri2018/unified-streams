@@ -8,8 +8,8 @@ import type { AppEnv } from '../../src/core/env.js';
 // ensureFleetDirs resolves bundled baselines from process.cwd(), so these
 // tests run against the repo root and must not depend on dist/ contents.
 
-function makeEnv(dataDir: string): AppEnv {
-  return { DATA_DIR: dataDir } as AppEnv;
+function makeEnv(dataDir: string, snapshotDir?: string): AppEnv {
+  return { DATA_DIR: dataDir, SNAPSHOT_DIR: snapshotDir } as AppEnv;
 }
 
 describe('ensureFleetDirs', () => {
@@ -74,6 +74,37 @@ describe('ensureFleetDirs', () => {
     ensureFleetDirs(makeEnv(dataDir));
     const kept = JSON.parse(fs.readFileSync(path.join(target, 'manifest.json'), 'utf-8'));
     expect(kept.version).toBe('custom');
+  });
+
+  it('seeds snapshots into SNAPSHOT_DIR and sweeps legacy volume snapshot trees', () => {
+    process.chdir(cwd);
+    const dataDir = path.join(dir, 'volume');
+    const snapshotDir = path.join(dir, 'ephemeral');
+
+    // Legacy layout from before the split: snapshots under DATA_DIR.
+    fs.mkdirSync(path.join(dataDir, 'sa7', 'cb-providers'), { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'sa7', 'cb-providers', 'manifest.json'), '{"legacy":true}');
+    fs.mkdirSync(path.join(dataDir, 'nuvio', 'abc123'), { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'nuvio', 'state.json'), '{}');
+    fs.mkdirSync(path.join(dataDir, 'vega', 'providers', 'Zenda-Cross', 'oldsha'), { recursive: true });
+    // Volume stores that must survive the sweep.
+    fs.writeFileSync(path.join(dataDir, 'vega', 'kv.json'), '{"keep":true}');
+    fs.writeFileSync(path.join(dataDir, 'vega', 'cookies.json'), '{}');
+
+    ensureFleetDirs(makeEnv(dataDir, snapshotDir));
+
+    expect(fs.existsSync(path.join(snapshotDir, 'sa7', 'cb-providers', 'manifest.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dataDir, 'sa7', 'cb-providers'))).toBe(false);
+    expect(fs.existsSync(path.join(dataDir, 'nuvio', 'abc123'))).toBe(false);
+    expect(fs.existsSync(path.join(dataDir, 'nuvio'))).toBe(true);
+    expect(fs.existsSync(path.join(dataDir, 'vega', 'providers'))).toBe(false);
+    expect(fs.readFileSync(path.join(dataDir, 'vega', 'kv.json'), 'utf-8')).toContain('keep');
+    expect(fs.existsSync(path.join(dataDir, 'vega', 'cookies.json'))).toBe(true);
+
+    const srcBaseline = path.join(cwd, 'src/fleets/vega/providers-baseline/Zenda-Cross');
+    if (fs.existsSync(srcBaseline)) {
+      expect(fs.existsSync(path.join(snapshotDir, 'vega', 'providers', 'Zenda-Cross'))).toBe(true);
+    }
   });
 
   it('seeds the Vega Zenda-Cross baseline when missing', () => {

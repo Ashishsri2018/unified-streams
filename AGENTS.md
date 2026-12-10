@@ -33,7 +33,8 @@ npm run verify       # CI only: policy -> icon -> lint -> typecheck -> all tests
 - Upstream/provider failures must return HTTP 200 with `{ "streams": [] }`, never 5xx.
 - Cache only non-empty gateway results: 180s complete, 30s partial, coalesced. Stream responses themselves are `no-store`.
 - Only HTML pages and archives (`.zip`, `.rar`, `.7z`, etc.) go in `externalUrl`; direct playable media and extensionless links stay in `url`. Archives carry both the `🔲` name prefix and the `🖥️` title prefix applied in `src/addon/merge.ts`.
-- SA7 reads providers from `DATA_DIR/sa7/cb-providers` (seeded from the bundled vendor snapshot); the updater replaces that copy atomically and then reloads the worker. Do not update bundled assets at runtime.
+- SA7 reads providers from the snapshot dir (`SNAPSHOT_DIR/sa7/cb-providers`, seeded from the bundled vendor snapshot; `SNAPSHOT_DIR` unset = under `DATA_DIR`); the updater replaces that copy atomically and then reloads the worker. Do not update bundled assets at runtime.
+- Disk: the persistent volume (`DATA_DIR`) holds only small JSON stores (credentials/overrides/runtime/manifest/updater-state/`stats.json` cumulative provider counters + Vega kv/cookies). Provider snapshots live on ephemeral disk (`SNAPSHOT_DIR=/tmp/unified-streams` in both instance profiles + Dockerfile); logs never touch disk (`stdout|cloudflare` only). Do not add snapshot/log/stat-event files to `DATA_DIR`.
 - Client/user rate limiting is not required and must not be added. Do not introduce per-IP/per-user token buckets, 429 throttles, or rate-limit config/env fields; unrelated internal throttles (provider concurrency, Jikan/console rate limits, circuit breakers) are fine.
 - New HTTP/config/env input should pass Zod; `any` is a lint error. Redact secrets and full stream URLs in logs.
 

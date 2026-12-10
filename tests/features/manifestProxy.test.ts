@@ -887,9 +887,9 @@ describe('manifest proxy admin endpoints', () => {
         .send({ match: 'http://insecure.example/' });
       expect(invalid.status).toBe(400);
 
-      const saved = await request(app).post('/admin/api/providers/save').set('Cookie', cookie);
-      expect(saved.status).toBe(200);
-      expect(save).toHaveBeenCalledWith(
+      // Every mutation above auto-saved to Cloudflare; the last snapshot
+      // (after the remove) carries manifest-proxy version 3.
+      expect(save).toHaveBeenLastCalledWith(
         expect.objectContaining({
           version: 0,
           fleets: { sa7: {}, nuvio: {}, vega: {} },
