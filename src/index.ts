@@ -79,10 +79,11 @@ function loadSa7Factory(): (env: NodeJS.ProcessEnv) => FleetInstance {
 async function startFleets(
   env: AppEnv,
   overrides: { getFleet(fleet: Fleet): Record<string, boolean>; getVersion(): number },
-): Promise<() => Promise<void>> {
+): Promise<{ stop: () => Promise<void>; instances: Map<Fleet, FleetInstance> }> {
   const createSa7 = loadSa7Factory();
   const servers: http.Server[] = [];
   const disposers: Array<() => Promise<void>> = [];
+  const instances = new Map<Fleet, FleetInstance>();
 
   for (const fleet of Object.keys(FLEET_PORTS) as Fleet[]) {
     const configuredUrl =
@@ -108,21 +109,25 @@ async function startFleets(
     const server = createInternalServer('127.0.0.1', instance);
     await listen(server, port, '127.0.0.1');
     servers.push(server);
+    instances.set(fleet, instance);
     if (instance.dispose) disposers.push(instance.dispose);
     logger.info('fleet.internal_listening', { fleet, port });
   }
 
-  return async () => {
-    for (const dispose of disposers) {
-      try {
-        await dispose();
-      } catch (error) {
-        logger.debug('fleet.dispose_failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
+  return {
+    instances,
+    stop: async () => {
+      for (const dispose of disposers) {
+        try {
+          await dispose();
+        } catch (error) {
+          logger.debug('fleet.dispose_failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
-    }
-    await Promise.all(servers.map(closeServer));
+      await Promise.all(servers.map(closeServer));
+    },
   };
 }
 
@@ -373,7 +378,7 @@ async function main(): Promise<void> {
     }
   }
 
-  const stopFleets = await startFleets(env, overridesStore);
+  const { stop: stopFleets, instances: fleetInstances } = await startFleets(env, overridesStore);
   scheduler.start();
 
   async function flushStats(): Promise<void> {
@@ -417,6 +422,13 @@ async function main(): Promise<void> {
     runtimeConfigStore,
     getRuntimeConfigStatus: () => runtimeConfigStore.resolve(env).status,
     getRuntimeConfigValues: () => runtimeConfigStore.resolve(env).values,
+    resetAllCircuits: () => {
+      const counts: Record<string, number> = {};
+      for (const fleet of Object.keys(FLEET_PORTS) as Fleet[]) {
+        counts[fleet] = fleetInstances.get(fleet)?.resetCircuits?.() ?? 0;
+      }
+      return counts;
+    },
     remoteSettings,
     ...(manifestProxySecret
       ? {

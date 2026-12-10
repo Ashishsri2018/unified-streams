@@ -28,6 +28,12 @@ export const DEFAULT_SOURCE_REPOS = {
   vega: 'Zenda-Cross/vega-providers',
 } as const;
 
+/** Public web URL for a fleet's upstream repo (Nuvio lives on Codeberg). */
+export function sourceRepoUrl(fleet: 'sa7' | 'nuvio' | 'vega', repo: string): string {
+  const host = fleet === 'nuvio' ? 'codeberg.org' : 'github.com';
+  return `https://${host}/${repo}`;
+}
+
 /**
  * Branch names are interpolated into URL path segments, so accept only a
  * conservative character set with non-empty, non-relative segments.

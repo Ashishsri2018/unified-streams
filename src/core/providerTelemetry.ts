@@ -227,6 +227,20 @@ export class ProviderTelemetry {
     this.providers.clear();
   }
 
+  /** Close every open/half-open circuit without clearing counters. Returns how many were closed. */
+  resetCircuits(): number {
+    let reset = 0;
+    for (const state of this.providers.values()) {
+      if (state.state !== 'closed') reset += 1;
+      state.state = 'closed';
+      state.openedAt = null;
+      state.consecutiveFailures = 0;
+      state.probeInFlight = false;
+      state.probeStartedAt = null;
+    }
+    return reset;
+  }
+
   private stateFor(id: string): TelemetryState {
     let state = this.providers.get(id);
     if (!state) {

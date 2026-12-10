@@ -187,7 +187,16 @@ function createBreaker({ threshold = 3, cooldownMs = 300000, now = Date.now } = 
     return counts;
   }
 
-  return { attempt, record, score, snapshot, summary };
+  function resetCircuits() {
+    let reset = 0;
+    for (const state of providers.values()) {
+      if (state.state !== 'closed') reset += 1;
+      close(state);
+    }
+    return reset;
+  }
+
+  return { attempt, record, score, snapshot, summary, resetCircuits };
 }
 
 module.exports = { createBreaker };

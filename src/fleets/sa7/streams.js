@@ -343,7 +343,12 @@ function createCollector({
     };
   }
 
-  return { collectStreams, collectSubtitles, getRuntimeStats };
+    return {
+      collectStreams,
+      collectSubtitles,
+      getRuntimeStats,
+      resetCircuits: () => breaker.resetCircuits(),
+    };
 }
 
 let defaultCollector = null;
@@ -358,6 +363,7 @@ module.exports = {
   collectStreams: (...args) => getDefaultCollector().collectStreams(...args),
   collectSubtitles: (...args) => getDefaultCollector().collectSubtitles(...args),
   getRuntimeStats: (...args) => getDefaultCollector().getRuntimeStats(...args),
+  resetCircuits: (...args) => getDefaultCollector().resetCircuits(...args),
   normalizeStreamKey,
   dedupe,
 };

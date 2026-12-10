@@ -600,50 +600,10 @@ export const UI_CLIENT_JS = `(function () {
     setText('kpi-providers', providers === null ? 'Unavailable' : String(providers));
     setText('kpi-providers-hint', providers === null ? 'Health data unavailable' : 'reporting');
 
-    var quick = byId('quick-stats');
-    if (quick) {
-      quick.replaceChildren();
-      if (!data) {
-        var retry = document.createElement('span');
-        retry.className = 'muted';
-        retry.textContent = 'Unavailable. ';
-        var link = document.createElement('button');
-        link.type = 'button';
-        link.className = 'btn-ghost';
-        link.setAttribute('data-action', 'health-retry');
-        link.textContent = 'Retry';
-        quick.appendChild(retry);
-        quick.appendChild(link);
-      } else {
-        var metrics = data.metrics || {};
-        var hitRate = metrics.requests ? ((metrics.cacheHits || 0) / metrics.requests * 100).toFixed(1) + '%' : '0.0%';
-        var heap = data.memory && data.memory.heapUsedBytes ? Math.round(data.memory.heapUsedBytes / 1048576) + ' MB' : '-';
-        var stats = [
-          ['Requests', metrics.requests || 0],
-          ['Cache hit rate', hitRate],
-          ['Empty results', metrics.emptyResults || 0],
-          ['Uptime', formatDuration(data.uptimeSec || 0)],
-          ['Memory', heap]
-        ];
-        stats.forEach(function (item) {
-          var chip = document.createElement('span');
-          chip.className = 'chip';
-          chip.textContent = item[0] + ': ' + item[1];
-          quick.appendChild(chip);
-        });
-      }
-      quick.removeAttribute('aria-busy');
-    }
   }
 
   function formatTime(value) {
     try { return new Date(value).toLocaleTimeString(); } catch (error) { return String(value); }
-  }
-
-  function formatDuration(seconds) {
-    var hours = Math.floor(seconds / 3600);
-    var minutes = Math.floor((seconds % 3600) / 60);
-    return hours + 'h ' + minutes + 'm';
   }
 
   function catalogUrlMatches(fleet, entry) {
@@ -954,8 +914,6 @@ export const UI_CLIENT_JS = `(function () {
         }).then(function () {
           trigger.removeAttribute('aria-busy');
         });
-      } else if (action === 'health-retry') {
-        fetchHealth(true);
       } else if (action === 'catalog-retry') {
         loadCatalog(true);
       } else if (action === 'catalog-clear') {

@@ -11,6 +11,7 @@ import {
   BRANCH_FALLBACK_TTL_MS,
   BRANCH_RESOLUTION_TTL_MS,
   DEFAULT_BRANCH,
+  sourceRepoUrl,
 } from './sources.js';
 import { WorkerClient } from '../workerClient.js';
 import { WorkerSnapshot } from '../telemetry.js';
@@ -365,7 +366,15 @@ export class UpdaterScheduler {
   }
 
   getStatus(fleet: 'sa7' | 'nuvio' | 'vega'): WorkerSnapshot {
-    return this.stateStores[fleet].toSnapshot(this.refreshing.has(fleet));
+    const sourceByFleet = {
+      sa7: this.options.sa7Source,
+      nuvio: this.options.nuvioSource,
+      vega: this.options.vegaSource,
+    };
+    return {
+      ...this.stateStores[fleet].toSnapshot(this.refreshing.has(fleet)),
+      upstreamUrl: sourceRepoUrl(fleet, sourceByFleet[fleet]),
+    };
   }
 
   stop(): void {

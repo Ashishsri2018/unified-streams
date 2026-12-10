@@ -153,12 +153,13 @@ describe('provider policy derivation', () => {
     expect(policy.locked).toContain('torrentio');
     expect(policy.locked).toContain('mxplayer');
     // maelith runs a synchronous proof-of-work that blocks the shared event
-    // loop; it is hard-locked in every profile (not just Beamup-denied).
-    expect(policy.locked).toContain('maelith');
+    // loop; it is no longer hard-locked so operators can disable it manually
+    // via /admin overrides instead.
+    expect(policy.locked).not.toContain('maelith');
     expect(isProviderEnabledByPolicy('torrentio', policy)).toBe(false);
-    expect(isProviderEnabledByPolicy('maelith', policy)).toBe(false);
+    expect(isProviderEnabledByPolicy('maelith', policy)).toBe(true);
     const maelithOverride = parseProviderPolicyPayload(
-      JSON.stringify({ ...policy, overrides: { maelith: true } }),
+      JSON.stringify({ ...policy, overrides: { maelith: false } }),
     );
     expect(isProviderEnabledByPolicy('maelith', maelithOverride)).toBe(false);
     expect(isProviderEnabledByPolicy('animeworld', policy)).toBe(true);

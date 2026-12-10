@@ -224,5 +224,6 @@ export function createNuvioHandlers(fleetEnv: NodeJS.ProcessEnv): FleetInstance 
       providers: handleProviders,
       selectProviders: handleSelectProviders,
     },
+    resetCircuits: () => pipeline.resetCircuits(),
   };
 }

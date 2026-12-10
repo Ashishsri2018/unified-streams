@@ -131,4 +131,8 @@ export class ProviderMetrics {
     this.telemetry.reset();
     this.latencies.clear();
   }
+
+  resetCircuits(): number {
+    return this.telemetry.resetCircuits();
+  }
 }

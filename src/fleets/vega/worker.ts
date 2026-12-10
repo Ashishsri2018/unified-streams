@@ -281,6 +281,7 @@ export async function createVegaHandlers(fleetEnv: NodeJS.ProcessEnv): Promise<F
       providers: handleProviders,
       selectProviders: handleSelectProviders,
     },
+    resetCircuits: () => pipeline?.resetCircuits() ?? 0,
     dispose: async () => {
       pipeline?.dispose();
       if (runtime) await runtime.dispose();

@@ -35,6 +35,13 @@ export const RUNTIME_CONFIG_FIELDS = [
   'residentialProxyPassword',
   'residentialProxyHosts',
   'residentialProxyTimeoutMs',
+  'backendTimeoutMs',
+  'globalDeadlineMs',
+  'searchTimeoutMs',
+  'scraperConcurrency',
+  'sa7Concurrency',
+  'circuitFailureThreshold',
+  'circuitCooldownMs',
 ] as const;
 
 export type RuntimeConfigField = (typeof RUNTIME_CONFIG_FIELDS)[number];
@@ -55,6 +62,13 @@ export interface RuntimeConfigValues {
   residentialProxyPassword: string | undefined;
   residentialProxyHosts: string | undefined;
   residentialProxyTimeoutMs: number | undefined;
+  backendTimeoutMs: number | undefined;
+  globalDeadlineMs: number | undefined;
+  searchTimeoutMs: number | undefined;
+  scraperConcurrency: number | undefined;
+  sa7Concurrency: number | undefined;
+  circuitFailureThreshold: number | undefined;
+  circuitCooldownMs: number | undefined;
 }
 
 export interface RuntimeConfigFieldStatus {
@@ -168,6 +182,37 @@ const NullableTimeoutMsSchema = z.preprocess(
   z.union([z.number().int().min(1000).max(120000), z.null()]),
 );
 
+function nullableIntSchema(min: number, max: number) {
+  return z.preprocess(
+    (value) => {
+      if (value === undefined || value === null || value === '') return null;
+      if (typeof value === 'string' && value.trim()) return Number(value);
+      return value;
+    },
+    z.union([z.number().int().min(min).max(max), z.null()]),
+  );
+}
+
+const BackendTimeoutMsSchema = nullableIntSchema(500, 300000);
+const GlobalDeadlineMsSchema = nullableIntSchema(1000, 300000);
+const SearchTimeoutMsSchema = nullableIntSchema(1000, 300000);
+const ConcurrencySchema = nullableIntSchema(1, 1000);
+const CircuitFailureThresholdSchema = nullableIntSchema(1, 1000);
+const CircuitCooldownMsSchema = nullableIntSchema(1000, 3600000);
+
+// Numeric fields with no schema-default fallback: unset/cleared falls back to
+// the env/profile value at resolve time (never to a hardcoded default), so
+// clearing an admin override restores deploy-time configuration.
+const NUMBER_FIELDS = new Set<RuntimeConfigField>([
+  'backendTimeoutMs',
+  'globalDeadlineMs',
+  'searchTimeoutMs',
+  'scraperConcurrency',
+  'sa7Concurrency',
+  'circuitFailureThreshold',
+  'circuitCooldownMs',
+]);
+
 export const RuntimeConfigPatchSchema = z.object({
   cloudflareWorkerUrl: NullableHttpsOriginSchema.optional(),
   cloudflareToken: NullableStringSchema.optional(),
@@ -182,6 +227,13 @@ export const RuntimeConfigPatchSchema = z.object({
   residentialProxyPassword: NullableStringSchema.optional(),
   residentialProxyHosts: NullableStringSchema.optional(),
   residentialProxyTimeoutMs: NullableTimeoutMsSchema.optional(),
+  backendTimeoutMs: BackendTimeoutMsSchema.optional(),
+  globalDeadlineMs: GlobalDeadlineMsSchema.optional(),
+  searchTimeoutMs: SearchTimeoutMsSchema.optional(),
+  scraperConcurrency: ConcurrencySchema.optional(),
+  sa7Concurrency: ConcurrencySchema.optional(),
+  circuitFailureThreshold: CircuitFailureThresholdSchema.optional(),
+  circuitCooldownMs: CircuitCooldownMsSchema.optional(),
 });
 
 const RuntimeConfigFileSchema = RuntimeConfigPatchSchema.extend({
@@ -203,6 +255,13 @@ const ENV_KEYS: Record<RuntimeConfigField, keyof AppEnv> = {
   residentialProxyPassword: 'RESIDENTIAL_PROXY_PASSWORD',
   residentialProxyHosts: 'RESIDENTIAL_PROXY_HOSTS',
   residentialProxyTimeoutMs: 'RESIDENTIAL_PROXY_TIMEOUT_MS',
+  backendTimeoutMs: 'BACKEND_TIMEOUT_MS',
+  globalDeadlineMs: 'GLOBAL_DEADLINE_MS',
+  searchTimeoutMs: 'SEARCH_TIMEOUT_MS',
+  scraperConcurrency: 'SCRAPER_CONCURRENCY',
+  sa7Concurrency: 'SA7_CONCURRENCY',
+  circuitFailureThreshold: 'CIRCUIT_FAILURE_THRESHOLD',
+  circuitCooldownMs: 'CIRCUIT_COOLDOWN_MS',
 };
 
 const BOOLEAN_DEFAULTS: Partial<Record<RuntimeConfigField, boolean>> = {
@@ -229,6 +288,9 @@ function parseFile(raw: unknown): RuntimeConfigFile {
 }
 
 function normalizeValue(field: RuntimeConfigField, value: JsonConfigValue | undefined): JsonConfigValue {
+  if (NUMBER_FIELDS.has(field)) {
+    return typeof value === 'number' ? value : null;
+  }
   if (NUMBER_DEFAULTS[field] !== undefined) {
     return typeof value === 'number' ? value : null;
   }
@@ -268,6 +330,13 @@ function emptyStatus(): RuntimeConfigStatus {
         source: 'env',
         value: 10_000,
       },
+      backendTimeoutMs: { configured: false, source: 'unset' },
+      globalDeadlineMs: { configured: false, source: 'unset' },
+      searchTimeoutMs: { configured: false, source: 'unset' },
+      scraperConcurrency: { configured: false, source: 'unset' },
+      sa7Concurrency: { configured: false, source: 'unset' },
+      circuitFailureThreshold: { configured: false, source: 'unset' },
+      circuitCooldownMs: { configured: false, source: 'unset' },
     },
   };
 }
@@ -309,6 +378,13 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       residentialProxyPassword: NullableStringSchema,
       residentialProxyHosts: NullableStringSchema,
       residentialProxyTimeoutMs: NullableTimeoutMsSchema,
+      backendTimeoutMs: BackendTimeoutMsSchema,
+      globalDeadlineMs: GlobalDeadlineMsSchema,
+      searchTimeoutMs: SearchTimeoutMsSchema,
+      scraperConcurrency: ConcurrencySchema,
+      sa7Concurrency: ConcurrencySchema,
+      circuitFailureThreshold: CircuitFailureThresholdSchema,
+      circuitCooldownMs: CircuitCooldownMsSchema,
     };
     const values: RuntimeConfigFile['values'] = {};
     for (const field of RUNTIME_CONFIG_FIELDS) {
@@ -379,6 +455,13 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       | 'RESIDENTIAL_PROXY_PASSWORD'
       | 'RESIDENTIAL_PROXY_HOSTS'
       | 'RESIDENTIAL_PROXY_TIMEOUT_MS'
+      | 'BACKEND_TIMEOUT_MS'
+      | 'GLOBAL_DEADLINE_MS'
+      | 'SEARCH_TIMEOUT_MS'
+      | 'SCRAPER_CONCURRENCY'
+      | 'SA7_CONCURRENCY'
+      | 'CIRCUIT_FAILURE_THRESHOLD'
+      | 'CIRCUIT_COOLDOWN_MS'
     >,
   ): RuntimeConfigResolution {
     const resolved: Record<RuntimeConfigField, string | number | boolean | undefined> = {
@@ -395,6 +478,13 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       residentialProxyPassword: undefined,
       residentialProxyHosts: undefined,
       residentialProxyTimeoutMs: undefined,
+      backendTimeoutMs: undefined,
+      globalDeadlineMs: undefined,
+      searchTimeoutMs: undefined,
+      scraperConcurrency: undefined,
+      sa7Concurrency: undefined,
+      circuitFailureThreshold: undefined,
+      circuitCooldownMs: undefined,
     };
     const status = emptyStatus();
     const file = this.get();
@@ -431,6 +521,29 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
             source: 'env',
             value,
           };
+        }
+        continue;
+      }
+
+      if (NUMBER_FIELDS.has(field)) {
+        if (hasOwn(file.values, field)) {
+          const stored = file.values[field];
+          if (typeof stored === 'number') {
+            resolved[field] = stored;
+            status.fields[field] = { configured: true, source: 'file', value: stored };
+          } else {
+            resolved[field] = undefined;
+            status.fields[field] = { configured: false, source: 'cleared' };
+          }
+        } else {
+          const envValue = env[ENV_KEYS[field] as keyof typeof env];
+          if (typeof envValue === 'number') {
+            resolved[field] = envValue;
+            status.fields[field] = { configured: true, source: 'env', value: envValue };
+          } else {
+            resolved[field] = undefined;
+            status.fields[field] = { configured: false, source: 'unset' };
+          }
         }
         continue;
       }
@@ -535,6 +648,31 @@ export function applyRuntimeConfigToEnv(
   }
   if (managed.has('residentialProxyTimeoutMs')) {
     env.RESIDENTIAL_PROXY_TIMEOUT_MS = values.residentialProxyTimeoutMs ?? 10_000;
+  }
+
+  // Timeout/concurrency/circuit overrides: a stored number wins over
+  // env/profile; cleared (undefined) leaves the env value untouched so the
+  // deploy-time profile value applies again.
+  if (managed.has('backendTimeoutMs') && typeof values.backendTimeoutMs === 'number') {
+    env.BACKEND_TIMEOUT_MS = values.backendTimeoutMs;
+  }
+  if (managed.has('globalDeadlineMs') && typeof values.globalDeadlineMs === 'number') {
+    env.GLOBAL_DEADLINE_MS = values.globalDeadlineMs;
+  }
+  if (managed.has('searchTimeoutMs') && typeof values.searchTimeoutMs === 'number') {
+    env.SEARCH_TIMEOUT_MS = values.searchTimeoutMs;
+  }
+  if (managed.has('scraperConcurrency') && typeof values.scraperConcurrency === 'number') {
+    env.SCRAPER_CONCURRENCY = values.scraperConcurrency;
+  }
+  if (managed.has('sa7Concurrency') && typeof values.sa7Concurrency === 'number') {
+    env.SA7_CONCURRENCY = values.sa7Concurrency;
+  }
+  if (managed.has('circuitFailureThreshold') && typeof values.circuitFailureThreshold === 'number') {
+    env.CIRCUIT_FAILURE_THRESHOLD = values.circuitFailureThreshold;
+  }
+  if (managed.has('circuitCooldownMs') && typeof values.circuitCooldownMs === 'number') {
+    env.CIRCUIT_COOLDOWN_MS = values.circuitCooldownMs;
   }
 
   applyDerivedSecrets(env);

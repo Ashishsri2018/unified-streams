@@ -624,6 +624,10 @@ export class StreamPipeline implements StreamHandlerApi {
     this.streamCache.clear();
   }
 
+  resetCircuits(): number {
+    return this.telemetry.resetCircuits();
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;

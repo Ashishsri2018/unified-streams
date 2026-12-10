@@ -65,6 +65,7 @@ export interface FleetInstance {
   internalToken: string;
   handlers: FleetHandlers;
   dispose?: () => Promise<void>;
+  resetCircuits?: () => number;
 }
 
 export function sendJson(

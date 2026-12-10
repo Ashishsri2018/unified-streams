@@ -19,6 +19,7 @@ describe('readSystemDisk', () => {
       totalBytes: 409600,
       freeBytes: 163840,
       availableBytes: 122880,
+      usedBytes: null,
     });
   });
 
@@ -32,6 +33,7 @@ describe('readSystemDisk', () => {
       totalBytes: null,
       freeBytes: null,
       availableBytes: null,
+      usedBytes: null,
     });
   });
 

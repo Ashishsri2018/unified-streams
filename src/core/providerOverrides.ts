@@ -184,6 +184,19 @@ export class ProviderOverridesStore {
     });
   }
 
+  resetAll(): { file: ProviderOverridesFile; cleared: number } {
+    const cleared = FLEETS.reduce(
+      (total, fleet) => total + Object.keys(this.state.fleets[fleet]).length,
+      0,
+    );
+    const file = this.persist({
+      version: this.state.version + 1,
+      updatedAt: new Date().toISOString(),
+      fleets: { sa7: {}, nuvio: {}, vega: {} },
+    });
+    return { file, cleared };
+  }
+
   private persist(next: ProviderOverridesFile): ProviderOverridesFile {
     writeFileAtomicSync(this.filePath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
     this.state = next;

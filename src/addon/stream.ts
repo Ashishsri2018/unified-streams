@@ -71,6 +71,7 @@ export interface StreamHandlerContext {
   runtimeConfigStore?: RuntimeConfigStore;
   getRuntimeConfigStatus?: () => RuntimeConfigStatus;
   getRuntimeConfigValues?: () => RuntimeConfigValues;
+  resetAllCircuits?: () => Record<string, number>;
   remoteSettings?: RemoteSettingsClient;
   adminSettings?: AdminRuntimeSettings;
   manifestProxy?: ManifestProxyRuntime;

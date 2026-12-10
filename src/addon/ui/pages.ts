@@ -161,10 +161,6 @@ function overviewPanel(): string {
         <p class="inline-status" id="overview-install-status" role="status"></p>
         <p class="card-note">Settings are encoded in the link. Nothing is saved on the server.</p>
       </div>
-      <div class="card">
-        <div class="card-head"><div><h3>Quick stats</h3><p class="card-sub">From /health, refreshed when you return here.</p></div></div>
-        <div class="chip-row" id="quick-stats" aria-busy="true"><span class="skeleton skeleton-row" aria-hidden="true"></span><span class="skeleton skeleton-row" aria-hidden="true"></span></div>
-      </div>
     </div>
   </section>`;
 }

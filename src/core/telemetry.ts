@@ -31,6 +31,7 @@ export interface WorkerSnapshot {
   ageMs: number | null;
   refreshing: boolean;
   lastError: string | null;
+  upstreamUrl?: string | null;
 }
 
 export interface WorkerHealth {
@@ -69,6 +70,7 @@ export interface ComponentHealthInfo {
     restarts?: number;
   };
   updater?: WorkerSnapshot;
+  upstreamUrl?: string | null;
   error?: string;
 }
 

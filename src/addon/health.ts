@@ -18,7 +18,7 @@ import {
 } from '../core/statsStore.js';
 import { StreamHandlerContext } from './stream.js';
 import { logger } from '../core/logger.js';
-import { readSystemDisk, type SystemDisk } from '../core/systemDisk.js';
+import { readDataDirUsage, readSystemDisk, type SystemDisk } from '../core/systemDisk.js';
 import { readSystemMemory } from '../core/systemMemory.js';
 
 function normalizeLastError(value: unknown): string | null {
@@ -66,6 +66,7 @@ export function aggregateFleetProviders(
     const fleetUpdater = updater ? updater[name] : undefined;
     const updaterError = fleetUpdater ? normalizeLastError(fleetUpdater.lastError) : null;
     const circuitsOpen = !isError && fleetHealth.providers?.circuits ? fleetHealth.providers.circuits.open : 0;
+    const snapshotUpstream = !isError ? fleetHealth.snapshot?.upstreamUrl : undefined;
 
     let status: 'ok' | 'degraded' | 'error';
     let errorMessage: string | undefined;
@@ -103,6 +104,7 @@ export function aggregateFleetProviders(
         restarts: 0,
       },
       updater: fleetUpdater,
+      upstreamUrl: fleetUpdater?.upstreamUrl ?? snapshotUpstream ?? null,
       error: errorMessage,
     });
 
@@ -194,15 +196,21 @@ export function aggregateFleetProviders(
   };
 }
 
-function readDisk(dataDir?: string): SystemDisk {
+async function readDisk(dataDir?: string): Promise<SystemDisk> {
   const candidates = [dataDir, process.env.DATA_DIR, process.cwd()].filter(
     (value): value is string => Boolean(value),
   );
+  let disk: SystemDisk | null = null;
   for (const candidate of candidates) {
-    const disk = readSystemDisk(candidate);
-    if (disk.totalBytes !== null) return disk;
+    const result = readSystemDisk(candidate);
+    if (result.totalBytes !== null) {
+      disk = result;
+      break;
+    }
   }
-  return readSystemDisk(candidates[0] ?? process.cwd());
+  disk ??= readSystemDisk(candidates[0] ?? process.cwd());
+  const usagePath = dataDir ?? process.env.DATA_DIR ?? disk.path;
+  return { ...disk, usedBytes: await readDataDirUsage(usagePath) };
 }
 
 export async function buildHealthReport(ctx: StreamHandlerContext, startedAt: number): Promise<GatewayHealth> {
@@ -289,7 +297,7 @@ export async function buildHealthReport(ctx: StreamHandlerContext, startedAt: nu
       peakRssBytes: maxRssKb > 0 ? maxRssKb * 1024 : null,
       system: readSystemMemory(),
     },
-    disk: readDisk(ctx.dataDir),
+    disk: await readDisk(ctx.dataDir),
   };
 }
 

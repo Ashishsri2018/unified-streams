@@ -151,6 +151,7 @@ describe('provider admin gateway', () => {
     remoteSettings?: RemoteSettingsClient,
     credentialsStore?: ProviderCredentialsStore,
     runtimeConfigStore?: RuntimeConfigStore,
+    resetAllCircuits?: () => Record<string, number>,
   ) {
     const ctx: StreamHandlerContext = {
       cache: new GatewayStreamCache(),
@@ -185,9 +186,24 @@ describe('provider admin gateway', () => {
                 SEGMENT_PROXY_BASE_URL: undefined,
                 SEGMENT_PROXY_TOKEN_TTL_MS: 3_600_000,
                 MANIFEST_PROXY_SECRET: undefined,
+                LOG_SINK: 'stdout',
+                RESIDENTIAL_PROXY_ENABLED: undefined,
+                RESIDENTIAL_PROXY_URL: undefined,
+                RESIDENTIAL_PROXY_USERNAME: undefined,
+                RESIDENTIAL_PROXY_PASSWORD: undefined,
+                RESIDENTIAL_PROXY_HOSTS: undefined,
+                RESIDENTIAL_PROXY_TIMEOUT_MS: 10_000,
+                BACKEND_TIMEOUT_MS: 12000,
+                GLOBAL_DEADLINE_MS: 13000,
+                SEARCH_TIMEOUT_MS: 10000,
+                SCRAPER_CONCURRENCY: 30,
+                SA7_CONCURRENCY: 30,
+                CIRCUIT_FAILURE_THRESHOLD: 3,
+                CIRCUIT_COOLDOWN_MS: 300000,
               }).status,
           }
         : {}),
+      ...(resetAllCircuits ? { resetAllCircuits } : {}),
       adminSettings: {
         instanceProfile: 'generic',
         backendTimeoutMs: 12000,
@@ -232,6 +248,14 @@ describe('provider admin gateway', () => {
     expect(authed.text).toContain('System resources');
     expect(authed.text).toContain('id="health-uptime"');
     expect(authed.text).toContain('id="disk-free"');
+    expect(authed.text).toContain('id="disk-used"');
+    expect(authed.text).toContain('id="search-clear"');
+    expect(authed.text).toContain('aria-label="Clear provider filter"');
+    expect(authed.text).toContain('id="providers-reset-all"');
+    expect(authed.text).toContain('id="circuits-reset"');
+    expect(authed.text).toContain('providers-table');
+    expect(authed.text).toContain('sortProviderRows');
+    expect(authed.text).toContain('Last updated');
     expect(authed.text).toContain('.credential .clear input[type="checkbox"]');
   });
 
@@ -282,6 +306,39 @@ describe('provider admin gateway', () => {
     expect(reset.status).toBe(200);
     expect(store.getFleet('sa7')).toEqual({});
     expect(store.getVersion()).toBe(2);
+  });
+
+  it('reset-all clears every provider override in one version bump', async () => {
+    const app = makeApp('secret-token');
+    const login = await request(app).post('/admin/login').type('form').send({ token: 'secret-token' });
+    const cookie = login.headers['set-cookie']?.[0] ?? '';
+    store.setOverride('sa7', 'alpha', false);
+    store.setOverride('nuvio', 'alpha', false);
+    const versionBefore = store.getVersion();
+    workers.sa7.setProviderSelection.mockClear();
+    workers.nuvio.setProviderSelection.mockClear();
+    workers.vega.setProviderSelection.mockClear();
+
+    const res = await request(app)
+      .post('/admin/api/providers/reset-all')
+      .set('Cookie', cookie)
+      .send({});
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.cleared).toBe(2);
+    expect(res.body.version).toBe(versionBefore + 1);
+    expect(store.get()).toMatchObject({ fleets: { sa7: {}, nuvio: {}, vega: {} } });
+    expect(workers.sa7.setProviderSelection).toHaveBeenCalledWith({}, versionBefore + 1);
+    expect(workers.nuvio.setProviderSelection).toHaveBeenCalledWith({}, versionBefore + 1);
+    expect(workers.vega.setProviderSelection).toHaveBeenCalledWith({}, versionBefore + 1);
+
+    const empty = await request(app)
+      .post('/admin/api/providers/reset-all')
+      .set('Cookie', cookie)
+      .send({});
+    expect(empty.status).toBe(200);
+    expect(empty.body.cleared).toBe(0);
+    expect(store.getVersion()).toBe(versionBefore + 1);
   });
 
   it('auto-saves provider toggles to disk and Cloudflare (no manual save)', async () => {
@@ -663,6 +720,97 @@ describe('provider admin gateway', () => {
       expect(values.residentialProxyEnabled).toBe(true);
       expect(values.residentialProxyUrl).toBe('http://home.example:3128');
       expect(values.residentialProxyTimeoutMs).toBe(20000);
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it('resets all circuits via the admin endpoint', async () => {
+    const resetAllCircuits = vi.fn(() => ({ sa7: 1, nuvio: 2, vega: 0 }));
+    const app = makeApp('secret-token', undefined, undefined, undefined, resetAllCircuits);
+    const login = await request(app).post('/admin/login').type('form').send({ token: 'secret-token' });
+    const cookie = login.headers['set-cookie']?.[0] ?? '';
+    const page = await request(app).get('/admin').set('Cookie', cookie);
+    expect(page.text).toContain('id="circuits-reset"');
+    expect(page.text).toContain('/admin/api/circuits/reset');
+    expect(page.text).toContain('data-tab-btn="proxy"');
+    expect(page.text).toContain('data-tab-btn="settings"');
+
+    const res = await request(app)
+      .post('/admin/api/circuits/reset')
+      .set('Cookie', cookie)
+      .send({});
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, reset: 3, fleets: { sa7: 1, nuvio: 2, vega: 0 } });
+    expect(resetAllCircuits).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists timeout overrides, validates search < backend, and clearing restores env', async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-timeouts-'));
+    try {
+      const runtimeConfigStore = createRuntimeConfigStore({ dataDir: configDir });
+      runtimeConfigStore.load();
+      const app = makeApp('secret-token', undefined, undefined, runtimeConfigStore);
+      const login = await request(app).post('/admin/login').type('form').send({ token: 'secret-token' });
+      const cookie = login.headers['set-cookie']?.[0] ?? '';
+      const page = await request(app).get('/admin').set('Cookie', cookie);
+      expect(page.text).toContain('id="runtime-backendTimeoutMs"');
+      expect(page.text).toContain('id="timeouts-save"');
+      expect(page.text).not.toContain('Timeouts are deploy-time settings');
+      expect(page.text).toContain('id="integrations-section" data-tab="proxy"');
+      expect(page.text).toContain('Stream proxy via Cloudflare (segments &amp; manifests)');
+      expect(page.text).toContain('Addon egress proxy (residential IP)');
+
+      const saved = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ backendTimeoutMs: 60000, scraperConcurrency: 50 });
+      expect(saved.status).toBe(200);
+      expect(saved.body.restartRequired).toBe(true);
+      expect(runtimeConfigStore.get().values.backendTimeoutMs).toBe(60000);
+      expect(runtimeConfigStore.get().values.scraperConcurrency).toBe(50);
+
+      const invalid = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ searchTimeoutMs: 70000 });
+      expect(invalid.status).toBe(400);
+      expect(invalid.body.error).toContain('searchTimeoutMs');
+
+      const cleared = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ backendTimeoutMs: null });
+      expect(cleared.status).toBe(200);
+
+      const resolution = runtimeConfigStore.resolve({
+        CLOUDFLARE_WORKER_URL: undefined,
+        CLOUDFLARE_TOKEN: undefined,
+        SEGMENT_PROXY_BASE_URL: undefined,
+        SEGMENT_PROXY_TOKEN_TTL_MS: 3_600_000,
+        MANIFEST_PROXY_TOKEN_TTL_MS: 6_000_000,
+        MANIFEST_PROXY_SECRET: undefined,
+        LOG_SINK: 'stdout',
+        RESIDENTIAL_PROXY_ENABLED: undefined,
+        RESIDENTIAL_PROXY_URL: undefined,
+        RESIDENTIAL_PROXY_USERNAME: undefined,
+        RESIDENTIAL_PROXY_PASSWORD: undefined,
+        RESIDENTIAL_PROXY_HOSTS: undefined,
+        RESIDENTIAL_PROXY_TIMEOUT_MS: 10_000,
+        BACKEND_TIMEOUT_MS: 45000,
+        GLOBAL_DEADLINE_MS: 50000,
+        SEARCH_TIMEOUT_MS: 30000,
+        SCRAPER_CONCURRENCY: 40,
+        SA7_CONCURRENCY: 40,
+        CIRCUIT_FAILURE_THRESHOLD: 3,
+        CIRCUIT_COOLDOWN_MS: 300000,
+      });
+      expect(resolution.values.backendTimeoutMs).toBeUndefined();
+      expect(resolution.values.scraperConcurrency).toBe(50);
+      expect(resolution.status.fields.backendTimeoutMs).toMatchObject({
+        configured: false,
+        source: 'cleared',
+      });
     } finally {
       fs.rmSync(configDir, { recursive: true, force: true });
     }

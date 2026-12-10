@@ -5,6 +5,11 @@ import path from 'node:path';
 import { isProviderEnabled, selectEnabledProviders, findDepartedProviderIds } from '../../src/core/policy.js';
 import { CircuitBreaker, clampTimeout } from '../../src/core/concurrency.js';
 import { deriveFleetEnv, loadAppEnv, resolveSnapshotDir } from '../../src/core/env.js';
+import {
+  applyRuntimeConfigToEnv,
+  createRuntimeConfigStore,
+} from '../../src/core/runtimeConfig.js';
+import { readDataDirUsage } from '../../src/core/systemDisk.js';
 
 describe('provider policy and concurrency', () => {
   it('enforces shared allow and deny provider selection', () => {
@@ -414,5 +419,56 @@ describe('provider policy and concurrency', () => {
     const defaultEnv = deriveFleetEnv(loadAppEnv({}), 'nuvio', 7002);
     expect(defaultEnv.RESIDENTIAL_PROXY_ENABLED).toBe('false');
     expect(defaultEnv.RESIDENTIAL_PROXY_HOSTS).toContain('hubcloud.');
+  });
+});
+
+describe('data dir usage and runtime numeric overrides', () => {
+  it('sums regular file sizes under DATA_DIR and returns null for missing dirs', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'datadir-usage-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'a.json'), 'x'.repeat(100));
+      fs.mkdirSync(path.join(dir, 'vega'));
+      fs.writeFileSync(path.join(dir, 'vega', 'kv.json'), 'y'.repeat(50));
+      expect(await readDataDirUsage(dir)).toBe(150);
+      expect(await readDataDirUsage(path.join(dir, 'missing'))).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('stored timeout overrides win over env; cleared overrides leave env untouched', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-numeric-'));
+    try {
+      const store = createRuntimeConfigStore({ dataDir: dir });
+      store.load();
+      store.update({ backendTimeoutMs: 60000, circuitCooldownMs: 120000 });
+      const profile = {
+        BACKEND_TIMEOUT_MS: '45000',
+        GLOBAL_DEADLINE_MS: '50000',
+        SEARCH_TIMEOUT_MS: '30000',
+        SCRAPER_CONCURRENCY: '40',
+        SA7_CONCURRENCY: '40',
+        CIRCUIT_FAILURE_THRESHOLD: '3',
+        CIRCUIT_COOLDOWN_MS: '300000',
+      };
+      const env = loadAppEnv(profile);
+      const resolution = store.resolve(env);
+      expect(resolution.values.backendTimeoutMs).toBe(60000);
+      expect(resolution.values.globalDeadlineMs).toBe(50000);
+      applyRuntimeConfigToEnv(env, resolution);
+      expect(env.BACKEND_TIMEOUT_MS).toBe(60000);
+      expect(env.CIRCUIT_COOLDOWN_MS).toBe(120000);
+      expect(env.SCRAPER_CONCURRENCY).toBe(40);
+
+      store.update({ backendTimeoutMs: null });
+      const cleared = store.resolve(loadAppEnv(profile));
+      expect(cleared.values.backendTimeoutMs).toBeUndefined();
+      const env2 = loadAppEnv(profile);
+      applyRuntimeConfigToEnv(env2, cleared);
+      expect(env2.BACKEND_TIMEOUT_MS).toBe(45000);
+      expect(env2.CIRCUIT_COOLDOWN_MS).toBe(120000);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

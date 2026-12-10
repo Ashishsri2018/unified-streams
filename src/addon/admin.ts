@@ -132,6 +132,13 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       RESIDENTIAL_PROXY_PASSWORD: undefined,
       RESIDENTIAL_PROXY_HOSTS: undefined,
       RESIDENTIAL_PROXY_TIMEOUT_MS: 10_000,
+      BACKEND_TIMEOUT_MS: 12000,
+      GLOBAL_DEADLINE_MS: 13000,
+      SEARCH_TIMEOUT_MS: 10000,
+      SCRAPER_CONCURRENCY: 30,
+      SA7_CONCURRENCY: 30,
+      CIRCUIT_FAILURE_THRESHOLD: 3,
+      CIRCUIT_COOLDOWN_MS: 300000,
     }).status;
   }
 
@@ -286,6 +293,7 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
         ...(credentialsStore ? { credentials: currentCredentialStatus() } : {}),
         ...(runtimeConfigStore ? { integrations: currentRuntimeConfigStatus() } : {}),
         ...(runtimeConfigStore ? { residential: currentRuntimeConfigStatus() } : {}),
+        ...(runtimeConfigStore ? { timeouts: currentRuntimeConfigStatus() } : {}),
       }),
     );
   });
@@ -397,6 +405,25 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
     if (changed.length === 0) {
       res.status(400).json({ error: 'No runtime config fields supplied' });
       return;
+    }
+    if ('backendTimeoutMs' in parsed.data || 'searchTimeoutMs' in parsed.data) {
+      const current = ctx.getRuntimeConfigValues?.() ?? runtimeConfigStore.get().values;
+      const backendTimeoutMs =
+        typeof parsed.data.backendTimeoutMs === 'number'
+          ? parsed.data.backendTimeoutMs
+          : current.backendTimeoutMs;
+      const searchTimeoutMs =
+        typeof parsed.data.searchTimeoutMs === 'number'
+          ? parsed.data.searchTimeoutMs
+          : current.searchTimeoutMs;
+      if (
+        typeof backendTimeoutMs === 'number' &&
+        typeof searchTimeoutMs === 'number' &&
+        searchTimeoutMs >= backendTimeoutMs
+      ) {
+        res.status(400).json({ error: 'searchTimeoutMs must be less than backendTimeoutMs' });
+        return;
+      }
     }
 
     await serialize(async () => {
@@ -583,6 +610,129 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
           if (!res.headersSent) {
             res.status(500).json({ ok: false, error: 'Provider toggle failed' });
           }
+        }
+      });
+    },
+  );
+
+  router.post(
+    '/api/providers/reset-all',
+    express.json({ limit: '8kb' }),
+    async (req, res) => {
+      if (!sameOrigin(req)) {
+        logger.warn('admin.origin_rejected', {
+          origin: req.header('origin')?.slice(0, 200),
+          host: req.header('host'),
+          forwardedHost: req.header('x-forwarded-host'),
+          route: 'providers_reset_all',
+        });
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      await serialize(async () => {
+        try {
+          const previousVersion = overrides.getVersion();
+          const version = previousVersion + 1;
+          const previous = Object.fromEntries(
+            FLEETS.map((fleet) => [fleet, overrides.getFleet(fleet)]),
+          ) as Record<FleetName, Record<string, boolean>>;
+          const cleared = FLEETS.reduce(
+            (total, fleet) => total + Object.keys(previous[fleet]).length,
+            0,
+          );
+          if (cleared === 0) {
+            res.status(200).json({ ok: true, version: previousVersion, cleared: 0 });
+            return;
+          }
+
+          const pushed: FleetName[] = [];
+          for (const fleet of FLEETS) {
+            const selection = await ctx.workers[fleet].setProviderSelection({}, version);
+            if (!selection.ok) {
+              for (const rollback of pushed) {
+                await ctx.workers[rollback]
+                  .setProviderSelection(previous[rollback], previousVersion)
+                  .catch(() => undefined);
+              }
+              res.status(502).json({
+                ok: false,
+                version,
+                error: selection.error ?? `worker rejected provider selection for ${fleet}`,
+              });
+              return;
+            }
+            pushed.push(fleet);
+          }
+
+          let reset: ReturnType<typeof overrides.resetAll>;
+          try {
+            reset = overrides.resetAll();
+          } catch (error) {
+            for (const fleet of FLEETS) {
+              await ctx.workers[fleet]
+                .setProviderSelection(previous[fleet], previousVersion)
+                .catch(() => undefined);
+            }
+            logger.error('admin.persist_failed', error, { route: 'providers_reset_all' });
+            res.status(500).json({ ok: false, error: 'Failed to persist provider overrides' });
+            return;
+          }
+
+          ctx.cache.clear();
+          const remoteSaved = await saveRemoteSnapshotBestEffort({
+            route: 'providers_reset_all',
+          });
+          logger.info('admin.providers_reset_all', {
+            cleared: reset.cleared,
+            version: reset.file.version,
+            remoteSaved,
+          });
+          res.status(200).json({
+            ok: true,
+            version: reset.file.version,
+            cleared: reset.cleared,
+            remoteSaved,
+            catalog: await readCatalog(),
+          });
+        } catch (error) {
+          logger.error('admin.providers_reset_all_failed', error);
+          if (!res.headersSent) {
+            res.status(500).json({ ok: false, error: 'Provider reset-all failed' });
+          }
+        }
+      });
+    },
+  );
+
+  router.post(
+    '/api/circuits/reset',
+    express.json({ limit: '8kb' }),
+    async (req, res) => {
+      if (!sameOrigin(req)) {
+        logger.warn('admin.origin_rejected', {
+          origin: req.header('origin')?.slice(0, 200),
+          host: req.header('host'),
+          forwardedHost: req.header('x-forwarded-host'),
+          route: 'circuits_reset',
+        });
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+      if (!ctx.resetAllCircuits) {
+        res.status(503).json({ error: 'circuit reset is not configured' });
+        return;
+      }
+      const resetAllCircuits = ctx.resetAllCircuits;
+      await serialize(async () => {
+        try {
+          const fleets = resetAllCircuits();
+          const reset = Object.values(fleets).reduce((total, count) => total + count, 0);
+          logger.info('admin.circuits_reset', { reset, fleets });
+          res.status(200).json({ ok: true, reset, fleets });
+        } catch (error) {
+          logger.error('admin.circuits_reset_failed', error);
+          res.status(500).json({ ok: false, error: 'Circuit reset failed' });
         }
       });
     },

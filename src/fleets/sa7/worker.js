@@ -11,7 +11,7 @@ const {
   getCatalog,
   applyRuntimeSelection,
 } = require('./providers');
-const { collectStreams, getRuntimeStats } = require('./streams');
+const { collectStreams, getRuntimeStats, resetCircuits } = require('./streams');
 const { parseContentId, toContentId } = require('./content-id');
 const cinemeta = require('./cinemeta');
 const { buildStatus } = require('./telemetry');
@@ -225,6 +225,7 @@ function createSa7Handlers(fleetEnv = process.env) {
       providers: handleProviders,
       selectProviders: handleSelectProviders,
     },
+    resetCircuits,
   };
 }
 

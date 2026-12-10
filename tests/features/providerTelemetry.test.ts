@@ -177,4 +177,39 @@ describe('ProviderTelemetry canonical semantics', () => {
       expect(sharedEntry?.[key]).toBe(sa7Entry?.[key]);
     }
   });
+
+  it('resetCircuits closes open circuits without clearing counters', () => {
+    const telemetry = new ProviderTelemetry({ failureThreshold: 2, cooldownMs: 60000 });
+    telemetry.attempt('p');
+    telemetry.record('p', 'error', { error: new Error('x') });
+    telemetry.attempt('p');
+    telemetry.record('p', 'error', { error: new Error('y') });
+    telemetry.attempt('q');
+    telemetry.record('q', 'ok');
+    expect(telemetry.getState('p')).toBe('open');
+
+    expect(telemetry.resetCircuits()).toBe(1);
+    expect(telemetry.getState('p')).toBe('closed');
+    expect(telemetry.snapshot().find((entry) => entry.id === 'p')).toMatchObject({
+      calls: 2,
+      errors: 2,
+      consecutiveFailures: 0,
+    });
+    expect(telemetry.attempt('p')).toBe(true);
+    expect(telemetry.resetCircuits()).toBe(0);
+
+    const sa7 = createBreaker({ threshold: 2, cooldownMs: 60000 });
+    sa7.attempt('p');
+    sa7.record('p', 'error', { error: new Error('x') });
+    sa7.attempt('p');
+    sa7.record('p', 'error', { error: new Error('y') });
+    expect(sa7.snapshot()[0]?.state).toBe('open');
+    expect(sa7.resetCircuits()).toBe(1);
+    expect(sa7.snapshot()[0]).toMatchObject({
+      state: 'closed',
+      calls: 2,
+      errors: 2,
+      consecutiveFailures: 0,
+    });
+  });
 });

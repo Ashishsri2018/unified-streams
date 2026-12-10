@@ -14,6 +14,7 @@ export interface AdminPageOptions {
   credentials?: ProviderCredentialsStatus;
   integrations?: RuntimeConfigStatus;
   residential?: RuntimeConfigStatus;
+  timeouts?: RuntimeConfigStatus;
 }
 
 export interface AdminLoginOptions {
@@ -35,13 +36,16 @@ interface AdminFieldSpec {
   type: 'password' | 'url' | 'number' | 'select';
   clearLabel: string;
   options?: Array<{ value: string; label: string }>;
+  min?: number;
+  step?: number;
 }
 
 interface AdminGroupSpec {
-  id: 'credentials' | 'integrations' | 'residential';
+  id: 'credentials' | 'integrations' | 'residential' | 'timeouts';
+  tab: 'proxy' | 'settings';
   title: string;
   description: string;
-  prefix: 'credential' | 'integration' | 'residential';
+  prefix: 'credential' | 'integration' | 'residential' | 'runtime';
   endpoint: string;
   versionPrefix: string;
   saveLabel: string;
@@ -53,6 +57,7 @@ interface AdminGroupSpec {
 const ADMIN_GROUPS: AdminGroupSpec[] = [
   {
     id: 'credentials',
+    tab: 'settings',
     title: 'Provider credentials',
     description:
       'Stored in <code>DATA_DIR/provider-credentials.json</code> with 0600 permissions. Stored values override environment values; clearing a field writes an explicit empty value. Restart the gateway to apply changes to workers.',
@@ -71,9 +76,10 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
   },
   {
     id: 'integrations',
-    title: 'Cloudflare &amp; segment proxy',
+    tab: 'proxy',
+    title: 'Stream proxy via Cloudflare (segments &amp; manifests)',
     description:
-      'Stored in <code>DATA_DIR/runtime-config.json</code> with 0600 permissions. Stored values override environment fallbacks. Restart the gateway to apply. Choose the Cloudflare log sink here or with <code>LOG_SINK</code>.',
+      'Stream playback proxying — NOT addon egress. Playlists/segments are fetched by the player through your Cloudflare Worker using signed, expiring URLs (per-host rules are the Stream manifest proxy section above; full mode also routes segments). This does not change the IP the addon uses to fetch providers — for that use the residential egress proxy below. Stored in <code>DATA_DIR/runtime-config.json</code> with 0600 permissions. Stored values override environment fallbacks. Restart the gateway to apply. The Cloudflare Worker URL/token here also back the D1 settings backup and log sink (<code>LOG_SINK</code>).',
     prefix: 'integration',
     endpoint: '/admin/api/integrations',
     versionPrefix: 'config',
@@ -81,12 +87,12 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
     emptyMessage: 'Enter a value or check Clear for at least one field.',
     loadError: 'Integration status failed',
     fields: [
-      { field: 'cloudflareWorkerUrl', label: 'Cloudflare Worker URL', type: 'url', clearLabel: 'Clear (suppresses env fallback)' },
-      { field: 'cloudflareToken', label: 'Cloudflare token', type: 'password', clearLabel: 'Clear (suppresses env fallback)' },
-      { field: 'segmentProxyBaseUrl', label: 'Segment proxy URL', type: 'url', clearLabel: 'Clear (suppresses env fallback)' },
-      { field: 'segmentProxyTokenTtlMs', label: 'Segment token TTL (ms)', type: 'number', clearLabel: 'Reset to default' },
-      { field: 'manifestProxyTokenTtlMs', label: 'Manifest token TTL (ms)', type: 'number', clearLabel: 'Reset to default' },
-      { field: 'manifestProxySecret', label: 'Manifest proxy secret', type: 'password', clearLabel: 'Clear (suppresses env fallback)' },
+      { field: 'cloudflareWorkerUrl', label: 'Cloudflare Worker URL (settings backup, logs, stream proxy)', type: 'url', clearLabel: 'Clear (suppresses env fallback)' },
+      { field: 'cloudflareToken', label: 'Cloudflare token (backup + logs)', type: 'password', clearLabel: 'Clear (suppresses env fallback)' },
+      { field: 'segmentProxyBaseUrl', label: 'Segment stream proxy URL (full mode)', type: 'url', clearLabel: 'Clear (suppresses env fallback)' },
+      { field: 'segmentProxyTokenTtlMs', label: 'Segment stream token TTL (ms)', type: 'number', clearLabel: 'Reset to default' },
+      { field: 'manifestProxyTokenTtlMs', label: 'Manifest stream token TTL (ms)', type: 'number', clearLabel: 'Reset to default' },
+      { field: 'manifestProxySecret', label: 'Manifest stream proxy secret', type: 'password', clearLabel: 'Clear (suppresses env fallback)' },
       {
         field: 'logSink',
         label: 'Log sink',
@@ -101,13 +107,14 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
   },
   {
     id: 'residential',
-    title: 'Residential proxy',
+    tab: 'proxy',
+    title: 'Addon egress proxy (residential IP)',
     description:
-      'Stored in <code>DATA_DIR/runtime-config.json</code> and backed up to this instance\'s Cloudflare settings row on every save, so it survives container restarts without a volume. Default disabled. Restart the gateway to apply. Recommended home-side setup: run 3proxy or gost behind Tailscale/WireGuard. Use <code>*</code> in host suffixes to proxy every provider request across all fleets.',
+      'Addon egress proxy — changes the outbound IP the addon and fleets use to fetch provider sites (for WAF/provider blocking). This does NOT proxy the player\'s stream playback; for that use the stream proxy sections above. Stored in <code>DATA_DIR/runtime-config.json</code> and backed up to this instance\'s Cloudflare settings row on every save, so it survives container restarts without a volume. Default disabled. Restart the gateway to apply. Recommended home-side setup: run 3proxy or gost behind Tailscale/WireGuard. Use <code>*</code> in host suffixes to proxy every provider request across all fleets.',
     prefix: 'residential',
     endpoint: '/admin/api/integrations',
     versionPrefix: 'config',
-    saveLabel: 'Save residential proxy',
+    saveLabel: 'Save egress proxy',
     emptyMessage: 'Enable proxy or enter a URL for at least one field.',
     loadError: 'Residential proxy status failed',
     fields: [
@@ -128,12 +135,36 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
       { field: 'residentialProxyTimeoutMs', label: 'Timeout (ms)', type: 'number', clearLabel: 'Reset to default (10000)' },
     ],
   },
+  {
+    id: 'timeouts',
+    tab: 'settings',
+    title: 'Timeouts &amp; concurrency',
+    description:
+      'Stored in <code>DATA_DIR/runtime-config.json</code> and backed up to this instance\'s Cloudflare settings row on every save. Stored values override env/profile values; clearing a field returns to the env/profile value. Restart the gateway to apply. Search timeout must stay below backend timeout.',
+    prefix: 'runtime',
+    endpoint: '/admin/api/integrations',
+    versionPrefix: 'config',
+    saveLabel: 'Save timeouts',
+    emptyMessage: 'Enter a value or check Reset for at least one field.',
+    loadError: 'Timeout settings failed',
+    fields: [
+      { field: 'backendTimeoutMs', label: 'Backend timeout (ms)', type: 'number', min: 500, step: 1000, clearLabel: 'Reset to env/profile value' },
+      { field: 'globalDeadlineMs', label: 'Global deadline (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value' },
+      { field: 'searchTimeoutMs', label: 'Search timeout (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value' },
+      { field: 'scraperConcurrency', label: 'Scraper concurrency', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value' },
+      { field: 'sa7Concurrency', label: 'SA7 concurrency', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value' },
+      { field: 'circuitFailureThreshold', label: 'Circuit failure threshold', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value' },
+      { field: 'circuitCooldownMs', label: 'Circuit cooldown (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value' },
+    ],
+  },
 ];
 
-function sourceLabel(status: AdminFieldStatus | undefined, type: AdminFieldSpec['type']): string {
+function sourceLabel(status: AdminFieldStatus | undefined, spec: AdminFieldSpec): string {
   if (!status?.configured) return status?.source === 'cleared' ? 'cleared' : 'not set';
   const label = status.source === 'file' ? 'stored' : 'from env';
-  return type === 'number' && status.value !== undefined ? `${label} (${status.value} ms)` : label;
+  return spec.type === 'number' && status.value !== undefined
+    ? `${label} (${status.value}${spec.field.endsWith('Ms') ? ' ms' : ''})`
+    : label;
 }
 
 function renderResidentialStatusBlock(): string {
@@ -153,7 +184,7 @@ function renderAdminGroup(group: AdminGroupSpec, version: number, statuses: Reco
     .map((spec) => {
       const status = statuses[spec.field];
       const id = `${group.prefix}-${spec.field}`;
-      const label = sourceLabel(status, spec.type);
+      const label = sourceLabel(status, spec);
       const input =
         spec.type === 'select'
           ? `<select id="${id}"><option value="">Leave unchanged</option>${(spec.options ?? [])
@@ -163,7 +194,7 @@ function renderAdminGroup(group: AdminGroupSpec, version: number, statuses: Reco
               spec.type === 'number' && status?.value !== undefined
                 ? `Current: ${status.value}`
                 : 'Leave blank to keep current value',
-            )}"${spec.type === 'number' ? ' min="60000" step="1000"' : ''} />`;
+            )}"${spec.type === 'number' ? ` min="${spec.min ?? 60000}" step="${spec.step ?? 1000}"` : ''} />`;
       return `<div class="credential">
       <div class="credential-head"><span>${escapeHtml(spec.label)}</span><span class="pill ${status?.configured ? 'on' : 'off'}" id="${id}-state">${escapeHtml(label)}</span></div>
       ${input}
@@ -172,7 +203,7 @@ function renderAdminGroup(group: AdminGroupSpec, version: number, statuses: Reco
     })
     .join('');
   const liveBlock = group.id === 'residential' ? renderResidentialStatusBlock() : '';
-  return `<section class="section" id="${group.id}-section">
+  return `<section class="section" id="${group.id}-section" data-tab="${group.tab}" hidden>
   <div class="section-head"><h2>${group.title}</h2><span class="muted" id="${group.id}-version">${group.versionPrefix} v${version}</span></div>
   <p class="muted">${group.description}</p>
   ${liveBlock}
@@ -207,6 +238,15 @@ function baseCss(): string {
   return `${UI_CSS}
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .section-head h2 { margin: 0; }
+.tab-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.tab-btn.active { background: var(--accent); color: #081018; border-color: var(--accent); font-weight: 700; }
+.providers-table th { cursor: pointer; }
+.search-wrap { position: relative; display: inline-flex; align-items: center; width: min(320px, 100%); }
+.search-wrap .search-input { width: 100%; min-width: 0; max-width: none; padding-right: 2rem; }
+.search-wrap .search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.search-clear { position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%); width: 1.55rem; min-height: 1.55rem; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 1.05rem; line-height: 1; cursor: pointer; }
+.search-clear:hover, .search-clear:focus-visible { color: var(--text); background: rgba(148, 163, 184, 0.18); }
+.search-clear[hidden] { display: none; }
 .provider-name { font-weight: 650; }
 .provider-name .pill { margin-left: 6px; vertical-align: middle; }
 .provider-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }
@@ -292,21 +332,6 @@ export function renderAdminLoginPage(options: AdminLoginOptions): string {
 }
 
 export function renderAdminPage(options: AdminPageOptions): string {
-  const settings = options.settings;
-  const settingsHtml = settings
-    ? `<div class="settings">
-  <div class="setting"><span>Instance profile</span><strong>${escapeHtml(settings.instanceProfile)}</strong></div>
-  <div class="setting"><span>Backend timeout</span><strong>${settings.backendTimeoutMs} ms</strong></div>
-  <div class="setting"><span>Global deadline</span><strong>${settings.globalDeadlineMs} ms</strong></div>
-  <div class="setting"><span>Search timeout</span><strong>${settings.searchTimeoutMs} ms</strong></div>
-  <div class="setting"><span>Scraper concurrency</span><strong>${settings.scraperConcurrency}</strong></div>
-  <div class="setting"><span>SA7 concurrency</span><strong>${settings.sa7Concurrency}</strong></div>
-  <div class="setting"><span>Circuit threshold</span><strong>${settings.circuitFailureThreshold}</strong></div>
-  <div class="setting"><span>Circuit cooldown</span><strong>${settings.circuitCooldownMs} ms</strong></div>
-</div>
-<p class="footer">Timeouts are deploy-time settings. Change and restart to apply.</p>`
-    : '<p class="empty">Runtime settings unavailable.</p>';
-
   const credentialsHtml = options.credentials
     ? renderAdminGroup(ADMIN_GROUPS[0], options.credentials.version, options.credentials.fields)
     : '';
@@ -319,10 +344,15 @@ export function renderAdminPage(options: AdminPageOptions): string {
     ? renderAdminGroup(ADMIN_GROUPS[2], options.residential.version, options.residential.fields)
     : '';
 
+  const timeoutsHtml = options.timeouts
+    ? renderAdminGroup(ADMIN_GROUPS[3], options.timeouts.version, options.timeouts.fields)
+    : '';
+
   const scripts = `const providerRows = document.getElementById("provider-rows");
 const statusLine = document.getElementById("status");
 const versionLabel = document.getElementById("policy-version");
 const searchInput = document.getElementById("search");
+const searchClear = document.getElementById("search-clear");
 const duplicatesLine = document.getElementById("duplicates");
 const countLabel = document.getElementById("provider-count");
 
@@ -374,6 +404,7 @@ function bytes(value) {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) return "—";
   const mb = n / (1024 * 1024);
+  if (mb < 1) return Math.round(n / 1024) + " KB";
   return mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : mb.toFixed(1) + " MB";
 }
 
@@ -406,6 +437,7 @@ function renderMemory(health) {
   setText("mem-sys-total", system ? bytes(system.totalBytes) : "—");
   setText("mem-sys-available", system ? bytes(system.availableBytes) : "—");
   const disk = health && health.disk ? health.disk : null;
+  setText("disk-used", disk && disk.usedBytes !== null && disk.usedBytes !== undefined ? bytes(disk.usedBytes) : "—");
   setText("disk-free", disk ? bytes(disk.availableBytes) : "—");
   setText("disk-total", disk ? bytes(disk.totalBytes) : "—");
   setText("disk-path", disk && disk.path ? disk.path : "—");
@@ -418,7 +450,15 @@ function renderFleetCards(components) {
     container.innerHTML = '<p class="muted">No fleet health available.</p>';
     return;
   }
-  container.innerHTML = components.map((component) => {
+  const fleetOrder = { nuvio: 0, vega: 1, sa7: 2 };
+  const ordered = components.slice().sort((a, b) => {
+    const rank = (component) => {
+      const key = String(component.name || component.displayName || "").toLowerCase();
+      return fleetOrder[key] !== undefined ? fleetOrder[key] : 99;
+    };
+    return rank(a) - rank(b);
+  });
+  container.innerHTML = ordered.map((component) => {
     const status = component.status || (component.ok ? "ok" : "error");
     const statusClass = status === "ok" ? "ok" : status === "degraded" ? "degraded" : "error";
     const statusLabel = status === "ok" ? "WORKING" : status === "degraded" ? "DEGRADED" : "OFFLINE";
@@ -427,6 +467,8 @@ function renderFleetCards(components) {
     const updater = component.updater || {};
     const updaterText = updater.lastError ? "Failed" : (updater.fetchedAt ? "Active" : "—");
     const snapshot = health.snapshot && health.snapshot.sha ? String(health.snapshot.sha).slice(0, 8) : "—";
+    const fetchedAt = updater.fetchedAt || (health.snapshot && health.snapshot.fetchedAt) || null;
+    const updatedText = fetchedAt ? new Date(fetchedAt).toLocaleString() : "—";
     const providers = health.providers && typeof health.providers.total === "number" ? health.providers.total : 0;
     const circuits = health.providers && health.providers.circuits ? health.providers.circuits.open : 0;
     return '<div class="component">' +
@@ -438,6 +480,8 @@ function renderFleetCards(components) {
         '<span>Process <strong>' + (processInfo.running ? "running" : "stopped") + '</strong></span>' +
         '<span>Uptime <strong>' + formatDuration(processInfo.uptimeSec || 0) + '</strong></span>' +
         '<span>Snapshot <strong>' + esc(snapshot) + '</strong></span>' +
+        '<span>Upstream <strong' + (component.upstreamUrl ? ' title="' + esc(component.upstreamUrl) + '"' : '') + '>' + esc(component.upstreamUrl ? String(component.upstreamUrl).split("://").slice(1).join("://") : "—") + '</strong></span>' +
+        '<span>Last updated <strong' + (fetchedAt ? ' title="' + esc(fetchedAt) + '"' : '') + '>' + esc(updatedText) + '</strong></span>' +
         '<span>Updater <strong class="' + (updater.lastError ? "error" : "muted") + '">' + esc(updaterText) + '</strong></span>' +
       '</div>' +
       (component.error ? '<div class="error-line">' + esc(component.error) + '</div>' : "") +
@@ -505,7 +549,12 @@ function setStatus(message, isError) {
   statusLine.style.color = isError ? "var(--bad)" : "var(--muted)";
 }
 
+function updateSearchClear() {
+  if (searchClear) searchClear.hidden = !(searchInput.value || "").trim();
+}
+
 function applySearch() {
+  updateSearchClear();
   const query = (searchInput.value || "").trim().toLowerCase();
   for (const row of providerRows.querySelectorAll("tr")) {
     if (!row.dataset.search) continue;
@@ -679,7 +728,99 @@ providerRows.addEventListener("click", (event) => {
   void toggle(button.dataset.fleet, button.dataset.id, button.dataset.enabled);
 });
 
+const resetAllBtn = document.getElementById("providers-reset-all");
+if (resetAllBtn) {
+  resetAllBtn.addEventListener("click", async () => {
+    if (!window.confirm("Reset ALL provider overrides to policy defaults? Every manual enable/disable and upstream-disabled adoption will be cleared for all fleets.")) return;
+    setStatus("Resetting all providers...");
+    try {
+      const response = await fetch("/admin/api/providers/reset-all", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}"
+      });
+      const data = await response.json();
+      if (response.status === 401) { window.location.href = "/admin"; return; }
+      if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
+      setStatus("Reset " + (data.cleared || 0) + " provider override(s).");
+      await load();
+    } catch (error) {
+      setStatus("Reset all failed: " + (error && error.message ? error.message : String(error)));
+    }
+  });
+}
+
+const circuitsResetBtn = document.getElementById("circuits-reset");
+if (circuitsResetBtn) {
+  circuitsResetBtn.addEventListener("click", async () => {
+    if (!window.confirm("Reset all provider circuit breakers? Every open circuit will close immediately and providers become eligible again.")) return;
+    setStatus("Resetting circuits...");
+    try {
+      const response = await fetch("/admin/api/circuits/reset", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}"
+      });
+      const data = await response.json();
+      if (response.status === 401) { window.location.href = "/admin"; return; }
+      if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
+      setStatus("Circuits reset (" + (data.reset || 0) + " closed).");
+      await loadHealth();
+    } catch (error) {
+      setStatus("Circuit reset failed: " + (error && error.message ? error.message : String(error)));
+    }
+  });
+}
+
+let providerSortCol = -1;
+let providerSortDir = 1;
+function sortProviderRows(col) {
+  if (providerSortCol === col) providerSortDir *= -1;
+  else { providerSortCol = col; providerSortDir = 1; }
+  const numericCols = { 6: true, 7: true, 8: true, 9: true, 10: true, 11: true, 12: true, 13: true };
+  const rows = Array.from(providerRows.querySelectorAll("tr[data-search]"));
+  const keyOf = (row) => {
+    const cell = row.children[col];
+    const text = cell ? String(cell.textContent || "").trim() : "";
+    if (numericCols[col]) {
+      const n = parseFloat(text.replace(/[^0-9.-]/g, ""));
+      return Number.isFinite(n) ? n : -Infinity;
+    }
+    return text.toLowerCase();
+  };
+  rows.sort((a, b) => {
+    const ka = keyOf(a);
+    const kb = keyOf(b);
+    const cmp = typeof ka === "number" ? ka - kb : String(ka).localeCompare(String(kb));
+    return cmp * providerSortDir;
+  });
+  for (const row of rows) providerRows.appendChild(row);
+  const table = providerRows.closest ? providerRows.closest("table") : null;
+  if (table && table.querySelectorAll) {
+    table.querySelectorAll("thead th").forEach((th, index) => {
+      const label = th.getAttribute("data-label") || th.textContent.replace(/ [▲▼]$/, "");
+      th.setAttribute("data-label", label);
+      th.textContent = index === col ? label + (providerSortDir > 0 ? " ▲" : " ▼") : label;
+    });
+  }
+}
+if (document.querySelectorAll) {
+  const providersTable = providerRows.closest ? providerRows.closest("table") : null;
+  const heads = providersTable && providersTable.querySelectorAll ? providersTable.querySelectorAll("thead th") : [];
+  heads.forEach((th, index) => {
+    th.addEventListener("click", () => sortProviderRows(index));
+  });
+}
+
 searchInput.addEventListener("input", applySearch);
+if (searchClear) {
+  searchClear.addEventListener("click", () => {
+    searchInput.value = "";
+    applySearch();
+    if (searchInput.focus) searchInput.focus();
+  });
+}
+updateSearchClear();
 document.getElementById("refresh").addEventListener("click", () => void load());
 document.getElementById("logout").addEventListener("click", async () => {
   await fetch("/admin/logout", { method: "POST" });
@@ -823,7 +964,7 @@ function renderAdminGroup(group, data) {
       : (state.source === "cleared" ? "cleared" : "not set");
     if (spec.type === "number" && state.value !== undefined) {
       const sourceLabel = state.source === "file" ? "stored" : state.source === "env" ? "from env" : state.source;
-      label = sourceLabel + " (" + state.value + " ms)";
+      label = sourceLabel + " (" + state.value + (spec.field.endsWith("Ms") ? " ms" : "") + ")";
     }
     element.textContent = label;
     element.className = "pill " + (state.configured ? "on" : "off");
@@ -978,6 +1119,20 @@ if (resProxyTestBtn) {
   resProxyTestBtn.addEventListener("click", () => void runProxyTest());
 }
 
+function activateTab(name) {
+  document.querySelectorAll("[data-tab]").forEach((panel) => {
+    panel.hidden = panel.getAttribute("data-tab") !== name;
+  });
+  document.querySelectorAll("[data-tab-btn]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-tab-btn") === name);
+  });
+}
+if (document.querySelectorAll) {
+  document.querySelectorAll("[data-tab-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => activateTab(btn.getAttribute("data-tab-btn")));
+  });
+}
+
 loadProxy();
 
 load();
@@ -1004,7 +1159,13 @@ setInterval(loadHealth, 15000);`;
     <button type="button" id="logout">Sign out</button>
   </div>
 </header>
-<section class="section">
+<nav class="tab-bar" aria-label="Admin sections">
+  <button type="button" class="tab-btn active" data-tab-btn="overview">Overview</button>
+  <button type="button" class="tab-btn" data-tab-btn="providers">Providers</button>
+  <button type="button" class="tab-btn" data-tab-btn="proxy">Proxy</button>
+  <button type="button" class="tab-btn" data-tab-btn="settings">Settings</button>
+</nav>
+<section class="section" data-tab="overview">
   <div class="section-head">
     <h2>System status</h2>
     <span class="muted" id="health-checked">Checking health...</span>
@@ -1022,19 +1183,24 @@ setInterval(loadHealth, 15000);`;
   </div>
   <div class="components" id="health-fleet-cards"><p class="muted">Loading fleet health...</p></div>
 </section>
-<section class="section">
+<section class="section" data-tab="providers" hidden>
   <div class="section-head">
     <h2>Providers</h2>
     <span class="muted" id="provider-count"></span>
+    <button type="button" id="providers-reset-all">Reset all</button>
+    <button type="button" id="circuits-reset">Reset circuits</button>
   </div>
   <div class="search-bar">
-    <input id="search" class="search-input" type="search" placeholder="Filter providers (e.g. vega, anime, movie)..." aria-label="Filter providers" />
+    <span class="search-wrap">
+      <input id="search" class="search-input" type="text" placeholder="Filter providers (e.g. vega, anime, movie)..." aria-label="Filter providers" />
+      <button type="button" id="search-clear" class="search-clear" aria-label="Clear provider filter" title="Clear filter" hidden>&times;</button>
+    </span>
     <span class="status" id="status"></span>
     <span class="status" id="duplicates"></span>
     <span class="status" id="reconcile"></span>
   </div>
   <div class="table-wrap">
-    <table>
+    <table class="providers-table">
       <thead>
         <tr><th>Fleet</th><th>Provider</th><th>Types</th><th>Selection</th><th>Bundle</th><th>State</th><th>Calls</th><th>OK</th><th>Empty</th><th>Errors</th><th>Timeouts</th><th>Response</th><th>Yield</th><th>Avg ms</th><th>Last error</th><th>Actions</th></tr>
       </thead>
@@ -1042,9 +1208,9 @@ setInterval(loadHealth, 15000);`;
     </table>
   </div>
 </section>
-${options.manifestProxyEnabled ? `<section class="section">
-  <div class="section-head"><h2>Manifest proxy</h2><span class="muted" id="proxy-version"></span></div>
-  <p class="muted">Changes save to this instance's Cloudflare settings row automatically when backup is configured. Headers are read from each provider stream automatically; add headers here only to override them. Manifest mode proxies only playlists. Full mode also routes media segments through the configured Cloudflare segment Worker (requires SEGMENT_PROXY_BASE_URL).</p>
+${options.manifestProxyEnabled ? `<section class="section" data-tab="proxy" hidden>
+  <div class="section-head"><h2>Stream manifest proxy</h2><span class="muted" id="proxy-version"></span></div>
+  <p class="muted">Stream proxy (playback path): the player fetches signed manifest URLs through <code>/proxy/manifest</code>; in full mode segments also route through the Cloudflare segment Worker configured in Stream proxy via Cloudflare below. This does not change the IP the addon uses to fetch providers (that is the addon egress proxy). Changes save to this instance's Cloudflare settings row automatically when backup is configured. Headers are read from each provider stream automatically; add headers here only to override them. Manifest mode proxies only playlists. Full mode also routes media segments through the configured Cloudflare segment Worker (requires SEGMENT_PROXY_BASE_URL).</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>URL prefix</th><th>Mode</th><th>Headers</th><th>State</th><th>Actions</th></tr></thead>
@@ -1066,13 +1232,11 @@ ${options.manifestProxyEnabled ? `<section class="section">
 ${credentialsHtml}
 ${integrationsHtml}
 ${residentialHtml}
-<section class="section">
-  <div class="section-head"><h2>Runtime settings</h2><span class="muted">read-only</span></div>
-  ${settingsHtml}
-</section>
-<section class="section">
+${timeoutsHtml}
+<section class="section" data-tab="overview">
   <div class="section-head"><h2>System resources</h2><span class="muted">gateway + fleets</span></div>
   <div class="settings">
+    <div class="setting"><span>Disk used (data folder)</span><strong id="disk-used">—</strong></div>
     <div class="setting"><span>Disk free</span><strong id="disk-free">—</strong></div>
     <div class="setting"><span>Disk total</span><strong id="disk-total">—</strong></div>
     <div class="setting"><span>Disk path</span><strong id="disk-path">—</strong></div>

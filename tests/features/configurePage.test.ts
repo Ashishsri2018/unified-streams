@@ -26,6 +26,12 @@ describe('configure page (configureHtml -> ui/pages)', () => {
     expect(html).toContain('</html>');
   });
 
+  it('does not render the removed Quick stats card', () => {
+    const html = renderConfigurePageHtml(makeOptions());
+    expect(html).not.toContain('Quick stats');
+    expect(html).not.toContain('id="quick-stats"');
+  });
+
   it('embeds the bootstrap JSON with escaping-safe content', () => {
     const html = renderConfigurePageHtml(
       makeOptions({ addonName: 'Evil</script><script>alert(1)' }),

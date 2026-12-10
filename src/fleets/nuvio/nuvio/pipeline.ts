@@ -301,6 +301,10 @@ export class StreamPipeline {
     return this.metrics.report();
   }
 
+  resetCircuits(): number {
+    return this.metrics.resetCircuits();
+  }
+
   getMetrics(): TelemetryMetrics {
     return {
       requests: this.requestMetrics.requests,
