@@ -560,7 +560,7 @@ export const UI_CLIENT_JS = `(function () {
     var data = state.health.data;
     var word = state.health.status === 'error' ? 'unknown' : overall(data);
     setBadge('health-pill', word);
-    setBadge('overall-status', word);
+    setBadge('overview-status', word);
     var stale = state.health.status === 'error';
     setText('overview-checked', stale
       ? (data && data.checkedAt ? 'Live status unavailable. Last check ' + formatTime(data.checkedAt) : 'Live status unavailable. Your install link still works.')

@@ -239,6 +239,8 @@ function baseCss(): string {
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .section-head h2 { margin: 0; }
 .tab-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.admin-nav { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.admin-nav[hidden] { display: none; }
 .tab-btn.active { background: var(--accent); color: #081018; border-color: var(--accent); font-weight: 700; }
 .providers-table th { cursor: pointer; }
 .search-wrap { position: relative; display: inline-flex; align-items: center; width: min(320px, 100%); }
@@ -812,6 +814,15 @@ if (document.querySelectorAll) {
   });
 }
 
+const adminMenuBtn = document.getElementById("admin-menu-btn");
+const adminNav = document.getElementById("admin-nav");
+if (adminMenuBtn && adminNav) {
+  adminMenuBtn.addEventListener("click", () => {
+    adminNav.hidden = !adminNav.hidden;
+    adminMenuBtn.setAttribute("aria-expanded", String(!adminNav.hidden));
+  });
+}
+
 searchInput.addEventListener("input", applySearch);
 if (searchClear) {
   searchClear.addEventListener("click", () => {
@@ -1135,9 +1146,7 @@ if (document.querySelectorAll) {
 
 loadProxy();
 
-load();
-setInterval(load, 30000);
-setInterval(loadHealth, 15000);`;
+load();`;
 
   return pageShell({
     title: 'Provider admin',
@@ -1145,6 +1154,7 @@ setInterval(loadHealth, 15000);`;
     addonName: options.addonName,
     nonce: options.scriptNonce,
     body: `<header>
+  <button type="button" id="admin-menu-btn" class="button" aria-label="Open navigation" aria-expanded="false" aria-controls="admin-nav">&#9776;</button>
   <div class="brand">
     <img class="logo" src="${escapeHtml(options.logoUrl)}" alt="" />
     <div>
@@ -1159,6 +1169,10 @@ setInterval(loadHealth, 15000);`;
     <button type="button" id="logout">Sign out</button>
   </div>
 </header>
+<nav id="admin-nav" class="admin-nav" aria-label="Site navigation" hidden>
+  <a class="button" href="${escapeHtml(options.configureUrl)}">Configure</a>
+  <a class="button" href="/providers">Working providers</a>
+</nav>
 <nav class="tab-bar" aria-label="Admin sections">
   <button type="button" class="tab-btn active" data-tab-btn="overview">Overview</button>
   <button type="button" class="tab-btn" data-tab-btn="providers">Providers</button>

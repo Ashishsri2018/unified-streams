@@ -256,6 +256,11 @@ describe('provider admin gateway', () => {
     expect(authed.text).toContain('providers-table');
     expect(authed.text).toContain('sortProviderRows');
     expect(authed.text).toContain('Last updated');
+    expect(authed.text).not.toContain('setInterval(load, 30000)');
+    expect(authed.text).not.toContain('setInterval(loadHealth, 15000)');
+    expect(authed.text).toContain('id="admin-menu-btn"');
+    expect(authed.text).toContain('id="admin-nav"');
+    expect(authed.text).toContain('href="/providers"');
     expect(authed.text).toContain('.credential .clear input[type="checkbox"]');
   });
 

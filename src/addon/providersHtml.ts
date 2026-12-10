@@ -27,6 +27,8 @@ function escapeHtml(value: string): string {
 export function getProvidersCss(): string {
   return `${UI_CSS}
 .brand { display: flex; gap: 14px; align-items: center; }
+.providers-nav { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.providers-nav[hidden] { display: none; }
 .logo { width: 52px; height: 52px; border-radius: var(--radius-lg); }
 .subtitle { margin-top: 4px; font-size: var(--text-sm); }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
@@ -113,6 +115,16 @@ async function refresh() {
 }
 
 refreshButton.addEventListener("click", refresh);
+
+const menuButton = document.getElementById("providers-menu-btn");
+const nav = document.getElementById("providers-nav");
+if (menuButton && nav) {
+  menuButton.addEventListener("click", () => {
+    nav.hidden = !nav.hidden;
+    menuButton.setAttribute("aria-expanded", String(!nav.hidden));
+  });
+}
+
 refresh();
 setInterval(refresh, 15000);`;
 }
@@ -133,6 +145,7 @@ export function renderProvidersPage(options: ProvidersPageOptions): string {
 <body>
 <main>
   <header>
+    <button type="button" id="providers-menu-btn" class="button" aria-label="Open navigation" aria-expanded="false" aria-controls="providers-nav">&#9776;</button>
     <div class="brand">
       <img class="logo" src="${escapeHtml(options.logoUrl)}" alt="${escapeHtml(options.addonName)} Logo" />
       <div>
@@ -141,11 +154,14 @@ export function renderProvidersPage(options: ProvidersPageOptions): string {
       </div>
     </div>
     <div class="actions">
-      <a class="button" href="${escapeHtml(options.configureUrl)}#sources">Open source catalog</a>
       <a class="button" href="${escapeHtml(options.configureUrl)}">Configure</a>
       <button type="button" id="providers-refresh">Refresh</button>
     </div>
   </header>
+  <nav id="providers-nav" class="providers-nav" aria-label="Site navigation" hidden>
+    <a class="button" href="${escapeHtml(options.configureUrl)}">Configure</a>
+    <a class="button" href="/admin">Admin</a>
+  </nav>
 
   <section class="section">
     <div class="section-head">

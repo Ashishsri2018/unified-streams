@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { renderConfigurePageHtml } from '../../src/addon/configureHtml.js';
 import { DEFAULT_USER_CONFIG } from '../../src/addon/userConfig.js';
 import type { ConfigurePageOptions } from '../../src/addon/configureHtml.js';
@@ -30,6 +32,12 @@ describe('configure page (configureHtml -> ui/pages)', () => {
     const html = renderConfigurePageHtml(makeOptions());
     expect(html).not.toContain('Quick stats');
     expect(html).not.toContain('id="quick-stats"');
+  });
+
+  it('wires the overview status badge to the rendered element id', () => {
+    const client = fs.readFileSync(path.join(process.cwd(), 'src/addon/ui/client.ts'), 'utf8');
+    expect(client).toContain("setBadge('overview-status', word)");
+    expect(client).not.toContain("setBadge('overall-status', word)");
   });
 
   it('embeds the bootstrap JSON with escaping-safe content', () => {

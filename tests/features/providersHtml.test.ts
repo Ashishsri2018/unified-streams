@@ -148,6 +148,10 @@ describe('working providers page', () => {
 
     expect(html).toContain('Working providers');
     expect(html).toContain('providers-list');
+    expect(html).toContain('id="providers-menu-btn"');
+    expect(html).toContain('id="providers-nav"');
+    expect(html).toContain('href="/admin"');
+    expect(html).not.toContain('Open source catalog');
     expect(html).not.toMatch(/nuvio|vega|sa7/i);
   });
 });
