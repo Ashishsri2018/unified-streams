@@ -201,6 +201,46 @@ export const VEGA_FORK_PATCH_RULES: ForkPatchRule[] = [
   },
   {
     kind: 'replace',
+    id: 'vega-movieboxweb-nuxt-error-posts',
+    relativePath: 'movieBoxWeb/posts.js',
+    steps: [
+      {
+        // Newer Nuxt payloads tag error entries as ["NuxtError", <index>];
+        // the bundled devalue hydrator throws on unknown string tags, which
+        // fails the whole page parse. Hydrate the error payload like a Ref
+        // instead so surrounding data still parses.
+        find: 'if("string"==typeof type)throw new Error(`Unsupported Nuxt data type: ${type}`);',
+        replace:
+          'if("NuxtError"===type){const result3=hydrate(value[1]);return hydrated[index]=result3,result3}if("string"==typeof type)throw new Error(`Unsupported Nuxt data type: ${type}`);',
+      },
+    ],
+  },
+  {
+    kind: 'replace',
+    id: 'vega-movieboxweb-nuxt-error-meta',
+    relativePath: 'movieBoxWeb/meta.js',
+    steps: [
+      {
+        find: 'if("string"==typeof type)throw new Error(`Unsupported Nuxt data type: ${type}`);',
+        replace:
+          'if("NuxtError"===type){const result3=hydrate(value[1]);return hydrated[index]=result3,result3}if("string"==typeof type)throw new Error(`Unsupported Nuxt data type: ${type}`);',
+      },
+    ],
+  },
+  {
+    kind: 'replace',
+    id: 'vega-movieboxweb-nuxt-error-stream',
+    relativePath: 'movieBoxWeb/stream.js',
+    steps: [
+      {
+        find: 'if("string"==typeof type)throw new Error(`Unsupported Nuxt data type: ${type}`);',
+        replace:
+          'if("NuxtError"===type){const result3=hydrate(value[1]);return hydrated[index]=result3,result3}if("string"==typeof type)throw new Error(`Unsupported Nuxt data type: ${type}`);',
+      },
+    ],
+  },
+  {
+    kind: 'replace',
     id: 'vega-katmovies-search-q-param',
     relativePath: 'katmovies/posts.js',
     steps: [

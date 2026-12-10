@@ -105,6 +105,9 @@ describe('fork patch applier (fail-soft)', () => {
       '4khdhub/stream.js',
       'aniDream/stream.js',
       'katmovies/posts.js',
+      'movieBoxWeb/posts.js',
+      'movieBoxWeb/meta.js',
+      'movieBoxWeb/stream.js',
     ]) {
       await writeFixture(rel, await fs.readFile(path.join(baseline, rel), 'utf-8'));
     }
@@ -148,6 +151,12 @@ describe('fork patch applier (fail-soft)', () => {
     expect(kat).toContain('link=slug.startsWith("http")?slug:`${baseUrl}${slug.startsWith("/")?"":"/"}${slug}`');
     expect(kat).toContain('link:postUrl.href');
     expect(() => new vm.Script(kat)).not.toThrow();
+
+    for (const rel of ['movieBoxWeb/posts.js', 'movieBoxWeb/meta.js', 'movieBoxWeb/stream.js']) {
+      const movieBox = await fs.readFile(path.join(tmpDir, rel), 'utf-8');
+      expect(movieBox).toContain('"NuxtError"===type');
+      expect(() => new vm.Script(movieBox)).not.toThrow();
+    }
 
     await expect(fs.access(path.join(tmpDir, 'animesalt/settings.js'))).rejects.toThrow();
     const manifest = JSON.parse(
