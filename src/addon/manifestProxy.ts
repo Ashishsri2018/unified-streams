@@ -488,6 +488,48 @@ export function rewriteManifestStreamUrl(
   };
 }
 
+function hasOriginRequestHeader(stream: StremioStream): boolean {
+  const request = stream.behaviorHints?.proxyHeaders?.request;
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return false;
+  return Object.entries(request).some(
+    ([name, value]) =>
+      name.toLowerCase() === 'origin' && typeof value === 'string' && value.trim().length > 0,
+  );
+}
+
+/**
+ * Some CDNs (e.g. VidRock) reject playback unless the exact provider Origin
+ * header is sent, but Origin is a forbidden header that many clients strip
+ * from proxyHeaders. Those streams are proxied unconditionally (no store
+ * entry match, so rotating CDN domains are covered) and the gateway sends
+ * Origin server-side instead.
+ */
+export function rewriteOriginGatedStreamUrl(
+  stream: StremioStream,
+  options: ManifestProxyMergeOptions,
+): StremioStream {
+  if (!stream.url || stream.externalUrl) return stream;
+  if (stream.url.startsWith(`${options.baseUrl.replace(/\/+$/, '')}/proxy/`)) return stream;
+  if (!hasOriginRequestHeader(stream)) return stream;
+  const headers = sanitizeAutoProxyHeaders(stream.behaviorHints?.proxyHeaders?.request);
+  if (!Object.keys(headers).some((name) => name.toLowerCase() === 'origin')) return stream;
+  try {
+    return {
+      ...stream,
+      url: proxyUrlFor(
+        stream.url,
+        options.baseUrl,
+        options.secret,
+        options.ttlMs,
+        options.now?.(),
+        headers,
+      ),
+    };
+  } catch {
+    return stream;
+  }
+}
+
 function defaultLookupHost(hostname: string): Promise<string[]> {
   return dns.lookup(hostname, { all: true, verbatim: true }).then((rows) => rows.map((row) => row.address));
 }

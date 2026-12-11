@@ -17,6 +17,7 @@ import {
 import {
   rewriteManifest,
   rewriteManifestStreamUrl,
+  rewriteOriginGatedStreamUrl,
   signManifestProxyToken,
   signSegmentProxyToken,
   verifyManifestProxyToken,
@@ -469,6 +470,60 @@ describe('manifest proxy tokens and rewrite', () => {
         ttlMs: TTL,
         store,
       })).toBe(other);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('rewrites Origin-gated streams without a store entry and leaves others direct', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const gated: StremioStream = {
+        name: 'VidRock',
+        url: 'https://cdn.example.xyz/tv/abc/bigtits.m3u8',
+        behaviorHints: {
+          proxyHeaders: {
+            request: {
+              Referer: 'https://vidrock.net/',
+              Origin: 'https://vidrock.net',
+              'User-Agent': 'Chrome/137',
+            },
+          },
+          notWebReady: true,
+        },
+      };
+      const plain: StremioStream = {
+        name: 'Plain',
+        url: 'https://example.com/video.m3u8',
+        behaviorHints: { proxyHeaders: { request: { Referer: 'https://example.com/' } } },
+      };
+      const external: StremioStream = {
+        name: 'Ext',
+        externalUrl: 'https://cdn.example.xyz/page',
+        behaviorHints: { proxyHeaders: { request: { Origin: 'https://vidrock.net' } } },
+      };
+      const opts = { baseUrl: BASE, secret: SECRET, ttlMs: TTL, store };
+
+      const rewritten = rewriteOriginGatedStreamUrl(gated, opts);
+      expect(rewritten.url).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+      expect(decodeToken(rewritten.url ?? '')).toMatchObject({
+        u: 'https://cdn.example.xyz/tv/abc/bigtits.m3u8',
+        h: { Origin: 'https://vidrock.net', Referer: 'https://vidrock.net/' },
+      });
+      expect(rewriteOriginGatedStreamUrl(plain, opts)).toBe(plain);
+      expect(rewriteOriginGatedStreamUrl(external, opts)).toBe(external);
+      // Already-proxied URLs are not double-wrapped.
+      expect(rewriteOriginGatedStreamUrl(rewritten, opts).url).toBe(rewritten.url);
+
+      const merged = mergeAndFilterStreams(
+        [{ fleet: 'sa7', streams: [gated, plain] }],
+        FILTERS,
+        100,
+        opts,
+      );
+      const byName = Object.fromEntries(merged.map((stream) => [stream.name, stream]));
+      expect(byName.VidRock.url).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+      expect(byName.Plain.url).toBe('https://example.com/video.m3u8');
     } finally {
       cleanup();
     }
