@@ -19,7 +19,7 @@ import { streamMatchesEpisode } from '../core/episodeMatch.js';
 import { getContainerRank } from '../core/streamQuality.js';
 import {
   rewriteManifestStreamUrl,
-  rewriteOriginGatedStreamUrl,
+  rewriteForcedProxyStreamUrl,
   type ManifestProxyMergeOptions,
 } from './manifestProxy.js';
 
@@ -352,7 +352,7 @@ export function mergeAndFilterStreamsWithReport(
   return {
     streams: manifestProxy
       ? ordered.map((stream) =>
-          rewriteOriginGatedStreamUrl(rewriteManifestStreamUrl(stream, manifestProxy), manifestProxy),
+          rewriteForcedProxyStreamUrl(rewriteManifestStreamUrl(stream, manifestProxy), manifestProxy),
         )
       : ordered,
     filteredByFleet: filteredSummary,

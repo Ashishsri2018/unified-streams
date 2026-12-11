@@ -17,7 +17,7 @@ import {
 import {
   rewriteManifest,
   rewriteManifestStreamUrl,
-  rewriteOriginGatedStreamUrl,
+  rewriteForcedProxyStreamUrl,
   signManifestProxyToken,
   signSegmentProxyToken,
   verifyManifestProxyToken,
@@ -475,7 +475,7 @@ describe('manifest proxy tokens and rewrite', () => {
     }
   });
 
-  it('rewrites Origin-gated streams without a store entry and leaves others direct', () => {
+  it('rewrites Origin/worker-gated streams without a store entry and leaves others direct', () => {
     const { store, cleanup } = tempStore();
     try {
       const gated: StremioStream = {
@@ -504,16 +504,33 @@ describe('manifest proxy tokens and rewrite', () => {
       };
       const opts = { baseUrl: BASE, secret: SECRET, ttlMs: TTL, store };
 
-      const rewritten = rewriteOriginGatedStreamUrl(gated, opts);
+      const rewritten = rewriteForcedProxyStreamUrl(gated, opts);
       expect(rewritten.url).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
       expect(decodeToken(rewritten.url ?? '')).toMatchObject({
         u: 'https://cdn.example.xyz/tv/abc/bigtits.m3u8',
         h: { Origin: 'https://vidrock.net', Referer: 'https://vidrock.net/' },
       });
-      expect(rewriteOriginGatedStreamUrl(plain, opts)).toBe(plain);
-      expect(rewriteOriginGatedStreamUrl(external, opts)).toBe(external);
+      expect(rewriteForcedProxyStreamUrl(plain, opts)).toBe(plain);
+      expect(rewriteForcedProxyStreamUrl(external, opts)).toBe(external);
+
+      // Workers.dev HLS utilities 403 non-browser UAs; streamed UA headers
+      // alone must trigger the forced rewrite (no Origin involved).
+      const workerGated: StremioStream = {
+        name: 'Quinox.',
+        url: 'https://web-utils.example.workers.dev/hls/eyJ1IjoiYSJ9/master.m3u8',
+        behaviorHints: {
+          proxyHeaders: { request: { 'User-Agent': 'Chrome/157' } },
+          notWebReady: true,
+        },
+      };
+      const workerRewritten = rewriteForcedProxyStreamUrl(workerGated, opts);
+      expect(workerRewritten.url).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+      expect(decodeToken(workerRewritten.url ?? '')).toMatchObject({
+        u: 'https://web-utils.example.workers.dev/hls/eyJ1IjoiYSJ9/master.m3u8',
+        h: { 'User-Agent': 'Chrome/157' },
+      });
       // Already-proxied URLs are not double-wrapped.
-      expect(rewriteOriginGatedStreamUrl(rewritten, opts).url).toBe(rewritten.url);
+      expect(rewriteForcedProxyStreamUrl(rewritten, opts).url).toBe(rewritten.url);
 
       const merged = mergeAndFilterStreams(
         [{ fleet: 'sa7', streams: [gated, plain] }],

@@ -497,22 +497,40 @@ function hasOriginRequestHeader(stream: StremioStream): boolean {
   );
 }
 
+function isWorkersDevHlsUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    return url.hostname.toLowerCase().endsWith('.workers.dev') && url.pathname.startsWith('/hls/');
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Some CDNs (e.g. VidRock) reject playback unless the exact provider Origin
- * header is sent, but Origin is a forbidden header that many clients strip
- * from proxyHeaders. Those streams are proxied unconditionally (no store
- * entry match, so rotating CDN domains are covered) and the gateway sends
- * Origin server-side instead.
+ * Some CDNs reject playback unless exact provider headers are sent, but
+ * clients commonly strip them from proxyHeaders: VidRock-family hosts
+ * require the exact Origin header (a forbidden header in many stacks), and
+ * Quinox's workers.dev HLS utilities 403 non-browser User-Agents (mobile
+ * players typically ignore the stream UA). Those streams are proxied
+ * unconditionally (no store entry match, so rotating CDN/worker domains
+ * are covered) and the gateway sends the provider headers server-side.
  */
-export function rewriteOriginGatedStreamUrl(
+export function rewriteForcedProxyStreamUrl(
   stream: StremioStream,
   options: ManifestProxyMergeOptions,
 ): StremioStream {
   if (!stream.url || stream.externalUrl) return stream;
   if (stream.url.startsWith(`${options.baseUrl.replace(/\/+$/, '')}/proxy/`)) return stream;
-  if (!hasOriginRequestHeader(stream)) return stream;
+  const forceByOrigin = hasOriginRequestHeader(stream);
+  const forceByWorker = isWorkersDevHlsUrl(stream.url);
+  if (!forceByOrigin && !forceByWorker) return stream;
   const headers = sanitizeAutoProxyHeaders(stream.behaviorHints?.proxyHeaders?.request);
-  if (!Object.keys(headers).some((name) => name.toLowerCase() === 'origin')) return stream;
+  if (
+    forceByOrigin &&
+    !Object.keys(headers).some((name) => name.toLowerCase() === 'origin')
+  ) {
+    return stream;
+  }
   try {
     return {
       ...stream,
