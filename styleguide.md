@@ -1,17 +1,13 @@
 # UI/UX Styleguide — Unified Streams
 
-The public dashboard uses one server-rendered design system defined in
-`src/addon/ui/` (`tokens.ts`, `layout.ts`, `components.ts`). Tokens are the only
-source of color, spacing, radius, typography, and motion. No framework, external
-font, icon package, or CDN is used.
+Design system: `src/addon/ui/` (`tokens.ts`, `layout.ts`, `components.ts`) — tokens are the only source of color/spacing/radius/typography/motion. No framework, external font/icon package, or CDN.
 
-## 1. Principles
-- Dark-first with a full light theme; no flash of the wrong theme (server reads `us_theme`).
-- Dense but readable dashboard: sidebar + sticky topbar + content capped at 1100px.
-- Status is never communicated by color alone; every badge has text.
-- Functional from 320px upward, keyboard-only, and respectful of reduced motion.
+## Principles
+- Dark-first + full light theme, no wrong-theme flash (server reads `us_theme`); status never by color alone (badges carry text).
+- Dense dashboard: sidebar + sticky topbar + content ≤1100px; functional ≥320px, keyboard-only, reduced-motion respected.
+- Shared sidebar on every page; ≤980px it hides behind the same hamburger overlay (see `architecture.md` §3-4).
 
-## 2. Color tokens
+## Color tokens
 
 | Token | Dark | Light |
 |---|---|---|
@@ -29,26 +25,17 @@ font, icon package, or CDN is used.
 | `--on-accent` | `#111827` | `#ffffff` |
 | `--ok` / `--warn` / `--bad` | `#34d399` / `#fbbf24` / `#fb7185` | `#047857` / `#b45309` / `#be123c` |
 
-Tinted backgrounds (`--ok-bg`, `--warn-bg`, `--bad-bg`) accompany semantic
-colors. Never hardcode `#fff` or `#000` outside `--on-accent` and shadows.
-Focus ring: `2px solid var(--focus)` with `2px` offset.
+Tinted `--ok-bg`/`--warn-bg`/`--bad-bg` accompany semantics. Never hardcode `#fff`/`#000` outside `--on-accent`/shadows. Focus ring: `2px solid var(--focus)`, 2px offset.
 
-## 3. Typography
-- Sans: `ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`.
-- Mono: `ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace`.
-- Scale: 11 / 12 / 14 / 15 / 17 / 20 / 24px (`--text-xs` … `--text-2xl`); weights 400/500/600/700/800 (body → page title).
+## Type, spacing, motion
+- Sans: `ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`. Mono: `ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace`.
+- Scale 11/12/14/15/17/20/24px (`--text-xs`…`--text-2xl`); weights 400–800 (body → page title).
+- Spacing 4, 8, 12, 16, 20, 24, 32, 40px (prefer `gap`); radii 6 chips, 8 controls, 10 cards, 14 dialogs, 999px pills.
+- Easing `cubic-bezier(0.2, 0.7, 0.2, 1)`; hover 120ms, panel 160ms, sidebar 280ms; all motion stops under `prefers-reduced-motion`.
 
-## 4. Spacing, radii, motion
-- Spacing: 4, 8, 12, 16, 20, 24, 32, 40px (prefer `gap`); radii: 6 chips, 8 controls, 10 cards, 14 dialogs, 999px pills.
-- Easing `cubic-bezier(0.2, 0.7, 0.2, 1)`; hover 120ms, panel 160ms, sidebar 280ms. All motion stops under `prefers-reduced-motion`.
-
-## 5. Layout and components
-- Sidebar 272px expanded / 72px collapsed; topbar 64px; content max 1100px.
-- Below 980px the sidebar becomes a native `<dialog>` drawer with a mobile install bar.
-- Cards use `--surface`, a 1px `--line` border, and no heavy shadow. KPI cards link to their section.
-- Controls: native radios for subtitle mode, `role="switch"` toggles, native selects/inputs; dialogs use `showModal()` for focus trap/Escape/restore.
-- Dynamic strings use `textContent` (never raw provider/error HTML); icons are single-defined inline SVG symbols (`#i-*`, 18px in nav, `aria-hidden`).
-
-## 6. Assets and CSP
-- Critical tokens inline with nonce; full CSS/JS from hashed `/ui/app.css?v=…` and `/ui/app.js?v=…`, immutable with ETags and HEAD/304. No `'unsafe-inline'` in CSP.
-- `us_theme` / `us_sidebar` cookies are for no-flash rendering only; config lives in `localStorage` and the install URL.
+## Layout/components/assets
+- Topbar 64px; content max 1100px. Cards: `--surface`, 1px `--line`, no heavy shadow; KPI cards link to their section.
+- Controls: native radios (subtitle mode), `role="switch"` toggles, native selects/inputs; dialogs via `showModal()` (focus trap/Escape/restore).
+- Dynamic strings via `textContent` (never raw provider/error HTML); icons single-defined inline SVG symbols (`#i-*`, 18px nav, `aria-hidden`).
+- Critical tokens inline with nonce; full CSS/JS from hashed `/ui/app.css?v=…` + `/ui/app.js?v=…` (immutable, ETag/HEAD/304, no `'unsafe-inline'` in CSP).
+- `us_theme`/`us_sidebar` cookies: no-flash rendering only; config lives in `localStorage` + install URL.
