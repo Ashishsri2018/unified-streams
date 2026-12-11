@@ -164,7 +164,9 @@ function createSa7Handlers(fleetEnv = process.env) {
         'cache-control': 'no-store',
         ...(requestId ? { 'x-request-id': requestId } : {}),
       });
-      res.end(JSON.stringify({ ok: true, reloadedAt: new Date().toISOString() }));
+      // Reload contract (all fleets): 200 = the on-disk snapshot is active
+      // after the call (`sha` identifies it); 500 = registry rebuild failed.
+      res.end(JSON.stringify({ ok: true, sha: readSnapshotInfo().sha, reloadedAt: new Date().toISOString() }));
     } catch (err) {
       res.writeHead(500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       res.end(JSON.stringify({ ok: false, error: err.message }));

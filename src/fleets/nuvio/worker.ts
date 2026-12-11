@@ -197,6 +197,10 @@ export function createNuvioHandlers(fleetEnv: NodeJS.ProcessEnv): FleetInstance 
   }
 
   async function handleReload(req: http.IncomingMessage, res: http.ServerResponse, requestId: string): Promise<void> {
+    // Reload contract (all fleets): 200 = a snapshot is active after the call
+    // (`sha` identifies it, `stale` marks fallback to the previous snapshot
+    // after a failed refresh); 500 = no snapshot could be activated.
+    const before = snapshots.getSnapshot();
     let refreshed: Awaited<ReturnType<typeof snapshots.refresh>> = null;
     try {
       refreshed = await snapshots.refresh(true);
@@ -211,7 +215,15 @@ export function createNuvioHandlers(fleetEnv: NodeJS.ProcessEnv): FleetInstance 
     if (!refreshed) {
       return sendJson(res, 500, { ok: false, error: 'snapshot refresh failed' }, requestId);
     }
-    return sendJson(res, 200, { ok: true, reloadedAt: new Date().toISOString() }, requestId);
+    const stale = Boolean(
+      before && refreshed.sha === before.sha && refreshed.fetchedAt === before.fetchedAt,
+    );
+    return sendJson(
+      res,
+      200,
+      { ok: true, sha: refreshed.sha, stale, reloadedAt: new Date().toISOString() },
+      requestId,
+    );
   }
 
   return {

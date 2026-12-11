@@ -55,7 +55,6 @@ const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 const MAX_ARCHIVE_TOTAL_BYTES = 64 * 1024 * 1024;
 const SNAPSHOT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{6,79}$/;
 const TEMP_MARKER = ".tmp-";
-const LOAD_CONCURRENCY = 8;
 
 export type SnapshotSource = "disk" | "bundled" | "network";
 
@@ -750,7 +749,7 @@ export class SnapshotManager {
     const compileEntries = this.enabledEntries(data.manifest.scrapers);
     const results = await mapLimit<SnapshotData["entries"][number], LoadResult>(
       compileEntries,
-      LOAD_CONCURRENCY,
+      this.config.downloadConcurrency,
       async (entry) => {
         const buffer = data.files.get(entry.filename);
         if (!buffer) {

@@ -211,6 +211,10 @@ async function main(): Promise<void> {
     sa7Branch: env.SA7_BRANCH ?? null,
     vegaSource: env.VEGA_SOURCE ?? DEFAULT_SOURCE_REPOS.vega,
     vegaBranch: env.VEGA_BRANCH ?? null,
+    archiveEnabled: env.PROVIDER_ARCHIVE_ENABLED,
+    archiveTimeoutMs: env.PROVIDER_ARCHIVE_TIMEOUT_MS,
+    downloadTimeoutMs: env.PROVIDER_DOWNLOAD_TIMEOUT_MS,
+    updateConcurrency: env.UPDATE_CONCURRENCY,
   });
 
   const overridesStore = createProviderOverridesStore({

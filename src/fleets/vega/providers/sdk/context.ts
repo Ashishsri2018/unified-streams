@@ -748,15 +748,46 @@ export function installGlobalFetch(options: {
       body = buffer.length > 0 ? buffer : undefined;
     }
 
-    return fetchInit({
-      transport: options.transport,
-      url: rawUrl,
-      method,
-      headers,
-      body,
-      signal: signal ?? undefined,
-      redirect,
-    });
+    const tracker = vegaNetworkStorage.getStore();
+    const startedAt = Date.now();
+    try {
+      const response = await fetchInit({
+        transport: options.transport,
+        url: rawUrl,
+        method,
+        headers,
+        body,
+        signal: signal ?? undefined,
+        redirect,
+      });
+      if (tracker) {
+        tracker.record({
+          url: rawUrl,
+          status: response.status,
+          ok: response.status >= 200 && response.status < 400,
+          isTimeout: false,
+          durationMs: Date.now() - startedAt,
+        });
+      }
+      return response;
+    } catch (error) {
+      if (tracker) {
+        const isTimeout =
+          error instanceof Error &&
+          (error.name === "TimeoutError" ||
+            error.name === "AbortError" ||
+            error.message.toLowerCase().includes("timeout") ||
+            error.message.toLowerCase().includes("abort"));
+        tracker.record({
+          url: rawUrl,
+          ok: false,
+          isTimeout,
+          error: error instanceof Error ? error.message : String(error),
+          durationMs: Date.now() - startedAt,
+        });
+      }
+      throw error;
+    }
   };
 
   Object.defineProperty(shim, "__vegaBaseFetch", {

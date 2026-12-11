@@ -443,7 +443,7 @@ describe('data dir usage and runtime numeric overrides', () => {
     try {
       const store = createRuntimeConfigStore({ dataDir: dir });
       store.load();
-      store.update({ backendTimeoutMs: 60000, circuitCooldownMs: 120000, httpTimeoutMs: 30000 });
+      store.update({ backendTimeoutMs: 60000, circuitCooldownMs: 120000, httpTimeoutMs: 30000, maxStreamsPerProvider: 50, maxStreams: 500 });
       const profile = {
         BACKEND_TIMEOUT_MS: '45000',
         GLOBAL_DEADLINE_MS: '50000',
@@ -453,26 +453,36 @@ describe('data dir usage and runtime numeric overrides', () => {
         SA7_CONCURRENCY: '40',
         CIRCUIT_FAILURE_THRESHOLD: '3',
         CIRCUIT_COOLDOWN_MS: '300000',
+        MAX_STREAMS_PER_PROVIDER: '100',
+        MAX_STREAMS: '1000',
       };
       const env = loadAppEnv(profile);
       const resolution = store.resolve(env);
       expect(resolution.values.backendTimeoutMs).toBe(60000);
       expect(resolution.values.globalDeadlineMs).toBe(50000);
       expect(resolution.values.httpTimeoutMs).toBe(30000);
+      expect(resolution.values.maxStreamsPerProvider).toBe(50);
+      expect(resolution.values.maxStreams).toBe(500);
       applyRuntimeConfigToEnv(env, resolution);
       expect(env.BACKEND_TIMEOUT_MS).toBe(60000);
       expect(env.HTTP_TIMEOUT_MS).toBe(30000);
+      expect(env.MAX_STREAMS_PER_PROVIDER).toBe(50);
+      expect(env.MAX_STREAMS).toBe(500);
       expect(env.CIRCUIT_COOLDOWN_MS).toBe(120000);
       expect(env.SCRAPER_CONCURRENCY).toBe(40);
 
-      store.update({ backendTimeoutMs: null, httpTimeoutMs: null });
+      store.update({ backendTimeoutMs: null, httpTimeoutMs: null, maxStreamsPerProvider: null, maxStreams: null });
       const cleared = store.resolve(loadAppEnv(profile));
       expect(cleared.values.backendTimeoutMs).toBeUndefined();
       expect(cleared.values.httpTimeoutMs).toBeUndefined();
+      expect(cleared.values.maxStreamsPerProvider).toBeUndefined();
+      expect(cleared.values.maxStreams).toBeUndefined();
       const env2 = loadAppEnv(profile);
       applyRuntimeConfigToEnv(env2, cleared);
       expect(env2.BACKEND_TIMEOUT_MS).toBe(45000);
       expect(env2.HTTP_TIMEOUT_MS).toBe(25000);
+      expect(env2.MAX_STREAMS_PER_PROVIDER).toBe(100);
+      expect(env2.MAX_STREAMS).toBe(1000);
       expect(env2.CIRCUIT_COOLDOWN_MS).toBe(120000);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

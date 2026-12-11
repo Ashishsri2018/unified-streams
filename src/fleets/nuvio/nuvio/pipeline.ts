@@ -8,7 +8,6 @@ import type {
 } from "../types.js";
 import type { CinemetaClient } from "../cinemeta/client.js";
 import {
-  MAX_STREAMS,
   mapScraperStreams,
   sortStreams,
 } from "../addon/mapStreams.js";
@@ -546,9 +545,10 @@ export class StreamPipeline {
             scraperId: result.scraper.entry.id,
             scraperName: result.scraper.entry.name,
             proxyEnabled: this.config.proxyEnabled,
+            perProviderLimit: this.config.maxStreamsPerProvider,
           }),
         ),
-      ).slice(0, MAX_STREAMS);
+      ).slice(0, this.config.maxStreams);
 
       const zeroHits = stats
         .filter((stat) => stat.streams === 0)

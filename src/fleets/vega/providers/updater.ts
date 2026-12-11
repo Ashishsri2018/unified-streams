@@ -739,6 +739,19 @@ export class Updater {
       const destination = path.join(active.rootDir, entry.value);
       const backup = await this.installDirectory(staging, destination);
       moved = true;
+      // Fresh upstream files must get the same fail-soft fork patches as the
+      // full-update/disk-load paths, or a patched provider silently regresses
+      // to the buggy upstream code until the next disk load.
+      try {
+        const patchSummary = await applyVegaForkPatches(active.rootDir, {
+          warn: (message) => this.logger.warn("provider_fork_patch_skipped", { message }),
+        });
+        if (patchSummary.applied > 0) {
+          this.logger.info("provider_fork_patches_applied", { ...patchSummary });
+        }
+      } catch (error) {
+        this.logger.warn("provider_fork_patches_failed", { error: errorMessage(error) });
+      }
       try {
         unloadProviderModules(destination);
         const bundle = await loadProviderBundle(entry, destination);

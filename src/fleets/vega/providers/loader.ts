@@ -132,7 +132,12 @@ export async function loadProviderBundle(
       );
     }
     const exportsRecord = exportsValue as Record<string, unknown>;
-    if (moduleName === "stream" || moduleName === "posts") {
+    if (
+      moduleName === "stream" ||
+      moduleName === "posts" ||
+      moduleName === "meta" ||
+      moduleName === "episodes"
+    ) {
       // Vendored modules may attach abort listeners to the shared signal
       // without removing them (Node warns past a hardcoded 1500-listener cap
       // that cannot be raised). Wrap the entry point so every call runs

@@ -43,6 +43,11 @@ export interface SchedulerOptions {
   sa7Branch?: string | null;
   nuvioBranch?: string | null;
   vegaBranch?: string | null;
+  /** SA7 archive/download tuning shared with the other fleets' env knobs. */
+  archiveEnabled?: boolean;
+  archiveTimeoutMs?: number;
+  downloadTimeoutMs?: number;
+  updateConcurrency?: number;
 }
 
 export class UpdaterScheduler {
@@ -317,6 +322,10 @@ export class UpdaterScheduler {
         sha,
         source: this.options.sa7Source,
         githubToken: this.options.githubToken,
+        archiveEnabled: this.options.archiveEnabled,
+        archiveTimeoutMs: this.options.archiveTimeoutMs,
+        timeoutMs: this.options.downloadTimeoutMs,
+        concurrency: this.options.updateConcurrency,
         force: forcePatchReinstall,
       });
       logger.info('updater.download.completed', {

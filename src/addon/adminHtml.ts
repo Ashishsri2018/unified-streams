@@ -157,6 +157,8 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
       { field: 'sa7Concurrency', label: 'SA7 concurrency', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value', help: 'How many SA7 providers are queried at the same time for one query.' },
       { field: 'circuitFailureThreshold', label: 'Circuit failure threshold', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value', help: 'Consecutive failures (errors/timeouts) after which a provider circuit breaker opens and the provider is skipped until the cooldown passes.' },
       { field: 'circuitCooldownMs', label: 'Circuit cooldown (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value', help: 'How long an open circuit breaker waits before the provider is tried again.' },
+      { field: 'maxStreamsPerProvider', label: 'Max streams per provider', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value', help: 'Most streams a single provider can return for one query, applied in each fleet.' },
+      { field: 'maxStreams', label: 'Max streams total', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value', help: 'Most streams one fleet can return in total, and the most in the merged cross-fleet result.' },
     ],
   },
 ];

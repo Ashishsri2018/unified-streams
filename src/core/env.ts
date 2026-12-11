@@ -525,6 +525,9 @@ export function deriveFleetEnv(
     if (env.PROVIDER_DOWNLOAD_TIMEOUT_MS !== undefined) {
       outEnv.NUVIO_DOWNLOAD_TIMEOUT_MS = String(env.PROVIDER_DOWNLOAD_TIMEOUT_MS);
     }
+    if (env.UPDATE_CONCURRENCY !== undefined) {
+      outEnv.NUVIO_CONCURRENCY = String(env.UPDATE_CONCURRENCY);
+    }
 
     let scraperSettings = parseScraperSettings(env.SCRAPER_SETTINGS_JSON);
     const nuvioSettings = providerSettings.nuvio;

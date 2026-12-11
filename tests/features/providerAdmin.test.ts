@@ -763,6 +763,9 @@ describe('provider admin gateway', () => {
       const page = await request(app).get('/admin').set('Cookie', cookie);
       expect(page.text).toContain('id="runtime-backendTimeoutMs"');
       expect(page.text).toContain('id="runtime-httpTimeoutMs"');
+      expect(page.text).toContain('id="runtime-maxStreamsPerProvider"');
+      expect(page.text).toContain('id="runtime-maxStreams"');
+      expect(page.text).toContain('Most streams a single provider can return for one query');
       expect(page.text).toContain('Per-request timeout for outbound provider HTTP calls');
       expect(page.text).toContain('Consecutive failures (errors/timeouts) after which a provider circuit breaker opens');
       expect(page.text).toContain('id="timeouts-save"');
@@ -800,6 +803,14 @@ describe('provider admin gateway', () => {
         .send({ httpTimeoutMs: 30000 });
       expect(savedHttp.status).toBe(200);
       expect(runtimeConfigStore.get().values.httpTimeoutMs).toBe(30000);
+
+      const savedCaps = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ maxStreamsPerProvider: 50, maxStreams: 500 });
+      expect(savedCaps.status).toBe(200);
+      expect(runtimeConfigStore.get().values.maxStreamsPerProvider).toBe(50);
+      expect(runtimeConfigStore.get().values.maxStreams).toBe(500);
 
       const cleared = await request(app)
         .post('/admin/api/integrations')

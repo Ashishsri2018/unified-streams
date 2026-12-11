@@ -155,6 +155,8 @@ export interface AppConfig {
   archiveEnabled: boolean;
   archiveTimeoutMs: number;
   downloadTimeoutMs: number;
+  maxStreamsPerProvider: number;
+  maxStreams: number;
   streamCacheTtlMs: number;
   streamPartialCacheTtlMs: number;
   breakerFailureThreshold: number;

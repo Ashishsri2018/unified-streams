@@ -41,9 +41,7 @@ import {
 const MAX_SEARCH_VARIANTS = 6;
 const MAX_CANDIDATES = 3;
 const MAX_LINKS_PER_PROVIDER = 100;
-const MAX_STREAMS_PER_PROVIDER = 100;
 const MAX_STREAM_CALLS_PER_REQUEST = 120;
-const MAX_TOTAL_STREAMS = 1000;
 const STREAM_CONCURRENCY_PER_PROVIDER = 3;
 const SETTLE_TICK_MS = 250;
 const DEFAULT_PROVIDER_SCORE = 15_000;
@@ -967,7 +965,7 @@ export class StreamPipeline implements StreamHandlerApi {
           providerValue,
           providerName: trimString(bundle.entry.display_name) || providerValue,
           includeMagnets: this.config.includeMagnets,
-          perProviderLimit: MAX_STREAMS_PER_PROVIDER,
+          perProviderLimit: this.config.maxStreamsPerProvider,
         });
         if (ctx.stopped) return;
         if (mapped.length === 0) {
@@ -1100,9 +1098,10 @@ export class StreamPipeline implements StreamHandlerApi {
     for (const entry of ranked.slice(0, MAX_CANDIDATES)) {
       if (ctx.stopped) break;
       try {
-        const meta = await this.invoke("meta", this.config.metaTimeoutMs, ctx, () =>
+        const meta = await this.invoke("meta", this.config.metaTimeoutMs, ctx, (signal) =>
           bundle.modules.meta.getMeta({
             link: entry.post.link,
+            signal,
             providerContext: this.registry.context,
           }),
         );
@@ -1269,9 +1268,10 @@ export class StreamPipeline implements StreamHandlerApi {
     for (const job of jobs) {
       if (ctx.stopped) break;
       try {
-        const raw = await this.invoke("episodes", this.config.metaTimeoutMs, ctx, () =>
+        const raw = await this.invoke("episodes", this.config.metaTimeoutMs, ctx, (signal) =>
           bundle.modules.episodes!.getEpisodes({
             url: job.url,
+            signal,
             providerContext: this.registry.context,
           }),
         );
@@ -1424,6 +1424,6 @@ export class StreamPipeline implements StreamHandlerApi {
   }
 
   private finalize(streams: StremioStream[]): StremioStream[] {
-    return sortStreams(streams).slice(0, MAX_TOTAL_STREAMS);
+    return sortStreams(streams).slice(0, this.config.maxStreams);
   }
 }

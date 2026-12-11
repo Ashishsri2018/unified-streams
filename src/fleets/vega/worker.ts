@@ -204,6 +204,11 @@ export async function createVegaHandlers(fleetEnv: NodeJS.ProcessEnv): Promise<F
     if (!runtime?.updater) {
       return sendJson(res, 503, { ok: false, error: 'updater unavailable' }, requestId);
     }
+    // Reload contract (all fleets): 200 = a snapshot is active after the call
+    // (`sha` identifies it, `stale` marks fallback to the previous snapshot);
+    // 500 = no snapshot could be activated. Lock-skipped therefore succeeds
+    // when a previous snapshot is active, and the gateway scheduler's health
+    // poll remains the authority on the expected sha.
     try {
       await runtime.updater.runOnce('manual');
     } catch (error) {
@@ -214,10 +219,24 @@ export async function createVegaHandlers(fleetEnv: NodeJS.ProcessEnv): Promise<F
         requestId,
       );
     }
+    const activeSha = runtime.stateStore?.get()?.activeSha || null;
     if (runtime.updater.wasLockSkipped()) {
+      if (activeSha) {
+        return sendJson(
+          res,
+          200,
+          { ok: true, skipped: true, stale: true, sha: activeSha, reloadedAt: new Date().toISOString() },
+          requestId,
+        );
+      }
       return sendJson(res, 500, { ok: false, error: 'provider update already running' }, requestId);
     }
-    return sendJson(res, 200, { ok: true, reloadedAt: new Date().toISOString() }, requestId);
+    return sendJson(
+      res,
+      200,
+      { ok: true, sha: activeSha, reloadedAt: new Date().toISOString() },
+      requestId,
+    );
   }
 
   function handleProviders(

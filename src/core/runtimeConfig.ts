@@ -43,6 +43,8 @@ export const RUNTIME_CONFIG_FIELDS = [
   'sa7Concurrency',
   'circuitFailureThreshold',
   'circuitCooldownMs',
+  'maxStreamsPerProvider',
+  'maxStreams',
 ] as const;
 
 export type RuntimeConfigField = (typeof RUNTIME_CONFIG_FIELDS)[number];
@@ -71,6 +73,8 @@ export interface RuntimeConfigValues {
   sa7Concurrency: number | undefined;
   circuitFailureThreshold: number | undefined;
   circuitCooldownMs: number | undefined;
+  maxStreamsPerProvider: number | undefined;
+  maxStreams: number | undefined;
 }
 
 export interface RuntimeConfigFieldStatus {
@@ -202,6 +206,8 @@ const HttpTimeoutMsSchema = nullableIntSchema(1000, 120000);
 const ConcurrencySchema = nullableIntSchema(1, 1000);
 const CircuitFailureThresholdSchema = nullableIntSchema(1, 1000);
 const CircuitCooldownMsSchema = nullableIntSchema(1000, 3600000);
+const MaxStreamsPerProviderSchema = nullableIntSchema(1, 100000);
+const MaxStreamsSchema = nullableIntSchema(1, 1000000);
 
 // Numeric fields with no schema-default fallback: unset/cleared falls back to
 // the env/profile value at resolve time (never to a hardcoded default), so
@@ -215,6 +221,8 @@ const NUMBER_FIELDS = new Set<RuntimeConfigField>([
   'sa7Concurrency',
   'circuitFailureThreshold',
   'circuitCooldownMs',
+  'maxStreamsPerProvider',
+  'maxStreams',
 ]);
 
 export const RuntimeConfigPatchSchema = z.object({
@@ -239,6 +247,8 @@ export const RuntimeConfigPatchSchema = z.object({
   sa7Concurrency: ConcurrencySchema.optional(),
   circuitFailureThreshold: CircuitFailureThresholdSchema.optional(),
   circuitCooldownMs: CircuitCooldownMsSchema.optional(),
+  maxStreamsPerProvider: MaxStreamsPerProviderSchema.optional(),
+  maxStreams: MaxStreamsSchema.optional(),
 });
 
 const RuntimeConfigFileSchema = RuntimeConfigPatchSchema.extend({
@@ -268,6 +278,8 @@ const ENV_KEYS: Record<RuntimeConfigField, keyof AppEnv> = {
   sa7Concurrency: 'SA7_CONCURRENCY',
   circuitFailureThreshold: 'CIRCUIT_FAILURE_THRESHOLD',
   circuitCooldownMs: 'CIRCUIT_COOLDOWN_MS',
+  maxStreamsPerProvider: 'MAX_STREAMS_PER_PROVIDER',
+  maxStreams: 'MAX_STREAMS',
 };
 
 const BOOLEAN_DEFAULTS: Partial<Record<RuntimeConfigField, boolean>> = {
@@ -344,6 +356,8 @@ function emptyStatus(): RuntimeConfigStatus {
       sa7Concurrency: { configured: false, source: 'unset' },
       circuitFailureThreshold: { configured: false, source: 'unset' },
       circuitCooldownMs: { configured: false, source: 'unset' },
+      maxStreamsPerProvider: { configured: false, source: 'unset' },
+      maxStreams: { configured: false, source: 'unset' },
     },
   };
 }
@@ -393,6 +407,8 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       sa7Concurrency: ConcurrencySchema,
       circuitFailureThreshold: CircuitFailureThresholdSchema,
       circuitCooldownMs: CircuitCooldownMsSchema,
+      maxStreamsPerProvider: MaxStreamsPerProviderSchema,
+      maxStreams: MaxStreamsSchema,
     };
     const values: RuntimeConfigFile['values'] = {};
     for (const field of RUNTIME_CONFIG_FIELDS) {
@@ -471,6 +487,8 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       | 'SA7_CONCURRENCY'
       | 'CIRCUIT_FAILURE_THRESHOLD'
       | 'CIRCUIT_COOLDOWN_MS'
+      | 'MAX_STREAMS_PER_PROVIDER'
+      | 'MAX_STREAMS'
     >,
   ): RuntimeConfigResolution {
     const resolved: Record<RuntimeConfigField, string | number | boolean | undefined> = {
@@ -495,6 +513,8 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       sa7Concurrency: undefined,
       circuitFailureThreshold: undefined,
       circuitCooldownMs: undefined,
+      maxStreamsPerProvider: undefined,
+      maxStreams: undefined,
     };
     const status = emptyStatus();
     const file = this.get();
@@ -686,6 +706,12 @@ export function applyRuntimeConfigToEnv(
   }
   if (managed.has('circuitCooldownMs') && typeof values.circuitCooldownMs === 'number') {
     env.CIRCUIT_COOLDOWN_MS = values.circuitCooldownMs;
+  }
+  if (managed.has('maxStreamsPerProvider') && typeof values.maxStreamsPerProvider === 'number') {
+    env.MAX_STREAMS_PER_PROVIDER = values.maxStreamsPerProvider;
+  }
+  if (managed.has('maxStreams') && typeof values.maxStreams === 'number') {
+    env.MAX_STREAMS = values.maxStreams;
   }
 
   applyDerivedSecrets(env);

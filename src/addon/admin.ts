@@ -140,6 +140,8 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       SA7_CONCURRENCY: 30,
       CIRCUIT_FAILURE_THRESHOLD: 3,
       CIRCUIT_COOLDOWN_MS: 300000,
+      MAX_STREAMS_PER_PROVIDER: 100,
+      MAX_STREAMS: 1000,
     }).status;
   }
 

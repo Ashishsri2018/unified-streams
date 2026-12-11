@@ -33,6 +33,8 @@ export interface AppConfig {
   searchTimeoutMs: number;
   metaTimeoutMs: number;
   streamTimeoutMs: number;
+  maxStreamsPerProvider: number;
+  maxStreams: number;
   globalDeadlineMs: number;
   settleMs: number;
   emptyFenceMs: number;
@@ -150,6 +152,8 @@ const schema = z.object({
   PROVIDER_CACHE_TTL_MS: envInt(21600000, 1000, 604800000),
   STREAM_CACHE_TTL_MS: envInt(60000, 0, 3600000),
   STREAM_PARTIAL_CACHE_TTL_MS: envInt(30000, 0, 3600000),
+  MAX_STREAMS_PER_PROVIDER: envInt(100, 1, 100000),
+  MAX_STREAMS: envInt(1000, 1, 1000000),
   BREAKER_FAILURE_THRESHOLD: envInt(3, 1, 100),
   BREAKER_COOLDOWN_MS: envInt(300000, 0, 3600000),
 });
@@ -217,6 +221,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     searchTimeoutMs: value.SEARCH_TIMEOUT_MS,
     metaTimeoutMs: value.META_TIMEOUT_MS,
     streamTimeoutMs: value.STREAM_TIMEOUT_MS,
+    maxStreamsPerProvider: value.MAX_STREAMS_PER_PROVIDER,
+    maxStreams: value.MAX_STREAMS,
     globalDeadlineMs: value.GLOBAL_DEADLINE_MS,
     settleMs: value.SETTLE_MS,
     emptyFenceMs: value.EMPTY_FENCE_MS,

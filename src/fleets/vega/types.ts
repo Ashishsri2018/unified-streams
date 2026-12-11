@@ -144,6 +144,7 @@ export interface SearchPostsModule {
 
 export interface MetaArgs {
   link: string;
+  signal?: AbortSignal;
   providerContext: ProviderContextLike;
   [key: string]: unknown;
 }
@@ -166,6 +167,7 @@ export interface StreamModule {
 
 export interface EpisodesArgs {
   url: string;
+  signal?: AbortSignal;
   providerContext: ProviderContextLike;
 }
 
