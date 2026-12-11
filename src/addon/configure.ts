@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { decodeUserConfig } from './userConfig.js';
-import { readUiCookies } from './ui/bootstrap.js';
+import { readUiCookies, type UiTab } from './ui/bootstrap.js';
 import { renderConfigurePageHtml } from './ui/pages.js';
 
 function normalizeBaseUrl(value: string): string | null {
@@ -39,6 +39,7 @@ export interface ConfigurePageOptions {
   publicBaseUrl?: string;
   addonVersion: string;
   adminEnabled: boolean;
+  initialTab?: UiTab;
 }
 
 export function handleConfigure(
@@ -78,6 +79,7 @@ export function handleConfigure(
     theme: cookies.theme,
     sidebar: cookies.sidebar,
     scriptNonce: nonce,
+    initialTab: options.initialTab,
   });
   res.status(200).send(html);
 }

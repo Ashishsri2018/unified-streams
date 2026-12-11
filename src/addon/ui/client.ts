@@ -21,12 +21,13 @@ export const UI_CLIENT_JS = `(function () {
     'size-desc': 'File size: large to small',
     'size-asc': 'File size: small to large'
   };
-  var TABS = ['overview', 'sources', 'filters', 'install'];
+  var TABS = ['overview', 'sources', 'filters', 'install', 'providers'];
   var META = {
     overview: ['Overview', 'Three fleets, one stream gateway.'],
     sources: ['Sources', 'Choose which provider fleets answer stream requests.'],
     filters: ['Filters', 'Filters remove streams. Defaults keep everything.'],
-    install: ['Install', 'Your choices are encoded in this link.']
+    install: ['Install', 'Your choices are encoded in this link.'],
+    providers: ['Working providers', 'Providers that returned at least one stream since the addon started.']
   };
   var STORAGE_KEY = 'unified-streams.config.v2';
   var CATALOG_TTL = 15000;
@@ -183,11 +184,11 @@ export const UI_CLIENT_JS = `(function () {
     manifest: '',
     catalog: { status: 'idle', fleets: [], query: '', error: null, fetchedAt: 0, controller: null },
     health: { status: 'idle', data: null, error: null, fetchedAt: 0, controller: null },
-    drawerTrigger: null,
     dialogTrigger: null
   };
 
   var saveTimer = null;
+  var providersTimer = null;
   function saveConfig() {
     if (saveTimer !== null) window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(function () {
@@ -342,7 +343,6 @@ export const UI_CLIENT_JS = `(function () {
     setText('dialog-readiness', readiness);
     var readinessBadge = byId('dialog-readiness');
     if (readinessBadge) readinessBadge.className = 'badge ' + (problems.length === 0 ? 'tint-ok' : 'tint-bad');
-    setText('mobile-readiness', readiness + ' · ' + config.backends.length + ' fleets');
     setText('kpi-ready', readiness);
     setText('kpi-filters', activeCount(config) + ' active');
     setText('kpi-fleets-hint', config.backends.map(function (fleet) { return fleet.toUpperCase(); }).join(', '));
@@ -426,10 +426,15 @@ export const UI_CLIENT_JS = `(function () {
     setText('page-title', META[tab][0]);
     setText('page-subtitle', META[tab][1]);
     document.title = 'Unified Streams - ' + META[tab][0];
-    var bar = byId('mobile-install-bar');
-    if (bar) bar.hidden = tab === 'install';
     if (tab === 'sources') loadCatalog(false);
     if (tab === 'overview' || tab === 'sources') fetchHealth(false);
+    if (tab === 'providers') {
+      fetchHealth(true);
+      if (!providersTimer) providersTimer = setInterval(function () { fetchHealth(true); }, 15000);
+    } else if (providersTimer) {
+      clearInterval(providersTimer);
+      providersTimer = null;
+    }
     renderDerived();
     if (push) history.pushState(null, '', '#' + tab);
   }
@@ -438,11 +443,6 @@ export const UI_CLIENT_JS = `(function () {
     var hash = window.location.hash.replace(/^#/, '');
     if (TABS.indexOf(hash) !== -1) return hash;
     return TABS.indexOf(boot.initialTab) !== -1 ? boot.initialTab : 'overview';
-  }
-
-  function closeDrawer() {
-    var drawer = byId('sidebar-drawer');
-    if (drawer && drawer.open) drawer.close();
   }
 
   function openInstall(trigger) {
@@ -599,7 +599,47 @@ export const UI_CLIENT_JS = `(function () {
     var providers = data && data.providers && typeof data.providers.total === 'number' ? data.providers.total : null;
     setText('kpi-providers', providers === null ? 'Unavailable' : String(providers));
     setText('kpi-providers-hint', providers === null ? 'Health data unavailable' : 'reporting');
+    renderProviders(data);
+  }
 
+  function escHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+
+  function isWorkingProvider(stat) {
+    if (!stat) return false;
+    if (String(stat.state || 'closed') === 'open') return false;
+    var ok = Number(stat.ok) || 0;
+    var empty = Number(stat.empty) || 0;
+    var responded = Number.isFinite(Number(stat.responded)) ? Number(stat.responded) : ok - empty;
+    return responded > 0;
+  }
+
+  function renderProviders(data) {
+    var list = byId('providers-list');
+    if (!list) return;
+    var stats = data && data.providers && Array.isArray(data.providers.stats) ? data.providers.stats : [];
+    var seen = {};
+    var names = [];
+    stats.forEach(function (stat) {
+      if (!isWorkingProvider(stat)) return;
+      var id = String(stat.id || '').trim();
+      if (!id) return;
+      var key = id.toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(seen, key)) {
+        seen[key] = id;
+        names.push(id);
+      }
+    });
+    names.sort(function (a, b) { return a.localeCompare(b); });
+    setText('providers-count', names.length + (names.length === 1 ? ' provider' : ' providers'));
+    list.innerHTML = names.length === 0
+      ? '<p class="card-note">No working providers observed yet. Play something in Stremio to populate this list.</p>'
+      : names.map(function (name) { return '<span class="chip">' + escHtml(name) + '</span>'; }).join('');
+    var checkedAt = data && data.checkedAt ? new Date(data.checkedAt) : new Date();
+    setText('providers-updated', 'Checked ' + checkedAt.toLocaleTimeString() + ' · refreshes every 15 seconds');
   }
 
   function formatTime(value) {
@@ -830,8 +870,17 @@ export const UI_CLIENT_JS = `(function () {
       if (action === 'nav') {
         event.preventDefault();
         var tab = trigger.getAttribute('data-tab');
-        closeDrawer();
+        var navLayout = document.querySelector('.app-layout');
+        if (navLayout) navLayout.removeAttribute('data-nav-open');
         setTab(tab, true);
+      } else if (action === 'open-drawer') {
+        var drawerLayout = document.querySelector('.app-layout');
+        if (drawerLayout) {
+          var isOpen = drawerLayout.getAttribute('data-nav-open') === 'true';
+          if (isOpen) drawerLayout.removeAttribute('data-nav-open');
+          else drawerLayout.setAttribute('data-nav-open', 'true');
+          trigger.setAttribute('aria-expanded', String(!isOpen));
+        }
       } else if (action === 'tip') {
         var wrap = trigger.closest ? trigger.closest('.help-wrap') : null;
         var open = wrap && !wrap.classList.contains('is-open');
@@ -846,16 +895,6 @@ export const UI_CLIENT_JS = `(function () {
         var layout = document.querySelector('.app-layout');
         var mode = layout && layout.getAttribute('data-sidebar') === 'collapsed' ? 'expanded' : 'collapsed';
         applySidebar(mode);
-      } else if (action === 'open-drawer') {
-        var drawer = byId('sidebar-drawer');
-        if (drawer && typeof drawer.showModal === 'function') {
-          state.drawerTrigger = trigger;
-          drawer.showModal();
-          var closeButton = drawer.querySelector('[data-action="close-drawer"]');
-          if (closeButton) closeButton.focus();
-        }
-      } else if (action === 'close-drawer') {
-        closeDrawer();
       } else if (action === 'switch') {
         var key = trigger.getAttribute('data-config');
         var next = trigger.getAttribute('aria-checked') !== 'true';
@@ -916,6 +955,8 @@ export const UI_CLIENT_JS = `(function () {
         });
       } else if (action === 'catalog-retry') {
         loadCatalog(true);
+      } else if (action === 'providers-refresh') {
+        fetchHealth(true);
       } else if (action === 'catalog-clear') {
         state.catalog.query = '';
         if (byId('catalog-search')) byId('catalog-search').value = '';
@@ -963,11 +1004,6 @@ export const UI_CLIENT_JS = `(function () {
         }, 150);
       });
     }
-    var drawer = byId('sidebar-drawer');
-    if (drawer) drawer.addEventListener('close', function () {
-      if (state.drawerTrigger && typeof state.drawerTrigger.focus === 'function') state.drawerTrigger.focus();
-      state.drawerTrigger = null;
-    });
     var install = byId('install-dialog');
     if (install) install.addEventListener('close', function () {
       if (state.dialogTrigger && typeof state.dialogTrigger.focus === 'function') state.dialogTrigger.focus();

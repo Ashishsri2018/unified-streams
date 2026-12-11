@@ -43,6 +43,7 @@ const ICONS = `<svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-
   <symbol id="i-sources" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 2c1.5 0 2.8.6 3.8 1.5L14 9.4a5 5 0 0 0-4 0l-1.8-2.9A9 9 0 0 1 12 5Zm-7 7c0-1 .2-2 .6-2.9l2.6 1.6a5 5 0 0 0 0 2.6l-2.6 1.6A7 7 0 0 1 5 12Zm7 7c-1.5 0-2.9-.6-3.9-1.6l2.6-1.6a5 5 0 0 0 2.6 0l2.6 1.6A7 7 0 0 1 12 19Zm5.4-3.7 2.6-1.6c-.4.9-.6 1.9-.6 2.9 0 1 .2 2 .6 2.9l-2.6-1.6a5 5 0 0 0 0-2.6Z" fill="currentColor"/></symbol>
   <symbol id="i-filters" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
   <symbol id="i-install" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 18h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+  <symbol id="i-providers" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"/></symbol>
   <symbol id="i-status" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
   <symbol id="i-theme" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 8 8 6 6 0 0 1-8-8Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
@@ -60,6 +61,7 @@ function navItems(adminEnabled: boolean, version: string): string {
     { tab: 'sources', label: 'Sources', icon: 'sources', badge: '<span class="nav-badge" data-source-count>3/3</span>' },
     { tab: 'filters', label: 'Filters', icon: 'filters', badge: '<span class="nav-badge" data-filter-count>0</span>' },
     { tab: 'install', label: 'Install', icon: 'install', badge: '' },
+    { tab: 'providers', label: 'Working providers', icon: 'providers', badge: '' },
   ];
   const links = items
     .map(
@@ -68,13 +70,12 @@ function navItems(adminEnabled: boolean, version: string): string {
       }>${icon(item.icon)}<span class="nav-label">${item.label}</span>${item.badge}</a></li>`,
     )
     .join('');
+  const pageLinks = `${
+    adminEnabled ? `<li><a class="nav-link" href="/admin">${icon('status')}<span class="nav-label">Admin</span></a></li>` : ''
+  }`;
   return `<div class="nav-group-label">Configure</div>
-  <ul class="nav-list">${links}</ul>
+  <ul class="nav-list">${links}${pageLinks}</ul>
   <div class="sidebar-footer">
-    <ul class="nav-list">
-      <li><a class="nav-link" href="/providers">${icon('sources')}<span class="nav-label">Working providers</span></a></li>
-      ${adminEnabled ? `<li><a class="nav-link" href="/admin">${icon('status')}<span class="nav-label">Admin</span></a></li>` : ''}
-    </ul>
     <div class="sidebar-version">v${escapeHtml(version)}</div>
   </div>`;
 }
@@ -97,20 +98,10 @@ function sidebar(options: ConfigurePageOptions): string {
   </aside>`;
 }
 
-function drawer(options: ConfigurePageOptions): string {
-  return `<dialog class="sidebar-drawer" id="sidebar-drawer" aria-label="Navigation">
-    <div class="drawer-head">
-      <strong>${escapeHtml(options.addonName)}</strong>
-      <button type="button" class="btn btn-icon btn-ghost" data-action="close-drawer" aria-label="Close navigation">${icon('close', 'nav-icon')}</button>
-    </div>
-    ${navItems(options.adminEnabled, options.version)}
-  </dialog>`;
-}
-
 function topbar(): string {
   return `<header class="topbar">
     <div class="topbar-inner">
-      <button type="button" class="btn btn-icon btn-ghost" data-action="open-drawer" aria-label="Open navigation">${icon('menu', 'nav-icon')}</button>
+      <button type="button" class="btn btn-icon btn-ghost" data-action="open-drawer" aria-label="Open navigation" aria-expanded="false">${icon('menu', 'nav-icon')}</button>
       <div class="topbar-copy">
         <h1 id="page-title">Overview</h1>
         <p class="topbar-sub" id="page-subtitle">Three fleets, one stream gateway.</p>
@@ -159,7 +150,6 @@ function overviewPanel(): string {
           <button type="button" class="btn btn-ghost" data-action="reset-all">Reset defaults</button>
         </div>
         <p class="inline-status" id="overview-install-status" role="status"></p>
-        <p class="card-note">Settings are encoded in the link. Nothing is saved on the server.</p>
       </div>
     </div>
   </section>`;
@@ -328,6 +318,23 @@ function installPanel(): string {
   </section>`;
 }
 
+function providersPanel(): string {
+  return `<section class="panel" id="panel-providers" data-panel="providers" aria-labelledby="providers-heading" hidden>
+    ${panelHead('providers-heading', 'Working providers', 'Providers that returned at least one stream since the addon started.')}
+    <div class="panel-stack">
+      <div class="card">
+        <div class="card-head">
+          <div><h3 id="providers-count">Loading...</h3><p class="card-sub">Deduplicated across fleets; open-circuit providers excluded.</p></div>
+          <span class="badge"><span class="badge-dot" aria-hidden="true"></span><span id="providers-updated">Loading health...</span></span>
+          <button type="button" class="btn btn-sm" data-action="providers-refresh">Refresh</button>
+        </div>
+        <div class="chip-row" id="providers-list"></div>
+      </div>
+      <p class="card-note">JSON: <a href="/health">/health</a> · This panel refreshes every 15 seconds while open.</p>
+    </div>
+  </section>`;
+}
+
 function installDialog(): string {
   return `<dialog class="install-dialog" id="install-dialog" aria-labelledby="install-dialog-title">
     <div class="dialog-head"><h2 id="install-dialog-title">Install in Stremio</h2>
@@ -382,7 +389,6 @@ export function renderConfigurePageHtml(options: ConfigurePageOptions): string {
   <noscript><div class="content"><div class="alert" role="alert">JavaScript is required to build and copy the install link.</div></div></noscript>
   <div class="app-layout" data-sidebar="${options.sidebar}">
     ${sidebar(options)}
-    ${drawer(options)}
     <div class="main-col">
       ${topbar()}
       <main class="content" id="main">
@@ -395,12 +401,9 @@ export function renderConfigurePageHtml(options: ConfigurePageOptions): string {
         ${sourcesPanel(options.adminEnabled)}
         ${filtersPanel()}
         ${installPanel()}
+        ${providersPanel()}
       </main>
     </div>
-  </div>
-  <div class="mobile-install-bar" id="mobile-install-bar">
-    <div class="mobile-install-copy"><strong>Install</strong><span id="mobile-readiness">Ready for Stremio</span></div>
-    <button type="button" class="btn btn-primary" data-action="install-dialog">Go</button>
   </div>
   ${installDialog()}
   <div id="live-region" class="sr-only" role="status" aria-live="polite"></div>

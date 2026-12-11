@@ -1,5 +1,6 @@
 /**
- * App shell layout: sidebar, mobile drawer, sticky topbar, content and responsive rules.
+ * App shell layout: always-visible sidebar on wide screens (hamburger
+ * overlay at <=980px), sticky topbar, content and responsive rules.
  */
 
 export const UI_LAYOUT_CSS = `.skip-link {
@@ -112,22 +113,6 @@ export const UI_LAYOUT_CSS = `.skip-link {
 .app-layout[data-sidebar="collapsed"] .nav-link { justify-content: center; padding: 0; }
 .app-layout[data-sidebar="collapsed"] .collapse-icon { transform: rotate(180deg); }
 
-.sidebar-drawer {
-  width: min(84vw, 300px);
-  max-width: none;
-  height: 100dvh;
-  margin: 0;
-  padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-right: 0;
-  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-dialog);
-}
-.sidebar-drawer::backdrop { background: rgba(7, 8, 11, 0.72); backdrop-filter: blur(4px); }
-.drawer-head { display: flex; align-items: center; justify-content: space-between; min-height: 56px; }
-
 .main-col { display: flex; flex-direction: column; min-width: 0; }
 .topbar {
   position: sticky;
@@ -152,6 +137,7 @@ export const UI_LAYOUT_CSS = `.skip-link {
 .topbar-sub { margin-top: 2px; color: var(--muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
 .topbar [data-action="open-drawer"] { display: none; }
+.nav-toggle-btn { display: none; }
 
 .content {
   width: 100%;
@@ -174,33 +160,32 @@ export const UI_LAYOUT_CSS = `.skip-link {
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
 .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
 
-.mobile-install-bar {
-  position: fixed;
-  z-index: 20;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: none;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  backdrop-filter: blur(12px);
-}
-.mobile-install-copy { flex: 1; min-width: 0; }
-.mobile-install-copy strong { display: block; font-size: var(--text-sm); }
-.mobile-install-copy span { display: block; color: var(--muted); font-size: var(--text-xs); }
-
 @media (max-width: 980px) {
-  .app-layout, .app-layout[data-sidebar="collapsed"] { display: block; }
+  body .app-layout, body .app-layout[data-sidebar="collapsed"] { grid-template-columns: minmax(0, 1fr); }
   .sidebar { display: none; }
-  .topbar-inner { min-height: 56px; padding: var(--space-3) var(--space-4); }
+  .app-layout[data-nav-open] .sidebar {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 60;
+    width: min(84vw, 300px);
+    height: 100dvh;
+    border-right: 1px solid var(--line);
+    box-shadow: var(--shadow-dialog);
+  }
+  .app-layout[data-nav-open] .sidebar .brand-copy { display: block; }
+  .app-layout[data-nav-open] .sidebar .nav-label { display: block; }
+  .app-layout[data-nav-open] .sidebar .nav-badge { display: inline-block; }
+  .app-layout[data-nav-open] .sidebar .nav-group-label { display: block; }
+  .app-layout[data-nav-open] .sidebar .sidebar-version { display: block; }
+  .app-layout[data-nav-open] .sidebar .nav-link { justify-content: flex-start; padding: 0 var(--space-3); }
+  .sidebar-head .btn { display: none; }
   .topbar [data-action="open-drawer"] { display: inline-flex; }
+  .nav-toggle-btn { display: inline-flex; }
+  .topbar-inner { min-height: 56px; padding: var(--space-3) var(--space-4); }
   .content { padding: var(--space-4) var(--space-4) 112px; }
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .mobile-install-bar { display: flex; }
 }
 
 @media (max-width: 720px) {
@@ -213,7 +198,6 @@ export const UI_LAYOUT_CSS = `.skip-link {
 
 @media (max-width: 560px) {
   .content { padding: var(--space-3) var(--space-3) 112px; }
-  .sidebar-drawer { width: min(88vw, 320px); }
   .grid-4 { grid-template-columns: minmax(0, 1fr); }
   .kpi-value { font-size: var(--text-xl); }
   .topbar-actions .btn-label { display: none; }

@@ -258,9 +258,11 @@ describe('provider admin gateway', () => {
     expect(authed.text).toContain('Last updated');
     expect(authed.text).not.toContain('setInterval(load, 30000)');
     expect(authed.text).not.toContain('setInterval(loadHealth, 15000)');
+    expect(authed.text).toContain('aria-label="Admin navigation"');
+    expect(authed.text).toContain('data-tab-btn="providers"');
     expect(authed.text).toContain('id="admin-menu-btn"');
-    expect(authed.text).toContain('id="admin-nav"');
-    expect(authed.text).toContain('href="/providers"');
+    expect(authed.text).not.toContain('class="tab-bar"');
+    expect(authed.text).toContain('#providers');
     expect(authed.text).toContain('.credential .clear input[type="checkbox"]');
   });
 

@@ -165,7 +165,7 @@ code { font-size: 0.95em; }
 }
 
 @media print {
-  .sidebar, .sidebar-drawer, .topbar, .mobile-install-bar, .install-dialog { display: none !important; }
+  .sidebar, .topbar, .install-dialog { display: none !important; }
   .app-layout { display: block !important; }
   .content { max-width: none; padding: 0; }
   .panel[hidden] { display: block !important; }

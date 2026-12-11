@@ -234,14 +234,34 @@ function escapeHtml(value: string): string {
   });
 }
 
+function sideIcon(paths: string): string {
+  return `<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+}
+
+const SIDE_ICON_HOME = sideIcon(
+  '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+);
+const SIDE_ICON_LIST = sideIcon(
+  '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
+);
+const SIDE_ICON_SHIELD = sideIcon('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>');
+const SIDE_ICON_ACTIVITY = sideIcon('<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>');
+const SIDE_ICON_GLOBE = sideIcon(
+  '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+);
+const SIDE_ICON_SLIDERS = sideIcon(
+  '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+);
+
 function baseCss(): string {
   return `${UI_CSS}
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .section-head h2 { margin: 0; }
-.tab-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-.admin-nav { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-.admin-nav[hidden] { display: none; }
-.tab-btn.active { background: var(--accent); color: #081018; border-color: var(--accent); font-weight: 700; }
+main:has(.app-layout) { max-width: none; margin: 0; padding: 0; }
+.app-layout { grid-template-columns: 240px minmax(0, 1fr); }
+.side-main { padding: 20px clamp(16px, 3vw, 32px) 40px; min-width: 0; }
+button.nav-link { background: none; border: 0; font: inherit; width: 100%; cursor: pointer; text-align: left; }
+.nav-link.active { background: var(--surface-2); color: var(--text); }
 .providers-table th { cursor: pointer; }
 .search-wrap { position: relative; display: inline-flex; align-items: center; width: min(320px, 100%); }
 .search-wrap .search-input { width: 100%; min-width: 0; max-width: none; padding-right: 2rem; }
@@ -814,15 +834,6 @@ if (document.querySelectorAll) {
   });
 }
 
-const adminMenuBtn = document.getElementById("admin-menu-btn");
-const adminNav = document.getElementById("admin-nav");
-if (adminMenuBtn && adminNav) {
-  adminMenuBtn.addEventListener("click", () => {
-    adminNav.hidden = !adminNav.hidden;
-    adminMenuBtn.setAttribute("aria-expanded", String(!adminNav.hidden));
-  });
-}
-
 searchInput.addEventListener("input", applySearch);
 if (searchClear) {
   searchClear.addEventListener("click", () => {
@@ -1130,12 +1141,30 @@ if (resProxyTestBtn) {
   resProxyTestBtn.addEventListener("click", () => void runProxyTest());
 }
 
+const adminMenuBtn = document.getElementById("admin-menu-btn");
+if (adminMenuBtn) {
+  adminMenuBtn.addEventListener("click", () => {
+    const layout = document.querySelector(".app-layout");
+    if (!layout) return;
+    const open = layout.getAttribute("data-nav-open") === "true";
+    if (open) layout.removeAttribute("data-nav-open");
+    else layout.setAttribute("data-nav-open", "true");
+    adminMenuBtn.setAttribute("aria-expanded", String(!open));
+  });
+}
+
 function activateTab(name) {
+  const layout = document.querySelector(".app-layout");
+  if (layout) layout.removeAttribute("data-nav-open");
+  if (adminMenuBtn) adminMenuBtn.setAttribute("aria-expanded", "false");
   document.querySelectorAll("[data-tab]").forEach((panel) => {
     panel.hidden = panel.getAttribute("data-tab") !== name;
   });
   document.querySelectorAll("[data-tab-btn]").forEach((btn) => {
-    btn.classList.toggle("active", btn.getAttribute("data-tab-btn") === name);
+    const isActive = btn.getAttribute("data-tab-btn") === name;
+    btn.classList.toggle("active", isActive);
+    if (isActive) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
 }
 if (document.querySelectorAll) {
@@ -1153,10 +1182,30 @@ load();`;
     logoUrl: options.logoUrl,
     addonName: options.addonName,
     nonce: options.scriptNonce,
-    body: `<header>
-  <button type="button" id="admin-menu-btn" class="button" aria-label="Open navigation" aria-expanded="false" aria-controls="admin-nav">&#9776;</button>
+    body: `<div class="app-layout">
+  <aside class="sidebar" aria-label="Admin navigation">
+    <div class="sidebar-head">
+      <img class="brand-logo" src="${escapeHtml(options.logoUrl)}" alt="" />
+      <div class="brand-copy"><span class="brand-name">${escapeHtml(options.addonName)}</span><span class="brand-sub">Provider admin</span></div>
+    </div>
+    <div class="nav-group-label">Pages</div>
+    <ul class="nav-list">
+      <li><a class="nav-link" href="${escapeHtml(options.configureUrl)}">${SIDE_ICON_HOME}<span class="nav-label">Configure</span></a></li>
+      <li><a class="nav-link" href="${escapeHtml(options.configureUrl)}#providers">${SIDE_ICON_LIST}<span class="nav-label">Working providers</span></a></li>
+      <li><a class="nav-link" href="/admin" aria-current="page">${SIDE_ICON_SHIELD}<span class="nav-label">Admin</span></a></li>
+    </ul>
+    <div class="nav-group-label">Admin sections</div>
+    <ul class="nav-list">
+      <li><button type="button" class="nav-link active" data-tab-btn="overview" aria-current="page">${SIDE_ICON_ACTIVITY}<span class="nav-label">Overview</span></button></li>
+      <li><button type="button" class="nav-link" data-tab-btn="providers">${SIDE_ICON_LIST}<span class="nav-label">Providers</span></button></li>
+      <li><button type="button" class="nav-link" data-tab-btn="proxy">${SIDE_ICON_GLOBE}<span class="nav-label">Proxy</span></button></li>
+      <li><button type="button" class="nav-link" data-tab-btn="settings">${SIDE_ICON_SLIDERS}<span class="nav-label">Settings</span></button></li>
+    </ul>
+  </aside>
+  <div class="side-main">
+  <header>
+  <button type="button" id="admin-menu-btn" class="button nav-toggle-btn" aria-label="Open navigation" aria-expanded="false">&#9776;</button>
   <div class="brand">
-    <img class="logo" src="${escapeHtml(options.logoUrl)}" alt="" />
     <div>
       <h1>Provider admin</h1>
       <p class="subtitle">Runtime enable/disable across fleets. Changes persist and apply without a restart.</p>
@@ -1164,21 +1213,10 @@ load();`;
   </div>
   <div class="actions">
     <span class="badge"><span class="dot"></span><span id="policy-version">policy v${options.version}</span></span>
-    <a class="button" href="${escapeHtml(options.configureUrl)}">Configure</a>
     <button type="button" id="refresh">Refresh</button>
     <button type="button" id="logout">Sign out</button>
   </div>
 </header>
-<nav id="admin-nav" class="admin-nav" aria-label="Site navigation" hidden>
-  <a class="button" href="${escapeHtml(options.configureUrl)}">Configure</a>
-  <a class="button" href="/providers">Working providers</a>
-</nav>
-<nav class="tab-bar" aria-label="Admin sections">
-  <button type="button" class="tab-btn active" data-tab-btn="overview">Overview</button>
-  <button type="button" class="tab-btn" data-tab-btn="providers">Providers</button>
-  <button type="button" class="tab-btn" data-tab-btn="proxy">Proxy</button>
-  <button type="button" class="tab-btn" data-tab-btn="settings">Settings</button>
-</nav>
 <section class="section" data-tab="overview">
   <div class="section-head">
     <h2>System status</h2>
@@ -1265,7 +1303,9 @@ ${timeoutsHtml}
     <div class="setting"><span>System available</span><strong id="mem-sys-available">—</strong></div>
   </div>
 </section>
-<p class="footer">Locked providers are hard-disabled by policy. Providers disabled upstream stay inactive unless listed in <code>adoptUpstreamDisabled</code>. Overrides are stored in DATA_DIR/provider-overrides.json and backed up to this instance's Cloudflare settings row automatically on every change (toggles, credentials, proxy and manifest-proxy settings alike); remote settings take precedence when present at startup, so they are restored after a deploy even on hosts without a persistent disk.</p>`,
+<p class="footer">Locked providers are hard-disabled by policy. Providers disabled upstream stay inactive unless listed in <code>adoptUpstreamDisabled</code>. Overrides are stored in DATA_DIR/provider-overrides.json and backed up to this instance's Cloudflare settings row automatically on every change (toggles, credentials, proxy and manifest-proxy settings alike); remote settings take precedence when present at startup, so they are restored after a deploy even on hosts without a persistent disk.</p>
+  </div>
+</div>`,
     scripts,
   });
 }

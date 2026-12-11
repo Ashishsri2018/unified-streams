@@ -301,7 +301,7 @@ input::placeholder { color: var(--subtle); }
 }
 .help-wrap:hover .tooltip, .help-wrap:focus-within .tooltip, .help-wrap.is-open .tooltip { visibility: visible; opacity: 1; pointer-events: auto; }
 
-.install-dialog, .sidebar-drawer { color: var(--text); }
+.install-dialog { color: var(--text); }
 .install-dialog {
   width: min(480px, calc(100vw - 32px));
   max-width: none;

@@ -187,7 +187,7 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.headers['x-frame-options']).toBe('DENY');
     expect(res.text).toContain('Unified Streams');
-    expect(res.text).toContain('/providers');
+    expect(res.text).toContain('data-tab="providers"');
     expect(res.text).toContain('Working providers');
 
     const csp = res.headers['content-security-policy'];
@@ -424,14 +424,17 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(resHead.status).toBe(404);
   });
 
-  it('GET and HEAD /providers render the working providers page', async () => {
+  it('GET and HEAD /providers render the dashboard working providers panel', async () => {
     const resGet = await request(app).get('/providers');
     expect(resGet.status).toBe(200);
     expect(resGet.headers['content-type']).toContain('text/html');
     expect(resGet.headers['x-frame-options']).toBe('DENY');
     expect(resGet.text).toContain('Working providers');
     expect(resGet.text).toContain('providers-list');
-    expect(resGet.text).not.toMatch(/nuvio|vega|sa7/i);
+    // Same dashboard shell/sidebar as /configure, opened on the providers tab.
+    expect(resGet.text).toContain('id="panel-providers"');
+    expect(resGet.text).toContain('"initialTab":"providers"');
+    expect(resGet.text).toContain('class="sidebar"');
 
     const resHead = await request(app).head('/providers');
     expect(resHead.status).toBe(200);
@@ -440,7 +443,7 @@ describe('gateway HTTP endpoints and contract', () => {
     const csp = resGet.headers['content-security-policy'];
     const nonce = /script-src 'nonce-([^']+)'/.exec(csp)?.[1];
     expect(nonce).toBeTruthy();
-    expect(resGet.text).toContain(`<script nonce="${nonce}">`);
+    expect(resGet.text).toContain(`nonce="${nonce}" defer`);
   });
 
   it('GET /health aggregates providers and components across all fleets', async () => {

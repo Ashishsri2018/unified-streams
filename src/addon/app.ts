@@ -124,8 +124,14 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
   app.get('/stats', statsRoute);
   app.head('/stats', statsRoute);
 
-  app.get('/providers', (req, res) => handleProvidersPage(req, res, ctx.publicBaseUrl));
-  app.head('/providers', (req, res) => handleProvidersPage(req, res, ctx.publicBaseUrl));
+  const providersPageRoute = (req: Request, res: Response) =>
+    handleProvidersPage(req, res, {
+      publicBaseUrl: ctx.publicBaseUrl,
+      addonVersion: ctx.addonVersion,
+      adminEnabled: Boolean(ctx.adminToken),
+    });
+  app.get('/providers', providersPageRoute);
+  app.head('/providers', providersPageRoute);
 
   // Provider admin is unavailable unless both a token and override store exist.
   if (ctx.adminToken && ctx.overridesStore) {
