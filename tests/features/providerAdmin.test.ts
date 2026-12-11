@@ -762,6 +762,9 @@ describe('provider admin gateway', () => {
       const cookie = login.headers['set-cookie']?.[0] ?? '';
       const page = await request(app).get('/admin').set('Cookie', cookie);
       expect(page.text).toContain('id="runtime-backendTimeoutMs"');
+      expect(page.text).toContain('id="runtime-httpTimeoutMs"');
+      expect(page.text).toContain('Per-request timeout for outbound provider HTTP calls');
+      expect(page.text).toContain('Consecutive failures (errors/timeouts) after which a provider circuit breaker opens');
       expect(page.text).toContain('id="timeouts-save"');
       expect(page.text).not.toContain('Timeouts are deploy-time settings');
       expect(page.text).toContain('id="integrations-section" data-tab="proxy"');
@@ -783,6 +786,20 @@ describe('provider admin gateway', () => {
         .send({ searchTimeoutMs: 70000 });
       expect(invalid.status).toBe(400);
       expect(invalid.body.error).toContain('searchTimeoutMs');
+
+      const invalidHttp = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ httpTimeoutMs: 70000 });
+      expect(invalidHttp.status).toBe(400);
+      expect(invalidHttp.body.error).toContain('httpTimeoutMs');
+
+      const savedHttp = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ httpTimeoutMs: 30000 });
+      expect(savedHttp.status).toBe(200);
+      expect(runtimeConfigStore.get().values.httpTimeoutMs).toBe(30000);
 
       const cleared = await request(app)
         .post('/admin/api/integrations')

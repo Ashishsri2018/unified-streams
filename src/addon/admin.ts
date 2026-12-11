@@ -135,6 +135,7 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       BACKEND_TIMEOUT_MS: 12000,
       GLOBAL_DEADLINE_MS: 13000,
       SEARCH_TIMEOUT_MS: 10000,
+      HTTP_TIMEOUT_MS: 20000,
       SCRAPER_CONCURRENCY: 30,
       SA7_CONCURRENCY: 30,
       CIRCUIT_FAILURE_THRESHOLD: 3,
@@ -406,7 +407,11 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       res.status(400).json({ error: 'No runtime config fields supplied' });
       return;
     }
-    if ('backendTimeoutMs' in parsed.data || 'searchTimeoutMs' in parsed.data) {
+    if (
+      'backendTimeoutMs' in parsed.data ||
+      'searchTimeoutMs' in parsed.data ||
+      'httpTimeoutMs' in parsed.data
+    ) {
       const current = ctx.getRuntimeConfigValues?.() ?? runtimeConfigStore.get().values;
       const backendTimeoutMs =
         typeof parsed.data.backendTimeoutMs === 'number'
@@ -422,6 +427,18 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
         searchTimeoutMs >= backendTimeoutMs
       ) {
         res.status(400).json({ error: 'searchTimeoutMs must be less than backendTimeoutMs' });
+        return;
+      }
+      const httpTimeoutMs =
+        typeof parsed.data.httpTimeoutMs === 'number'
+          ? parsed.data.httpTimeoutMs
+          : current.httpTimeoutMs;
+      if (
+        typeof backendTimeoutMs === 'number' &&
+        typeof httpTimeoutMs === 'number' &&
+        httpTimeoutMs > backendTimeoutMs
+      ) {
+        res.status(400).json({ error: 'httpTimeoutMs must not exceed backendTimeoutMs' });
         return;
       }
     }

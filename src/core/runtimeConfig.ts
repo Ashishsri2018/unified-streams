@@ -38,6 +38,7 @@ export const RUNTIME_CONFIG_FIELDS = [
   'backendTimeoutMs',
   'globalDeadlineMs',
   'searchTimeoutMs',
+  'httpTimeoutMs',
   'scraperConcurrency',
   'sa7Concurrency',
   'circuitFailureThreshold',
@@ -65,6 +66,7 @@ export interface RuntimeConfigValues {
   backendTimeoutMs: number | undefined;
   globalDeadlineMs: number | undefined;
   searchTimeoutMs: number | undefined;
+  httpTimeoutMs: number | undefined;
   scraperConcurrency: number | undefined;
   sa7Concurrency: number | undefined;
   circuitFailureThreshold: number | undefined;
@@ -196,6 +198,7 @@ function nullableIntSchema(min: number, max: number) {
 const BackendTimeoutMsSchema = nullableIntSchema(500, 300000);
 const GlobalDeadlineMsSchema = nullableIntSchema(1000, 300000);
 const SearchTimeoutMsSchema = nullableIntSchema(1000, 300000);
+const HttpTimeoutMsSchema = nullableIntSchema(1000, 120000);
 const ConcurrencySchema = nullableIntSchema(1, 1000);
 const CircuitFailureThresholdSchema = nullableIntSchema(1, 1000);
 const CircuitCooldownMsSchema = nullableIntSchema(1000, 3600000);
@@ -207,6 +210,7 @@ const NUMBER_FIELDS = new Set<RuntimeConfigField>([
   'backendTimeoutMs',
   'globalDeadlineMs',
   'searchTimeoutMs',
+  'httpTimeoutMs',
   'scraperConcurrency',
   'sa7Concurrency',
   'circuitFailureThreshold',
@@ -230,6 +234,7 @@ export const RuntimeConfigPatchSchema = z.object({
   backendTimeoutMs: BackendTimeoutMsSchema.optional(),
   globalDeadlineMs: GlobalDeadlineMsSchema.optional(),
   searchTimeoutMs: SearchTimeoutMsSchema.optional(),
+  httpTimeoutMs: HttpTimeoutMsSchema.optional(),
   scraperConcurrency: ConcurrencySchema.optional(),
   sa7Concurrency: ConcurrencySchema.optional(),
   circuitFailureThreshold: CircuitFailureThresholdSchema.optional(),
@@ -258,6 +263,7 @@ const ENV_KEYS: Record<RuntimeConfigField, keyof AppEnv> = {
   backendTimeoutMs: 'BACKEND_TIMEOUT_MS',
   globalDeadlineMs: 'GLOBAL_DEADLINE_MS',
   searchTimeoutMs: 'SEARCH_TIMEOUT_MS',
+  httpTimeoutMs: 'HTTP_TIMEOUT_MS',
   scraperConcurrency: 'SCRAPER_CONCURRENCY',
   sa7Concurrency: 'SA7_CONCURRENCY',
   circuitFailureThreshold: 'CIRCUIT_FAILURE_THRESHOLD',
@@ -333,6 +339,7 @@ function emptyStatus(): RuntimeConfigStatus {
       backendTimeoutMs: { configured: false, source: 'unset' },
       globalDeadlineMs: { configured: false, source: 'unset' },
       searchTimeoutMs: { configured: false, source: 'unset' },
+      httpTimeoutMs: { configured: false, source: 'unset' },
       scraperConcurrency: { configured: false, source: 'unset' },
       sa7Concurrency: { configured: false, source: 'unset' },
       circuitFailureThreshold: { configured: false, source: 'unset' },
@@ -381,6 +388,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       backendTimeoutMs: BackendTimeoutMsSchema,
       globalDeadlineMs: GlobalDeadlineMsSchema,
       searchTimeoutMs: SearchTimeoutMsSchema,
+      httpTimeoutMs: HttpTimeoutMsSchema,
       scraperConcurrency: ConcurrencySchema,
       sa7Concurrency: ConcurrencySchema,
       circuitFailureThreshold: CircuitFailureThresholdSchema,
@@ -458,6 +466,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       | 'BACKEND_TIMEOUT_MS'
       | 'GLOBAL_DEADLINE_MS'
       | 'SEARCH_TIMEOUT_MS'
+      | 'HTTP_TIMEOUT_MS'
       | 'SCRAPER_CONCURRENCY'
       | 'SA7_CONCURRENCY'
       | 'CIRCUIT_FAILURE_THRESHOLD'
@@ -481,6 +490,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       backendTimeoutMs: undefined,
       globalDeadlineMs: undefined,
       searchTimeoutMs: undefined,
+      httpTimeoutMs: undefined,
       scraperConcurrency: undefined,
       sa7Concurrency: undefined,
       circuitFailureThreshold: undefined,
@@ -661,6 +671,9 @@ export function applyRuntimeConfigToEnv(
   }
   if (managed.has('searchTimeoutMs') && typeof values.searchTimeoutMs === 'number') {
     env.SEARCH_TIMEOUT_MS = values.searchTimeoutMs;
+  }
+  if (managed.has('httpTimeoutMs') && typeof values.httpTimeoutMs === 'number') {
+    env.HTTP_TIMEOUT_MS = values.httpTimeoutMs;
   }
   if (managed.has('scraperConcurrency') && typeof values.scraperConcurrency === 'number') {
     env.SCRAPER_CONCURRENCY = values.scraperConcurrency;

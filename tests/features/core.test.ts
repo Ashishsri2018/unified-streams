@@ -81,10 +81,12 @@ describe('provider policy and concurrency', () => {
     expect(deriveFleetEnv(appEnv, 'vega', 7003).GITHUB_TOKEN).toBe('ghp_test_token_123');
   });
 
-  it('forwards HTTP_TIMEOUT_MS to nuvio and vega workers', () => {
-    const appEnv = loadAppEnv({ HTTP_TIMEOUT_MS: '25000' });
+  it('forwards HTTP_TIMEOUT_MS to every fleet worker and caps the vega stream timeout by it', () => {
+    const appEnv = loadAppEnv({ HTTP_TIMEOUT_MS: '25000', BACKEND_TIMEOUT_MS: '45000' });
+    expect(deriveFleetEnv(appEnv, 'sa7', 7001).HTTP_TIMEOUT_MS).toBe('25000');
     expect(deriveFleetEnv(appEnv, 'nuvio', 7002).HTTP_TIMEOUT_MS).toBe('25000');
     expect(deriveFleetEnv(appEnv, 'vega', 7003).HTTP_TIMEOUT_MS).toBe('25000');
+    expect(deriveFleetEnv(appEnv, 'vega', 7003).STREAM_TIMEOUT_MS).toBe('25000');
   });
 
   it('routes provider snapshots to SNAPSHOT_DIR and keeps fleet stores in DATA_DIR', () => {
@@ -441,11 +443,12 @@ describe('data dir usage and runtime numeric overrides', () => {
     try {
       const store = createRuntimeConfigStore({ dataDir: dir });
       store.load();
-      store.update({ backendTimeoutMs: 60000, circuitCooldownMs: 120000 });
+      store.update({ backendTimeoutMs: 60000, circuitCooldownMs: 120000, httpTimeoutMs: 30000 });
       const profile = {
         BACKEND_TIMEOUT_MS: '45000',
         GLOBAL_DEADLINE_MS: '50000',
         SEARCH_TIMEOUT_MS: '30000',
+        HTTP_TIMEOUT_MS: '25000',
         SCRAPER_CONCURRENCY: '40',
         SA7_CONCURRENCY: '40',
         CIRCUIT_FAILURE_THRESHOLD: '3',
@@ -455,17 +458,21 @@ describe('data dir usage and runtime numeric overrides', () => {
       const resolution = store.resolve(env);
       expect(resolution.values.backendTimeoutMs).toBe(60000);
       expect(resolution.values.globalDeadlineMs).toBe(50000);
+      expect(resolution.values.httpTimeoutMs).toBe(30000);
       applyRuntimeConfigToEnv(env, resolution);
       expect(env.BACKEND_TIMEOUT_MS).toBe(60000);
+      expect(env.HTTP_TIMEOUT_MS).toBe(30000);
       expect(env.CIRCUIT_COOLDOWN_MS).toBe(120000);
       expect(env.SCRAPER_CONCURRENCY).toBe(40);
 
-      store.update({ backendTimeoutMs: null });
+      store.update({ backendTimeoutMs: null, httpTimeoutMs: null });
       const cleared = store.resolve(loadAppEnv(profile));
       expect(cleared.values.backendTimeoutMs).toBeUndefined();
+      expect(cleared.values.httpTimeoutMs).toBeUndefined();
       const env2 = loadAppEnv(profile);
       applyRuntimeConfigToEnv(env2, cleared);
       expect(env2.BACKEND_TIMEOUT_MS).toBe(45000);
+      expect(env2.HTTP_TIMEOUT_MS).toBe(25000);
       expect(env2.CIRCUIT_COOLDOWN_MS).toBe(120000);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

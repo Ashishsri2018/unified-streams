@@ -485,6 +485,12 @@ export function deriveFleetEnv(
     outEnv.ADDON_DEADLINE_MS = String(workerDeadlineMs);
     outEnv.MAX_PER_PROVIDER_STREAMS = String(env.MAX_STREAMS_PER_PROVIDER);
     outEnv.MAX_TOTAL_STREAMS = String(env.MAX_STREAMS);
+    // Forwarded for parity with Nuvio/Vega (same admin-editable knob). SA7
+    // providers run under a whole-call cap (PROVIDER_TIMEOUT_MS =
+    // BACKEND_TIMEOUT_MS in streams.js), so this is not yet consumed as a
+    // per-request timeout inside SA7 — it documents the shared setting and
+    // keeps worker env inspection consistent across fleets.
+    outEnv.HTTP_TIMEOUT_MS = String(env.HTTP_TIMEOUT_MS);
     outEnv.BREAKER_FAILURE_THRESHOLD = String(env.CIRCUIT_FAILURE_THRESHOLD);
     outEnv.BREAKER_COOLDOWN_MS = String(env.CIRCUIT_COOLDOWN_MS);
     outEnv.PROVIDER_CONCURRENCY = String(env.SA7_CONCURRENCY);
@@ -564,7 +570,9 @@ export function deriveFleetEnv(
     outEnv.SEARCH_CONCURRENCY = String(env.SEARCH_CONCURRENCY);
     outEnv.SEARCH_TIMEOUT_MS = String(Math.min(env.SEARCH_TIMEOUT_MS, workerDeadlineMs));
     outEnv.META_TIMEOUT_MS = String(Math.min(15000, workerDeadlineMs));
-    outEnv.STREAM_TIMEOUT_MS = String(Math.min(20000, workerDeadlineMs));
+    // Stream-call cap follows the shared HTTP timeout (bounded by the worker
+    // deadline) so one admin setting moves Vega request and stream bounds together.
+    outEnv.STREAM_TIMEOUT_MS = String(Math.min(env.HTTP_TIMEOUT_MS, workerDeadlineMs));
     // Omitted PROVIDER_BRANCH lets the worker resolve the repo's default branch.
     if (env.VEGA_SOURCE) outEnv.PROVIDER_SOURCE = env.VEGA_SOURCE;
     if (env.VEGA_BRANCH) outEnv.PROVIDER_BRANCH = env.VEGA_BRANCH;

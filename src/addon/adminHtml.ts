@@ -35,6 +35,7 @@ interface AdminFieldSpec {
   label: string;
   type: 'password' | 'url' | 'number' | 'select';
   clearLabel: string;
+  help?: string;
   options?: Array<{ value: string; label: string }>;
   min?: number;
   step?: number;
@@ -140,7 +141,7 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
     tab: 'settings',
     title: 'Timeouts &amp; concurrency',
     description:
-      'Stored in <code>DATA_DIR/runtime-config.json</code> and backed up to this instance\'s Cloudflare settings row on every save. Stored values override env/profile values; clearing a field returns to the env/profile value. Restart the gateway to apply. Search timeout must stay below backend timeout.',
+      'Stored in <code>DATA_DIR/runtime-config.json</code> and backed up to this instance\'s Cloudflare settings row on every save. Stored values override env/profile values; clearing a field returns to the env/profile value. Restart the gateway to apply. Search timeout must stay below backend timeout; HTTP request timeout must not exceed backend timeout.',
     prefix: 'runtime',
     endpoint: '/admin/api/integrations',
     versionPrefix: 'config',
@@ -148,13 +149,14 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
     emptyMessage: 'Enter a value or check Reset for at least one field.',
     loadError: 'Timeout settings failed',
     fields: [
-      { field: 'backendTimeoutMs', label: 'Backend timeout (ms)', type: 'number', min: 500, step: 1000, clearLabel: 'Reset to env/profile value' },
-      { field: 'globalDeadlineMs', label: 'Global deadline (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value' },
-      { field: 'searchTimeoutMs', label: 'Search timeout (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value' },
-      { field: 'scraperConcurrency', label: 'Scraper concurrency', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value' },
-      { field: 'sa7Concurrency', label: 'SA7 concurrency', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value' },
-      { field: 'circuitFailureThreshold', label: 'Circuit failure threshold', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value' },
-      { field: 'circuitCooldownMs', label: 'Circuit cooldown (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value' },
+      { field: 'backendTimeoutMs', label: 'Backend timeout (ms)', type: 'number', min: 500, step: 1000, clearLabel: 'Reset to env/profile value', help: 'How long the gateway waits for a fleet to answer one stream query. Slower fleets are cut off here and their results come back partial.' },
+      { field: 'globalDeadlineMs', label: 'Global deadline (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value', help: 'Overall deadline for one whole stream request across all fleets, including merging and filtering on the gateway.' },
+      { field: 'searchTimeoutMs', label: 'Search timeout (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value', help: 'Time budget for Vega search/metadata lookups inside a query. Must stay below the backend timeout.' },
+      { field: 'httpTimeoutMs', label: 'HTTP request timeout (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value', help: 'Per-request timeout for outbound provider HTTP calls: Nuvio scraper fetch and Vega SDK requests (the Vega stream-call cap follows this too). Must not exceed the backend timeout. SA7 is bounded by the backend timeout instead.' },
+      { field: 'scraperConcurrency', label: 'Scraper concurrency', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value', help: 'How many Nuvio scrapers run at the same time for one query. Higher is faster but puts more load on providers and this machine.' },
+      { field: 'sa7Concurrency', label: 'SA7 concurrency', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value', help: 'How many SA7 providers are queried at the same time for one query.' },
+      { field: 'circuitFailureThreshold', label: 'Circuit failure threshold', type: 'number', min: 1, step: 1, clearLabel: 'Reset to env/profile value', help: 'Consecutive failures (errors/timeouts) after which a provider circuit breaker opens and the provider is skipped until the cooldown passes.' },
+      { field: 'circuitCooldownMs', label: 'Circuit cooldown (ms)', type: 'number', min: 1000, step: 1000, clearLabel: 'Reset to env/profile value', help: 'How long an open circuit breaker waits before the provider is tried again.' },
     ],
   },
 ];
@@ -198,6 +200,7 @@ function renderAdminGroup(group: AdminGroupSpec, version: number, statuses: Reco
       return `<div class="credential">
       <div class="credential-head"><span>${escapeHtml(spec.label)}</span><span class="pill ${status?.configured ? 'on' : 'off'}" id="${id}-state">${escapeHtml(label)}</span></div>
       ${input}
+      ${spec.help ? `<p class="field-help">${escapeHtml(spec.help)}</p>` : ''}
       <label class="clear"><input id="${id}-clear" type="checkbox" /> ${escapeHtml(spec.clearLabel)}</label>
     </div>`;
     })
