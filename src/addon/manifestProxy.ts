@@ -325,6 +325,29 @@ function isHlsPlaylistUrl(raw: string): boolean {
   }
 }
 
+// Recognizably non-playlist media (files, DASH manifests, archives) as a
+// path extension or a media path segment. Extensionless token endpoints
+// (e.g. /range/<token>, /stream2/…, /hls/<token>) serve playlists in
+// practice and are not matched here.
+const NON_PLAYLIST_MEDIA_PATTERN =
+  /\.(mp4|mkv|m4v|webm|avi|mov|flv|mpd|ts|3gp|3g2|ogv|ogg|mpg|mpeg|wmv|asf|vob|m2ts|mp3|aac|flac|wav|m4a|opus|zip|rar|7z|tar|gz|bz2|iso)(?:$|\/)|\/(mp4|mkv|m4v|webm|avi|flv|mpd|3gp|3g2|ogv|ogg|mpg|mpeg|wmv|asf|vob|m2ts|mp3|aac|flac|wav|m4a|opus)(?:$|\/)/i;
+
+/**
+ * Whether a forced rewrite may proxy this URL: only playlist-like URLs.
+ * The endpoint only serves HLS text, so forcing a file/DASH URL would
+ * break clients that could have played it direct with their headers.
+ */
+function isPlaylistLikeUrl(raw: string): boolean {
+  let pathname: string;
+  try {
+    pathname = new URL(raw).pathname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (pathname.endsWith('.m3u8') || pathname.endsWith('.m3u')) return true;
+  return !NON_PLAYLIST_MEDIA_PATTERN.test(pathname);
+}
+
 function resolveUri(value: string, baseUrl: string): string {
   const trimmed = value.trim();
   if (!trimmed) return value;
@@ -516,6 +539,8 @@ function isWorkersDevHlsUrl(rawUrl: string): boolean {
  * the credential at the endpoint, so rotating CDN/worker domains are
  * covered) and the gateway sends the provider headers server-side. A
  * matching store entry still adds its header overrides and full mode.
+ * Non-playlist media URLs (files/DASH) are exempt: the endpoint serves HLS
+ * text only, so forcing them would break header-honouring clients.
  */
 export function rewriteForcedProxyStreamUrl(
   stream: StremioStream,
@@ -526,6 +551,7 @@ export function rewriteForcedProxyStreamUrl(
   const forceByOrigin = hasOriginRequestHeader(stream);
   const forceByWorker = isWorkersDevHlsUrl(stream.url);
   if (!forceByOrigin && !forceByWorker) return stream;
+  if (!isPlaylistLikeUrl(stream.url)) return stream;
   const headers = sanitizeAutoProxyHeaders(stream.behaviorHints?.proxyHeaders?.request);
   if (
     forceByOrigin &&

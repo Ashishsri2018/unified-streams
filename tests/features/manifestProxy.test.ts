@@ -545,6 +545,46 @@ describe('manifest proxy tokens and rewrite', () => {
       cleanup();
     }
   });
+
+  it('does not force-proxy non-playlist media URLs, but still proxies token endpoints', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const opts = { baseUrl: BASE, secret: SECRET, ttlMs: TTL, store };
+      const gated = (url: string): StremioStream => ({
+        name: 'VidRock',
+        url,
+        behaviorHints: {
+          proxyHeaders: { request: { Origin: 'https://vidrock.net' } },
+          notWebReady: true,
+        },
+      });
+      for (const url of [
+        'https://cdn.example.com/movie.mp4',
+        'https://cdn.example.com/movie.mkv?token=abc',
+        'https://cdn.example.com/manifest.mpd',
+        'https://cdn.example.com/segment.ts',
+      ]) {
+        expect(rewriteForcedProxyStreamUrl(gated(url), opts).url).toBe(url);
+      }
+      for (const url of [
+        'https://cdn.example.com/master.m3u8',
+        'https://cdn.example.com/hls/token/master.m3u8',
+        'https://cdn.example.com/range/abc123token',
+        'https://cdn.example.com/stream2/some-id/tokenvalue',
+      ]) {
+        expect(rewriteForcedProxyStreamUrl(gated(url), opts).url).toMatch(
+          /^https:\/\/gateway\.example\/proxy\/manifest\?t=/,
+        );
+      }
+      // Entry-matched hosts are exempt from the guard (known playlist
+      // hosts, including extensionless Vidy token URLs).
+      expect(
+        rewriteManifestStreamUrl(gated('https://moon.goldenkite.top/vd/tokenvalue'), opts).url,
+      ).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 describe('manifest proxy route', () => {
