@@ -7,9 +7,13 @@ import { writeFileAtomicSync } from './atomicFile.js';
 export const MANIFEST_PROXY_MODES = ['manifest', 'full'] as const;
 export type ManifestProxyMode = (typeof MANIFEST_PROXY_MODES)[number];
 
+export const MANIFEST_PROXY_MATCH_KINDS = ['prefix', 'suffix'] as const;
+export type ManifestProxyMatchKind = (typeof MANIFEST_PROXY_MATCH_KINDS)[number];
+
 export interface ManifestProxyEntry {
   id: string;
   match: string;
+  matchKind: ManifestProxyMatchKind;
   mode: ManifestProxyMode;
   enabled: boolean;
   headers: Record<string, string>;
@@ -124,6 +128,116 @@ export function normalizeManifestProxyMatch(raw: string): string {
   return `${url.origin}${pathname}`;
 }
 
+// Shared hosting platforms: a suffix entry for the platform itself would
+// allow-list every tenant, so subdomains of these keep their full host.
+const SHARED_PLATFORM_SUFFIXES = [
+  'workers.dev',
+  'pages.dev',
+  'r2.dev',
+  'vercel.app',
+  'netlify.app',
+  'fly.dev',
+  'deno.dev',
+  'github.io',
+  'gitlab.io',
+  'herokuapp.com',
+  'firebaseapp.com',
+  'web.app',
+  'repl.co',
+  'replit.dev',
+  'supabase.co',
+] as const;
+
+// Common registrable-domain suffixes with a mandatory second-level label.
+const TWO_LEVEL_PUBLIC_SUFFIXES = [
+  'co.uk',
+  'org.uk',
+  'ac.uk',
+  'gov.uk',
+  'com.au',
+  'net.au',
+  'org.au',
+  'edu.au',
+  'co.in',
+  'com.br',
+  'co.jp',
+  'or.jp',
+  'co.kr',
+  'com.cn',
+  'com.tw',
+  'com.sg',
+  'com.hk',
+  'co.nz',
+  'com.pl',
+  'com.mx',
+  'com.tr',
+  'co.za',
+  'com.ar',
+  'com.co',
+] as const;
+
+function isIpLiteralHost(hostname: string): boolean {
+  return hostname.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(hostname);
+}
+
+/**
+ * Registrable domain for a suffix entry. IP literals keep their full host;
+ * subdomains of shared platforms keep their full host (never the platform);
+ * everything else collapses to the registrable domain (last two labels, or
+ * last three under a known two-level public suffix).
+ */
+export function deriveManifestProxySuffixDomain(rawHostname: string): string {
+  const hostname = rawHostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!hostname) throw new Error('URL host is invalid');
+  if (isIpLiteralHost(hostname)) return hostname;
+  if (!/^[a-z0-9.-]+$/.test(hostname) || hostname.includes('..')) {
+    throw new Error('URL host is invalid');
+  }
+  for (const platform of SHARED_PLATFORM_SUFFIXES) {
+    if (hostname === platform) {
+      throw new Error('shared platform domains cannot be used as suffix entries');
+    }
+    if (hostname.endsWith(`.${platform}`)) return hostname;
+  }
+  const labels = hostname.split('.').filter(Boolean);
+  if (labels.length < 2) throw new Error('URL host is invalid');
+  for (const suffix of TWO_LEVEL_PUBLIC_SUFFIXES) {
+    if (hostname === suffix) throw new Error('URL host is a public suffix');
+    if (hostname.endsWith(`.${suffix}`)) {
+      if (labels.length < 3) throw new Error('URL host is a public suffix');
+      return labels.slice(-3).join('.');
+    }
+  }
+  return labels.slice(-2).join('.');
+}
+
+/**
+ * Normalize a domain (suffix) entry from any pasted input: a bare domain,
+ * a `*.` wildcard, or a full stream URL whose token path/query carries no
+ * routing meaning — only the registrable domain survives.
+ */
+export function normalizeManifestProxySuffixMatch(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error('URL is required');
+  if (trimmed.length > MAX_URL_LENGTH) throw new Error('URL is too long');
+  let candidate = trimmed;
+  if (candidate.startsWith('*.')) candidate = `https://${candidate.slice(2)}`;
+  else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) candidate = `https://${candidate}`;
+  let url: URL;
+  try {
+    url = new URL(candidate);
+  } catch {
+    throw new Error('URL is invalid');
+  }
+  if (url.protocol !== 'https:') throw new Error('URL must use https');
+  if (url.username || url.password) throw new Error('URL must not contain credentials');
+  if (url.port && url.port !== '443') throw new Error('URL must use the standard https port');
+  if (isPrivateHostname(url.hostname)) throw new Error('URL host must be public');
+  const domain = deriveManifestProxySuffixDomain(url.hostname);
+  if (isPrivateHostname(domain)) throw new Error('URL host must be public');
+  return `https://${domain.includes(':') ? `[${domain}]` : domain}/`;
+}
+
 function validateHeaders(raw: unknown): Record<string, string> {
   if (raw === undefined || raw === null) return {};
   if (typeof raw !== 'object' || Array.isArray(raw)) {
@@ -154,6 +268,7 @@ function validateHeaders(raw: unknown): Record<string, string> {
 const EntrySchema = z.object({
   id: z.string().trim().min(1).max(128),
   match: z.string().trim().min(1).max(MAX_URL_LENGTH),
+  matchKind: z.enum(MANIFEST_PROXY_MATCH_KINDS).default('prefix'),
   mode: z.enum(MANIFEST_PROXY_MODES).default('manifest'),
   enabled: z.boolean().default(true),
   headers: z.record(z.string(), z.string()).default({}),
@@ -182,6 +297,7 @@ export const DEFAULT_MANIFEST_PROXY_ENTRIES: readonly ManifestProxyEntry[] = [
   {
     id: 'vidy-moon',
     match: 'https://moon.goldenkite.top/',
+    matchKind: 'prefix',
     mode: 'manifest',
     enabled: true,
     headers: { ...VIDY_HEADERS },
@@ -191,6 +307,7 @@ export const DEFAULT_MANIFEST_PROXY_ENTRIES: readonly ManifestProxyEntry[] = [
   {
     id: 'vidy-sun2',
     match: 'https://sun2.warmsquare.top/',
+    matchKind: 'prefix',
     mode: 'full',
     enabled: true,
     headers: { ...VIDY_HEADERS },
@@ -202,6 +319,7 @@ export const DEFAULT_MANIFEST_PROXY_ENTRIES: readonly ManifestProxyEntry[] = [
   {
     id: 'vidy-reno',
     match: 'https://white-tooth-8z23.wellsrobertsonkmlt.workers.dev/',
+    matchKind: 'prefix',
     mode: 'full',
     enabled: false,
     headers: { ...VIDY_HEADERS },
@@ -215,9 +333,18 @@ export function emptyManifestProxyConfig(): ManifestProxyConfigFile {
 }
 
 function normalizeProxyEntry(entry: z.infer<typeof EntrySchema>): ManifestProxyEntry {
+  // Suffix entries match by registrable domain, so they cannot pin a segment
+  // prefix: manifest mode only.
+  if (entry.matchKind === 'suffix' && entry.mode === 'full') {
+    throw new Error('domain suffix entries must use manifest mode');
+  }
   return {
     id: entry.id,
-    match: normalizeManifestProxyMatch(entry.match),
+    match:
+      entry.matchKind === 'suffix'
+        ? normalizeManifestProxySuffixMatch(entry.match)
+        : normalizeManifestProxyMatch(entry.match),
+    matchKind: entry.matchKind,
     mode: entry.mode,
     enabled: entry.enabled,
     headers: validateHeaders(entry.headers),
@@ -272,6 +399,30 @@ export interface FindManifestProxyEntryOptions {
   maxUrlLength?: number;
   /** Restrict the lookup to one mode; the default accepts manifest and full. */
   mode?: ManifestProxyMode;
+  /** Include disabled entries (used to detect an explicit admin kill switch). */
+  includeDisabled?: boolean;
+}
+
+function suffixEntryDomain(entry: ManifestProxyEntry): string | null {
+  try {
+    return new URL(entry.match).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  } catch {
+    return null;
+  }
+}
+
+function entryMatchesUrl(entry: ManifestProxyEntry, normalizedUrl: string, hostname: string): boolean {
+  if (entry.matchKind === 'suffix') {
+    const domain = suffixEntryDomain(entry);
+    return domain !== null && (hostname === domain || hostname.endsWith(`.${domain}`));
+  }
+  return normalizedUrl.startsWith(entry.match);
+}
+
+function entrySpecificity(entry: ManifestProxyEntry): number {
+  // A literal prefix is more specific than the domain it sits on; among
+  // suffix entries a longer domain is more specific.
+  return entry.matchKind === 'suffix' ? (suffixEntryDomain(entry)?.length ?? 0) : entry.match.length;
 }
 
 export function findManifestProxyEntry(
@@ -293,11 +444,12 @@ export function findManifestProxyEntry(
 
   let best: ManifestProxyEntry | null = null;
   const normalizedUrl = url.href;
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   for (const entry of entries) {
-    if (!entry.enabled) continue;
+    if (!entry.enabled && !options.includeDisabled) continue;
     if (options.mode && entry.mode !== options.mode) continue;
-    if (!normalizedUrl.startsWith(entry.match)) continue;
-    if (!best || entry.match.length > best.match.length) best = entry;
+    if (!entryMatchesUrl(entry, normalizedUrl, hostname)) continue;
+    if (!best || entrySpecificity(entry) > entrySpecificity(best)) best = entry;
   }
   return best;
 }
@@ -362,20 +514,36 @@ export class ManifestProxyStore {
     return this.persist(parseManifestProxyConfig(next));
   }
 
-  add(input: { match: string; headers?: unknown; mode?: unknown }): ManifestProxyEntry {
-    const match = normalizeManifestProxyMatch(input.match);
+  add(input: {
+    match: string;
+    headers?: unknown;
+    mode?: unknown;
+    matchKind?: unknown;
+  }): ManifestProxyEntry {
+    const matchKind = z
+      .enum(MANIFEST_PROXY_MATCH_KINDS)
+      .safeParse(input.matchKind ?? 'prefix');
+    if (!matchKind.success) throw new Error('invalid proxy match kind');
+    const match =
+      matchKind.data === 'suffix'
+        ? normalizeManifestProxySuffixMatch(input.match)
+        : normalizeManifestProxyMatch(input.match);
     const headers = validateHeaders(input.headers);
     const mode = z.enum(MANIFEST_PROXY_MODES).safeParse(input.mode ?? 'manifest');
     if (!mode.success) throw new Error('invalid proxy mode');
+    if (matchKind.data === 'suffix' && mode.data === 'full') {
+      throw new Error('domain suffix entries must use manifest mode');
+    }
     const entries = this.getEntries();
     if (entries.length >= MAX_ENTRIES) throw new Error(`at most ${MAX_ENTRIES} entries are allowed`);
-    if (entries.some((entry) => entry.match === match)) {
+    if (entries.some((entry) => entry.matchKind === matchKind.data && entry.match === match)) {
       throw new Error('an entry for this URL prefix already exists');
     }
     const now = new Date().toISOString();
     const entry: ManifestProxyEntry = {
       id: uniqueId(),
       match,
+      matchKind: matchKind.data,
       mode: mode.data,
       enabled: true,
       headers,
@@ -398,6 +566,10 @@ export class ManifestProxyStore {
   setMode(id: string, mode: ManifestProxyMode): ManifestProxyEntry {
     const parsed = z.enum(MANIFEST_PROXY_MODES).safeParse(mode);
     if (!parsed.success) throw new Error('invalid proxy mode');
+    const current = this.getEntries().find((entry) => entry.id === id);
+    if (current?.matchKind === 'suffix' && parsed.data === 'full') {
+      throw new Error('domain suffix entries must use manifest mode');
+    }
     return this.update(id, { mode: parsed.data });
   }
 

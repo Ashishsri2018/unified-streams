@@ -701,7 +701,7 @@ describe('manifest proxy route', () => {
     }
   });
 
-  it('rejects missing, invalid, expired, and disallowed tokens', async () => {
+  it('rejects missing, invalid, and expired tokens; unlisted hosts pass by token', async () => {
     const { store, cleanup } = tempStore();
     try {
       const app = makeApp(store, runtime(store, { fetchImpl: vi.fn() as unknown as typeof fetch }));
@@ -715,9 +715,72 @@ describe('manifest proxy route', () => {
         Date.now() - TTL - 1000,
       );
       expect((await request(app).get(`/proxy/manifest?t=${encodeURIComponent(expired)}`)).status).toBe(403);
+    } finally {
+      cleanup();
+    }
+  });
 
-      const disallowed = signManifestProxyToken('https://evil.example/master.m3u8', SECRET, TTL);
-      expect((await request(app).get(`/proxy/manifest?t=${encodeURIComponent(disallowed)}`)).status).toBe(403);
+  it('serves unlisted hosts by signed token with the token headers (key access)', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const fetchImpl = vi.fn(
+        async () =>
+          new Response('#EXTM3U\n#EXT-X-ENDLIST\n', {
+            status: 200,
+            headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+          }),
+      );
+      const app = makeApp(store, runtime(store, { fetchImpl: fetchImpl as unknown as typeof fetch }));
+      const token = signManifestProxyToken('https://evil.example/master.m3u8', SECRET, TTL, Date.now(), {
+        Origin: 'https://provider.example',
+        Referer: 'https://provider.example/',
+      });
+      const response = await request(app).get(`/proxy/manifest?t=${encodeURIComponent(token)}`);
+      expect(response.status).toBe(200);
+      expect(response.text).toContain('#EXTM3U');
+      const call = fetchImpl.mock.calls[0] as [string, RequestInit];
+      expect(call[0]).toBe('https://evil.example/master.m3u8');
+      expect(call[1].headers).toMatchObject({
+        Origin: 'https://provider.example',
+        Referer: 'https://provider.example/',
+      });
+
+      const head = await request(app).head(`/proxy/manifest?t=${encodeURIComponent(token)}`);
+      expect(head.status).toBe(200);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('follows key-access redirects and still blocks private targets', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const fetchImpl = vi.fn(async (rawUrl: string) => {
+        if (rawUrl.includes('first.example')) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://second.example.net/master.m3u8' },
+          });
+        }
+        return new Response('#EXTM3U\n#EXT-X-ENDLIST\n', {
+          status: 200,
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        });
+      });
+      const app = makeApp(store, runtime(store, { fetchImpl: fetchImpl as unknown as typeof fetch }));
+      const token = signManifestProxyToken('https://first.example/master.m3u8', SECRET, TTL);
+      const redirected = await request(app).get(`/proxy/manifest?t=${encodeURIComponent(token)}`);
+      expect(redirected.status).toBe(200);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+      fetchImpl.mockClear();
+      const privateToken = signManifestProxyToken('https://127.0.0.1/master.m3u8', SECRET, TTL);
+      const blocked = await request(app).get(
+        `/proxy/manifest?t=${encodeURIComponent(privateToken)}`,
+      );
+      expect(blocked.status).toBe(502);
+      expect(fetchImpl).not.toHaveBeenCalled();
     } finally {
       cleanup();
     }

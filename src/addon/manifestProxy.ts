@@ -512,8 +512,10 @@ function isWorkersDevHlsUrl(rawUrl: string): boolean {
  * require the exact Origin header (a forbidden header in many stacks), and
  * Quinox's workers.dev HLS utilities 403 non-browser User-Agents (mobile
  * players typically ignore the stream UA). Those streams are proxied
- * unconditionally (no store entry match, so rotating CDN/worker domains
- * are covered) and the gateway sends the provider headers server-side.
+ * unconditionally (no store entry match needed: the signed token itself is
+ * the credential at the endpoint, so rotating CDN/worker domains are
+ * covered) and the gateway sends the provider headers server-side. A
+ * matching store entry still adds its header overrides and full mode.
  */
 export function rewriteForcedProxyStreamUrl(
   stream: StremioStream,
@@ -652,7 +654,10 @@ async function fetchManifest(
   startUrl: string,
   runtime: ManifestProxyRuntime,
   autoHeaders: Record<string, string> = {},
-  rootEntryId?: string,
+  // Entry id of the allowlisted root URL, or null for key access: a valid
+  // gateway-signed token may fetch any public host using the token's own
+  // sanitized headers. The public-URL/DNS checks below apply either way.
+  rootEntryId: string | null,
 ): Promise<FetchResult> {
   const lookupHost = runtime.lookupHost ?? defaultLookupHost;
   const fetchImpl = runtime.fetchImpl ?? fetch;
@@ -663,14 +668,16 @@ async function fetchManifest(
     let currentUrl = startUrl;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const entry = findManifestProxyEntry(currentUrl, runtime.store.getEntries());
-      if (!entry) return { ok: false, reason: 'upstream' };
+      if (rootEntryId !== null && !entry) return { ok: false, reason: 'upstream' };
       if (!(await assertPublicUrl(currentUrl, lookupHost))) {
         return { ok: false, reason: 'upstream' };
       }
       const requestHeaders =
-        rootEntryId && entry.id === rootEntryId
-          ? mergeProxyHeaders(autoHeaders, entry.headers)
-          : entry.headers;
+        rootEntryId === null
+          ? autoHeaders
+          : entry && entry.id === rootEntryId
+            ? mergeProxyHeaders(autoHeaders, entry.headers)
+            : (entry?.headers ?? autoHeaders);
       const response = await fetchImpl(currentUrl, {
         method: 'GET',
         headers: {
@@ -694,7 +701,10 @@ async function fetchManifest(
         } catch {
           return { ok: false, reason: 'upstream' };
         }
-        if (!findManifestProxyEntry(nextUrl, runtime.store.getEntries())) {
+        if (
+          rootEntryId !== null &&
+          !findManifestProxyEntry(nextUrl, runtime.store.getEntries())
+        ) {
           await response.body?.cancel().catch(() => undefined);
           return { ok: false, reason: 'upstream' };
         }
@@ -790,7 +800,13 @@ export async function handleManifestProxyRoute(
     return;
   }
   const entry = findManifestProxyEntry(verified.url, runtime.store.getEntries());
-  if (!entry) {
+  // Key access: the HMAC signature above is the credential, so an unlisted
+  // host may be fetched with the token's sanitized headers. A host matching
+  // an explicitly disabled entry stays blocked (admin kill switch).
+  if (
+    !entry &&
+    findManifestProxyEntry(verified.url, runtime.store.getEntries(), { includeDisabled: true })
+  ) {
     res.status(403).json({ error: 'host is not allowed' });
     return;
   }
@@ -805,8 +821,8 @@ export async function handleManifestProxyRoute(
     }
   })();
 
-  // HEAD is a liveness/capability probe: validate the token and allowlist but
-  // do not fetch the upstream playlist.
+  // HEAD is a liveness/capability probe: validate the token (and the
+  // disabled-entry kill switch) but do not fetch the upstream playlist.
   if (req.method === 'HEAD') {
     setProxyResponseHeaders(res);
     logger.info('manifest_proxy_served', {
@@ -819,7 +835,7 @@ export async function handleManifestProxyRoute(
     return;
   }
 
-  const result = await fetchManifest(verified.url, runtime, autoHeaders, entry.id);
+  const result = await fetchManifest(verified.url, runtime, autoHeaders, entry?.id ?? null);
   const durationMs = Date.now() - startedAt;
 
   if (!result.ok) {
@@ -843,17 +859,16 @@ export async function handleManifestProxyRoute(
   const finalEntry =
     findManifestProxyEntry(result.finalUrl, runtime.store.getEntries()) ?? entry;
   const inheritedAutoHeaders =
-    finalEntry.id === entry.id ? autoHeaders : {};
-  const effectiveHeaders = mergeProxyHeaders(inheritedAutoHeaders, finalEntry.headers);
+    !entry || finalEntry?.id === entry.id ? autoHeaders : {};
   const segmentProxy: SegmentRewriteOptions | undefined =
-    finalEntry.mode === 'full' && runtime.segmentProxy
+    finalEntry?.mode === 'full' && runtime.segmentProxy
       ? {
           entry: finalEntry,
           baseUrl: runtime.segmentProxy.baseUrl,
           secret: runtime.secret,
           ttlMs: runtime.segmentProxy.ttlMs,
           now,
-          headers: effectiveHeaders,
+          headers: mergeProxyHeaders(inheritedAutoHeaders, finalEntry.headers),
         }
       : undefined;
   res.status(200).send(

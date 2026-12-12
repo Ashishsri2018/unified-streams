@@ -7,7 +7,10 @@ import {
   loadProviderPolicy,
 } from '../core/providerPolicy.js';
 import { FLEETS, type FleetName } from '../core/providerOverrides.js';
-import { MANIFEST_PROXY_MODES } from '../core/manifestProxyConfig.js';
+import {
+  MANIFEST_PROXY_MATCH_KINDS,
+  MANIFEST_PROXY_MODES,
+} from '../core/manifestProxyConfig.js';
 import {
   ProviderCredentialsPatchSchema,
   type ProviderCredentialsStatus,
@@ -46,6 +49,7 @@ const ToggleSchema = z.object({
 
 const ProxyAddSchema = z.object({
   match: z.string().trim().min(1).max(2048),
+  matchKind: z.enum(MANIFEST_PROXY_MATCH_KINDS).default('prefix'),
   mode: z.enum(MANIFEST_PROXY_MODES).default('manifest'),
   headers: z.record(z.string(), z.string()).optional(),
 });

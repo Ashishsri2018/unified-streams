@@ -8,6 +8,7 @@ import {
   findManifestProxyEntry,
   isPrivateHostname,
   normalizeManifestProxyMatch,
+  normalizeManifestProxySuffixMatch,
 } from '../../src/core/manifestProxyConfig.js';
 
 function tempStore() {
@@ -58,6 +59,80 @@ describe('manifest proxy config', () => {
     expect(() => normalizeManifestProxyMatch('https://127.0.0.1/')).toThrow(/public/);
     expect(() => normalizeManifestProxyMatch('https://[::ffff:7f00:1]/')).toThrow(/public/);
     expect(() => normalizeManifestProxyMatch('https://localhost/')).toThrow(/public/);
+  });
+
+  it('derives suffix domains from pasted stream URLs, stripping token paths', () => {
+    expect(
+      normalizeManifestProxySuffixMatch(
+        'https://onlinecoursecreator.site/yNu577H1U/plc/dV0soHMvBrTHzSxobVU7zK8Opxp5PDJeClqhmUN2Q-token',
+      ),
+    ).toBe('https://onlinecoursecreator.site/');
+    expect(
+      normalizeManifestProxySuffixMatch('https://source.jordanblackwell.bid/playlist/xyz/video_4k.m3u8?t=1'),
+    ).toBe('https://jordanblackwell.bid/');
+    expect(normalizeManifestProxySuffixMatch('*.example.com/some/path')).toBe('https://example.com/');
+    expect(normalizeManifestProxySuffixMatch('cdn.example.co.uk/a/master.m3u8')).toBe(
+      'https://example.co.uk/',
+    );
+    // Shared platforms keep the full worker host, never the platform itself.
+    expect(
+      normalizeManifestProxySuffixMatch('https://web-utils.abc123.workers.dev/hls/token/master.m3u8'),
+    ).toBe('https://web-utils.abc123.workers.dev/');
+    expect(() => normalizeManifestProxySuffixMatch('https://workers.dev/someone')).toThrow(
+      /shared platform/,
+    );
+    expect(() => normalizeManifestProxySuffixMatch('http://example.com/stream.m3u8')).toThrow(
+      /https/,
+    );
+    expect(() => normalizeManifestProxySuffixMatch('https://127.0.0.1/stream.m3u8')).toThrow(
+      /public/,
+    );
+  });
+
+  it('suffix entries match subdomains, lose to longer prefixes, and stay manifest-only', () => {
+    const { dir, store, cleanup } = tempStore();
+    try {
+      const suffix = store.add({
+        match: 'https://source.example.com/playlist/token/video_4k.m3u8?sig=1',
+        matchKind: 'suffix',
+      });
+      expect(suffix).toMatchObject({ match: 'https://example.com/', matchKind: 'suffix', mode: 'manifest' });
+      const prefix = store.add({ match: 'https://cdn.example.com/hls/', matchKind: 'prefix' });
+      const entries = store.getEntries();
+      expect(findManifestProxyEntry('https://cdn.example.com/hls/a.m3u8', entries)?.id).toBe(prefix.id);
+      expect(findManifestProxyEntry('https://other.example.com/a.m3u8', entries)?.id).toBe(suffix.id);
+      expect(findManifestProxyEntry('https://example.com/a.m3u8', entries)?.id).toBe(suffix.id);
+      expect(findManifestProxyEntry('https://evilexample.com/a.m3u8', entries)).toBeNull();
+      expect(findManifestProxyEntry('https://example.com.evil.com/a.m3u8', entries)).toBeNull();
+
+      expect(() =>
+        store.add({ match: 'https://other.example.net/', matchKind: 'suffix', mode: 'full' }),
+      ).toThrow(/manifest mode/);
+      expect(() => store.setMode(suffix.id, 'full')).toThrow(/manifest mode/);
+      expect(() => store.add({ match: 'https://example.com/', matchKind: 'suffix' })).toThrow(
+        /already exists/,
+      );
+      // The same origin as a prefix entry is a distinct entry kind.
+      expect(store.add({ match: 'https://example.com/', matchKind: 'prefix' }).matchKind).toBe(
+        'prefix',
+      );
+
+      store.toggle(suffix.id, false);
+      expect(findManifestProxyEntry('https://other.example.com/a.m3u8', store.getEntries())).toBeNull();
+      expect(
+        findManifestProxyEntry('https://other.example.com/a.m3u8', store.getEntries(), {
+          includeDisabled: true,
+        })?.id,
+      ).toBe(suffix.id);
+
+      const reloaded = createManifestProxyStore({ dataDir: dir });
+      reloaded.load();
+      expect(
+        reloaded.getEntries().find((item) => item.id === suffix.id),
+      ).toMatchObject({ match: 'https://example.com/', matchKind: 'suffix', enabled: false });
+    } finally {
+      cleanup();
+    }
   });
 
   it('flags private hosts and literals', () => {

@@ -860,6 +860,7 @@ const proxyReferer = document.getElementById("proxy-referer");
 const proxyOrigin = document.getElementById("proxy-origin");
 const proxyUserAgent = document.getElementById("proxy-ua");
 const proxyMode = document.getElementById("proxy-mode");
+const proxyKind = document.getElementById("proxy-kind");
 
 function renderProxy(data) {
   if (!proxyRows) return;
@@ -873,13 +874,17 @@ function renderProxy(data) {
     const headers = Object.entries(entry.headers || {}).map(([key, value]) => key + ": " + value).join(" · ");
     const state = entry.enabled ? pill("on", "on") : pill("off", "off");
     const full = entry.mode === "full";
+    const suffix = entry.matchKind === "suffix";
+    const displayMatch = suffix
+      ? "*." + String(entry.match).replace(/^https:\\/\\//, "").replace(/\\/$/, "")
+      : entry.match;
     return '<tr>'
-      + '<td class="mono">' + esc(entry.match) + '</td>'
+      + '<td class="mono">' + esc(displayMatch) + '</td>'
       + '<td>' + pill(full ? "on" : "off", full ? "full (segments)" : "manifest") + '</td>'
       + '<td class="muted">' + esc(headers || "auto from stream") + '</td>'
       + '<td>' + state + '</td>'
       + '<td class="row-actions">'
-      + '<button type="button" data-proxy-mode="' + esc(entry.id) + '" data-mode="' + (full ? "manifest" : "full") + '">' + (full ? "Manifest only" : "Proxy segments") + '</button>'
+      + (suffix ? '' : '<button type="button" data-proxy-mode="' + esc(entry.id) + '" data-mode="' + (full ? "manifest" : "full") + '">' + (full ? "Manifest only" : "Proxy segments") + '</button>')
       + '<button type="button" data-proxy-toggle="' + esc(entry.id) + '" data-enabled="' + (entry.enabled ? "false" : "true") + '">' + (entry.enabled ? "Disable" : "Enable") + '</button>'
       + '<button type="button" data-proxy-remove="' + esc(entry.id) + '">Remove</button>'
       + '</td></tr>';
@@ -955,9 +960,11 @@ if (proxyAddButton) {
     if (referer) headers.Referer = referer;
     if (origin) headers.Origin = origin;
     if (userAgent) headers["User-Agent"] = userAgent;
+    const kind = proxyKind ? proxyKind.value : "prefix";
     void proxyAction("/admin/api/manifest-proxy/add", {
       match,
-      mode: proxyMode ? proxyMode.value : "manifest",
+      matchKind: kind,
+      mode: kind === "suffix" ? "manifest" : (proxyMode ? proxyMode.value : "manifest"),
       headers
     });
     proxyMatch.value = "";
@@ -1267,15 +1274,19 @@ load();`;
 </section>
 ${options.manifestProxyEnabled ? `<section class="section" data-tab="proxy" hidden>
   <div class="section-head"><h2>Stream manifest proxy</h2><span class="muted" id="proxy-version"></span></div>
-  <p class="muted">Stream proxy (playback path): the player fetches signed manifest URLs through <code>/proxy/manifest</code>; in full mode segments also route through the Cloudflare segment Worker configured in Stream proxy via Cloudflare below. This does not change the IP the addon uses to fetch providers (that is the addon egress proxy). Changes save to this instance's Cloudflare settings row automatically when backup is configured. Headers are read from each provider stream automatically; add headers here only to override them. Manifest mode proxies only playlists. Full mode also routes media segments through the configured Cloudflare segment Worker (requires SEGMENT_PROXY_BASE_URL).</p>
+  <p class="muted">Stream proxy (playback path): the player fetches signed manifest URLs through <code>/proxy/manifest</code>; in full mode segments also route through the Cloudflare segment Worker configured in Stream proxy via Cloudflare below. This does not change the IP the addon uses to fetch providers (that is the addon egress proxy). Changes save to this instance's Cloudflare settings row automatically when backup is configured. Headers are read from each provider stream automatically; add headers here only to override them. Manifest mode proxies only playlists. Full mode also routes media segments through the configured Cloudflare segment Worker (requires SEGMENT_PROXY_BASE_URL). A gateway-signed token is accepted without any entry (playlist fetch only, with the stream's own headers); a matching entry adds header overrides/full mode, and disabling an entry blocks its host. For a Whole domain entry, paste any stream URL: token paths/query are stripped and the registrable domain is registered (subdomains included, manifest mode only).</p>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>URL prefix</th><th>Mode</th><th>Headers</th><th>State</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Match</th><th>Mode</th><th>Headers</th><th>State</th><th>Actions</th></tr></thead>
       <tbody id="proxy-rows"><tr><td colspan="5" class="muted">Loading manifest proxy entries...</td></tr></tbody>
     </table>
   </div>
   <div class="search-bar">
-    <input id="proxy-match" class="search-input" type="url" placeholder="https://moon.goldenkite.top/" aria-label="Manifest proxy URL prefix" />
+    <input id="proxy-match" class="search-input" type="url" placeholder="URL prefix — or paste any stream URL for a domain entry" aria-label="Manifest proxy URL prefix or stream URL" />
+    <select id="proxy-kind" class="search-input" aria-label="Entry type">
+      <option value="prefix">URL prefix</option>
+      <option value="suffix">Whole domain</option>
+    </select>
     <select id="proxy-mode" class="search-input" aria-label="Proxy mode">
       <option value="manifest">Manifest only</option>
       <option value="full">Manifest + segments</option>
