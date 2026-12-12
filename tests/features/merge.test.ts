@@ -414,6 +414,64 @@ describe('classifier and merger', () => {
     expect(archiveNoName?.externalUrl).toBe('https://example.com/files/movie.7z');
   });
 
+  it('marks header-gated direct links with 📠, leaves plain and external links unmarked', () => {
+    const defaultFilters: StreamFilterConfig = {
+      minRes: null,
+      maxRes: null,
+      includeUnknownRes: true,
+      maxSizeGB: null,
+      includeUnknownSize: true,
+      subtitleMode: 'all',
+      subtitleLangs: [],
+      includeUnknownSubtitleLang: true,
+    };
+
+    const inputs: FleetStreamsInput[] = [
+      {
+        fleet: 'nuvio',
+        streams: [
+          {
+            name: 'VidRock',
+            title: 'Origin gated',
+            url: 'https://cdn.example.com/master.m3u8',
+            behaviorHints: {
+              proxyHeaders: { request: { Origin: 'https://vidrock.net', Referer: 'https://vidrock.net/' } },
+              notWebReady: true,
+            },
+          },
+          {
+            name: '📠 Already marked',
+            title: 'Marked',
+            url: 'https://cdn.example.com/marked.m3u8',
+            behaviorHints: { proxyHeaders: { request: { 'User-Agent': 'Chrome/137' } } },
+          },
+          {
+            name: 'Plain',
+            title: 'Plain direct',
+            url: 'https://cdn.example.com/plain.mp4',
+            behaviorHints: { proxyHeaders: { request: {} } },
+          },
+          {
+            name: 'External',
+            title: 'Page',
+            externalUrl: 'https://example.com/watch/page',
+            behaviorHints: { proxyHeaders: { request: { Origin: 'https://example.com' } } },
+          },
+        ],
+      },
+    ];
+
+    const merged = mergeAndFilterStreams(inputs, defaultFilters, 10);
+    const byTitle = Object.fromEntries(
+      merged.map((s) => [String(s.title).replace('🖥️ ', ''), s] as const),
+    );
+    expect(byTitle['Origin gated']?.name).toBe('📠 VidRock');
+    expect(byTitle['Marked']?.name).toBe('📠 Already marked');
+    expect(byTitle['Plain direct']?.name).toBe('Plain');
+    expect(byTitle['Page']?.name).toBe('External');
+    expect(byTitle['Page']?.title).toBe('🖥️ Page');
+  });
+
   it('ranks direct containers even when the URL has a hash fragment', () => {
     const defaultFilters: StreamFilterConfig = {
       minRes: null,

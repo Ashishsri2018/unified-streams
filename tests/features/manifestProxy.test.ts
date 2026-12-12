@@ -446,11 +446,11 @@ describe('manifest proxy tokens and rewrite', () => {
         { baseUrl: BASE, secret: SECRET, ttlMs: TTL, store },
       );
       const byName = Object.fromEntries(merged.map((stream) => [stream.name, stream]));
-      expect(byName.Vidy.url).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
-      expect(decodeToken(byName.Vidy.url ?? '')).toMatchObject({
+      expect(byName['📠 Vidy']?.url).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+      expect(decodeToken(byName['📠 Vidy']?.url ?? '')).toMatchObject({
         h: { Referer: 'https://www.vidy.st/' },
       });
-      expect(byName.Vidy.behaviorHints).toMatchObject({
+      expect(byName['📠 Vidy']?.behaviorHints).toMatchObject({
         proxyHeaders: { request: { Referer: 'https://www.vidy.st/' } },
         notWebReady: true,
       });
@@ -539,8 +539,8 @@ describe('manifest proxy tokens and rewrite', () => {
         opts,
       );
       const byName = Object.fromEntries(merged.map((stream) => [stream.name, stream]));
-      expect(byName.VidRock.url).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
-      expect(byName.Plain.url).toBe('https://example.com/video.m3u8');
+      expect(byName['📠 VidRock']?.url).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+      expect(byName['📠 Plain']?.url).toBe('https://example.com/video.m3u8');
     } finally {
       cleanup();
     }

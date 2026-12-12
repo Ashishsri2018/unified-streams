@@ -171,6 +171,19 @@ function normalizeStreamItem(stream: StremioStream, fleet: string): StremioStrea
 
   const directHints = primaryUrl ? applyUaSensitiveHeaders(primaryUrl, behaviorHints) : behaviorHints;
 
+  // 📠 marks links that only play when the client sends provider headers
+  // (or the gateway proxy supplies them server-side).
+  const requestHeaders = directHints.proxyHeaders?.request;
+  const needsHeaders = Boolean(
+    requestHeaders &&
+      typeof requestHeaders === 'object' &&
+      !Array.isArray(requestHeaders) &&
+      Object.keys(requestHeaders).length > 0,
+  );
+  if (needsHeaders && !(name || '').startsWith('📠')) {
+    name = name ? `📠 ${name}` : '📠 Stream';
+  }
+
   const cleanStream: StremioStream = {
     ...stream,
     name,
