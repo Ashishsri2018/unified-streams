@@ -316,7 +316,11 @@ describe('manifest proxy tokens and rewrite', () => {
       expect(lines[5]).toBe('#EXT-X-KEY:METHOD=AES-128,URI="https://sun2.warmsquare.top/r6/keys/key.bin"');
       expect(lines[7]).toMatch(/^https:\/\/gateway\.example\/proxy\/segment\?t=/);
       expect(lines[9]).toMatch(/^https:\/\/gateway\.example\/proxy\/segment\?t=/);
-      expect(lines[11]).toBe('https://other.example/seg.ts');
+      expect(lines[11]).toMatch(/^https:\/\/gateway\.example\/proxy\/segment\?t=/);
+      expect(decodeToken(lines[11])).toMatchObject({
+        u: 'https://other.example/seg.ts',
+        m: 'https://other.example/',
+      });
       expect(lines[12]).toContain('URI="https://gateway.example/proxy/segment?t=');
       expect(lines[13]).toContain('URI="https://gateway.example/proxy/segment?t=');
       expect(decodeToken(lines[7])).toMatchObject({
@@ -657,6 +661,102 @@ describe('manifest proxy route', () => {
       expect(withoutProxy.status).toBe(200);
       expect(withoutProxy.text).toContain('https://sun2.warmsquare.top/r6/seg/1.ts');
       expect(withoutProxy.text).not.toContain('/proxy/segment');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('signs cross-host segments of origin-root full entries with their own origin prefix', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const segmentRuntime = { segmentProxy: { baseUrl: 'https://segments.example', ttlMs: 3_600_000 } };
+
+      const fetchImpl = vi.fn(
+        async () =>
+          new Response(
+            [
+              '#EXTM3U',
+              '#EXT-X-VERSION:3',
+              '#EXTINF:4,',
+              'https://sun2.warmsquare.top/res/seg1.ts',
+              '#EXTINF:4,',
+              'https://other-cdn.example.net/seg/seg2.ts',
+              '#EXTINF:4,',
+              'http://other-cdn.example.net/seg/seg3.ts',
+              '#EXT-X-ENDLIST',
+              '',
+            ].join('\n'),
+            { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } },
+          ),
+      );
+      const token = signManifestProxyToken('https://sun2.warmsquare.top/r6/master.m3u8', SECRET, TTL);
+      const app = makeApp(
+        store,
+        runtime(store, { fetchImpl: fetchImpl as unknown as typeof fetch, ...segmentRuntime }),
+      );
+      const response = await request(app).get(`/proxy/manifest?t=${encodeURIComponent(token)}`);
+      expect(response.status).toBe(200);
+      const lines = response.text.split('\n');
+      const seg1 = lines[3] ?? '';
+      const seg2 = lines[5] ?? '';
+      const seg3 = lines[7] ?? '';
+      expect(seg1).toContain('https://segments.example/proxy/segment?t=');
+      expect(decodeToken(seg1)).toMatchObject({
+        u: 'https://sun2.warmsquare.top/res/seg1.ts',
+        m: 'https://sun2.warmsquare.top/',
+        k: 's',
+      });
+      expect(seg2).toContain('https://segments.example/proxy/segment?t=');
+      expect(decodeToken(seg2)).toMatchObject({
+        u: 'https://other-cdn.example.net/seg/seg2.ts',
+        m: 'https://other-cdn.example.net/',
+        h: { Referer: 'https://www.vidy.st/' },
+      });
+      expect(seg3).toBe('http://other-cdn.example.net/seg/seg3.ts');
+
+      // Path-pinned entries keep their confinement: cross-host and
+      // outside-prefix segments stay direct.
+      store.add({
+        match: 'https://pinned.example.com/res/',
+        mode: 'full',
+        headers: { Referer: 'https://www.vidy.st/' },
+      });
+      const pinnedFetch = vi.fn(
+        async () =>
+          new Response(
+            [
+              '#EXTM3U',
+              '#EXTINF:4,',
+              'https://pinned.example.com/res/inside.ts',
+              '#EXTINF:4,',
+              'https://pinned.example.com/other/outside.ts',
+              '#EXTINF:4,',
+              'https://other-cdn.example.net/seg2.ts',
+              '#EXT-X-ENDLIST',
+              '',
+            ].join('\n'),
+            { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } },
+          ),
+      );
+      const pinnedToken = signManifestProxyToken(
+        'https://pinned.example.com/res/master.m3u8',
+        SECRET,
+        TTL,
+      );
+      const pinnedApp = makeApp(
+        store,
+        runtime(store, { fetchImpl: pinnedFetch as unknown as typeof fetch, ...segmentRuntime }),
+      );
+      const pinned = await request(pinnedApp).get(
+        `/proxy/manifest?t=${encodeURIComponent(pinnedToken)}`,
+      );
+      expect(pinned.status).toBe(200);
+      const pinnedLines = pinned.text.split('\n');
+      const inside = pinnedLines[2] ?? '';
+      expect(inside).toContain('https://segments.example/proxy/segment?t=');
+      expect(decodeToken(inside)).toMatchObject({ m: 'https://pinned.example.com/res/' });
+      expect(pinned.text).toContain('https://pinned.example.com/other/outside.ts');
+      expect(pinned.text).toContain('https://other-cdn.example.net/seg2.ts');
     } finally {
       cleanup();
     }

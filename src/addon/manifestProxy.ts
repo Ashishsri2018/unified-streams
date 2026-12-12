@@ -383,20 +383,33 @@ function rewriteSegmentUri(
   segmentProxy: SegmentRewriteOptions,
 ): string {
   const absolute = resolveUri(value, upstreamUrl);
-  try {
-    return signSegmentProxyToken(
+  const sign = (entry: ManifestProxyEntry): string =>
+    signSegmentProxyToken(
       absolute,
-      segmentProxy.entry,
+      entry,
       segmentProxy.baseUrl,
       segmentProxy.secret,
       segmentProxy.ttlMs,
       segmentProxy.now,
       segmentProxy.headers,
     );
+  try {
+    return sign(segmentProxy.entry);
   } catch {
-    // Entries with oversized headers or tokens cannot be signed; leave their
-    // segments direct instead of emitting unusable URLs.
-    return absolute;
+    // Cross-host fallback: segments served from another CDN host than the
+    // entry host get a token signed for their own origin prefix. The
+    // segment Worker only verifies the signed prefix, so no Worker change
+    // is needed. Restricted to origin-root entries; path-pinned entries
+    // keep their confinement, and any signing failure leaves the segment
+    // direct instead of emitting an unusable URL.
+    try {
+      const entryUrl = new URL(segmentProxy.entry.match);
+      if (entryUrl.pathname !== '/') return absolute;
+      const originPrefix = `${new URL(absolute).origin}/`;
+      return sign({ ...segmentProxy.entry, match: originPrefix });
+    } catch {
+      return absolute;
+    }
   }
 }
 
