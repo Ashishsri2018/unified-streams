@@ -319,6 +319,33 @@ describe('runtime config store', () => {
     }
   });
 
+  it('resolves manifestProxyKeyAccess default-on with env/stored/cleared overrides', () => {
+    const dir = tempDir();
+    try {
+      const store = createRuntimeConfigStore({ dataDir: dir });
+      store.load();
+      expect(store.resolve(loadAppEnv({})).values.manifestProxyKeyAccess).toBe(true);
+      expect(
+        store.resolve(loadAppEnv({ MANIFEST_PROXY_KEY_ACCESS: 'false' })).values
+          .manifestProxyKeyAccess,
+      ).toBe(false);
+
+      store.update({ manifestProxyKeyAccess: false });
+      expect(store.resolve(loadAppEnv({})).values.manifestProxyKeyAccess).toBe(false);
+      const env = loadAppEnv({});
+      applyRuntimeConfigToEnv(env, store.resolve(env));
+      expect(env.MANIFEST_PROXY_KEY_ACCESS).toBe(false);
+
+      store.update({ manifestProxyKeyAccess: null });
+      expect(store.resolve(loadAppEnv({})).values.manifestProxyKeyAccess).toBeUndefined();
+      expect(
+        RuntimeConfigPatchSchema.parse({ manifestProxyKeyAccess: 'off' }).manifestProxyKeyAccess,
+      ).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('validates residential proxy patches', () => {
     expect(
       RuntimeConfigPatchSchema.parse({ residentialProxyEnabled: 'true' }).residentialProxyEnabled,

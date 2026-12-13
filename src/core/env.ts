@@ -160,6 +160,12 @@ export const EnvSchema = z.object({
   CLOUDFLARE_TOKEN: z.string().optional(),
   MANIFEST_PROXY_SECRET: z.string().optional(),
   MANIFEST_PROXY_TOKEN_TTL_MS: z.coerce.number().int().min(60000).default(21600000),
+  MANIFEST_PROXY_KEY_ACCESS: z.preprocess((val) => {
+    if (val === undefined) return undefined;
+    if (typeof val === 'boolean') return val;
+    const normalized = String(val).trim().toLowerCase();
+    return normalized === 'true' || normalized === '1' || normalized === 'yes';
+  }, z.boolean().optional()),
   SEGMENT_PROXY_BASE_URL: OptionalHttpsOrigin,
   SEGMENT_PROXY_TOKEN_TTL_MS: z.coerce.number().int().min(60000).default(3600000),
   RESIDENTIAL_PROXY_ENABLED: z.preprocess((val) => {

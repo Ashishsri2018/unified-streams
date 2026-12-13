@@ -893,6 +893,67 @@ describe('manifest proxy route', () => {
     }
   });
 
+  it('rejects unlisted hosts when key access is toggled off, entry hosts still serve', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const fetchImpl = vi.fn(
+        async () =>
+          new Response('#EXTM3U\n#EXT-X-ENDLIST\n', {
+            status: 200,
+            headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+          }),
+      );
+      const app = makeApp(
+        store,
+        runtime(store, {
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+          keyAccessEnabled: () => false,
+        }),
+      );
+      const unlisted = signManifestProxyToken('https://evil.example/master.m3u8', SECRET, TTL);
+      expect(
+        (await request(app).get(`/proxy/manifest?t=${encodeURIComponent(unlisted)}`)).status,
+      ).toBe(403);
+      expect(fetchImpl).not.toHaveBeenCalled();
+
+      const listed = signManifestProxyToken('https://moon.goldenkite.top/master.m3u8', SECRET, TTL);
+      expect(
+        (await request(app).get(`/proxy/manifest?t=${encodeURIComponent(listed)}`)).status,
+      ).toBe(200);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('does not mint forced tokens for unlisted hosts when key access is off', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const gated = (url: string): StremioStream => ({
+        name: 'VidRock',
+        url,
+        behaviorHints: {
+          proxyHeaders: { request: { Origin: 'https://vidrock.net' } },
+          notWebReady: true,
+        },
+      });
+      const opts = {
+        baseUrl: BASE,
+        secret: SECRET,
+        ttlMs: TTL,
+        store,
+        keyAccessEnabled: () => false,
+      };
+      expect(
+        rewriteForcedProxyStreamUrl(gated('https://cdn.example.xyz/tv/abc/bigtits.m3u8'), opts).url,
+      ).toBe('https://cdn.example.xyz/tv/abc/bigtits.m3u8');
+      expect(
+        rewriteForcedProxyStreamUrl(gated('https://moon.goldenkite.top/master.m3u8'), opts).url,
+      ).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('follows key-access redirects and still blocks private targets', async () => {
     const { store, cleanup } = tempStore();
     try {

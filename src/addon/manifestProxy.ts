@@ -107,6 +107,8 @@ export interface ManifestProxyRuntime {
   secret: string;
   ttlMs: number;
   store: ManifestProxyStore;
+  /** Live kill switch for key access; undefined means enabled. */
+  keyAccessEnabled?: () => boolean;
   /** Present only when an explicit MANIFEST_PROXY_SECRET is configured. */
   segmentProxy?: SegmentProxyRuntime;
   lookupHost?: (hostname: string) => Promise<string[]>;
@@ -121,6 +123,8 @@ export interface ManifestProxyMergeOptions {
   ttlMs: number;
   store: ManifestProxyStore;
   now?: () => number;
+  /** Live kill switch for key access; undefined means enabled. */
+  keyAccessEnabled?: () => boolean;
 }
 
 function sanitizeAutoProxyHeaders(raw: unknown): Record<string, string> {
@@ -565,6 +569,16 @@ export function rewriteForcedProxyStreamUrl(
   const forceByWorker = isWorkersDevHlsUrl(stream.url);
   if (!forceByOrigin && !forceByWorker) return stream;
   if (!isPlaylistLikeUrl(stream.url)) return stream;
+  // Key-access kill switch: unlisted forced streams stay direct (with
+  // their headers) instead of being minted a proxy token. Entry-matched
+  // streams are unaffected (the entry rewrite runs before this one).
+  if (
+    options.keyAccessEnabled &&
+    !options.keyAccessEnabled() &&
+    !findManifestProxyEntry(stream.url, options.store.getEntries())
+  ) {
+    return stream;
+  }
   const headers = sanitizeAutoProxyHeaders(stream.behaviorHints?.proxyHeaders?.request);
   if (
     forceByOrigin &&
@@ -841,10 +855,13 @@ export async function handleManifestProxyRoute(
   const entry = findManifestProxyEntry(verified.url, runtime.store.getEntries());
   // Key access: the HMAC signature above is the credential, so an unlisted
   // host may be fetched with the token's sanitized headers. A host matching
-  // an explicitly disabled entry stays blocked (admin kill switch).
+  // an explicitly disabled entry stays blocked (admin kill switch), as do
+  // unlisted hosts when key access itself is toggled off.
+  const keyAccessDisabled = runtime.keyAccessEnabled ? !runtime.keyAccessEnabled() : false;
   if (
     !entry &&
-    findManifestProxyEntry(verified.url, runtime.store.getEntries(), { includeDisabled: true })
+    (keyAccessDisabled ||
+      findManifestProxyEntry(verified.url, runtime.store.getEntries(), { includeDisabled: true }))
   ) {
     res.status(403).json({ error: 'host is not allowed' });
     return;

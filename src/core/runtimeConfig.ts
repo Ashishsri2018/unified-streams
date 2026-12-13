@@ -28,6 +28,7 @@ export const RUNTIME_CONFIG_FIELDS = [
   'segmentProxyTokenTtlMs',
   'manifestProxyTokenTtlMs',
   'manifestProxySecret',
+  'manifestProxyKeyAccess',
   'logSink',
   'residentialProxyEnabled',
   'residentialProxyUrl',
@@ -58,6 +59,7 @@ export interface RuntimeConfigValues {
   segmentProxyTokenTtlMs: number | undefined;
   manifestProxyTokenTtlMs: number | undefined;
   manifestProxySecret: string | undefined;
+  manifestProxyKeyAccess: boolean | undefined;
   logSink: LogSinkName | undefined;
   residentialProxyEnabled: boolean | undefined;
   residentialProxyUrl: string | undefined;
@@ -232,6 +234,7 @@ export const RuntimeConfigPatchSchema = z.object({
   segmentProxyTokenTtlMs: NullableTtlSchema.optional(),
   manifestProxyTokenTtlMs: NullableTtlSchema.optional(),
   manifestProxySecret: NullableStringSchema.optional(),
+  manifestProxyKeyAccess: NullableBoolSchema.optional(),
   logSink: NullableLogSinkSchema.optional(),
   residentialProxyEnabled: NullableBoolSchema.optional(),
   residentialProxyUrl: ProxyUrlSchema.optional(),
@@ -263,6 +266,7 @@ const ENV_KEYS: Record<RuntimeConfigField, keyof AppEnv> = {
   segmentProxyTokenTtlMs: 'SEGMENT_PROXY_TOKEN_TTL_MS',
   manifestProxyTokenTtlMs: 'MANIFEST_PROXY_TOKEN_TTL_MS',
   manifestProxySecret: 'MANIFEST_PROXY_SECRET',
+  manifestProxyKeyAccess: 'MANIFEST_PROXY_KEY_ACCESS',
   logSink: 'LOG_SINK',
   residentialProxyEnabled: 'RESIDENTIAL_PROXY_ENABLED',
   residentialProxyUrl: 'RESIDENTIAL_PROXY_URL',
@@ -284,6 +288,7 @@ const ENV_KEYS: Record<RuntimeConfigField, keyof AppEnv> = {
 
 const BOOLEAN_DEFAULTS: Partial<Record<RuntimeConfigField, boolean>> = {
   residentialProxyEnabled: false,
+  manifestProxyKeyAccess: true,
 };
 
 const NUMBER_DEFAULTS: Partial<Record<RuntimeConfigField, number>> = {
@@ -337,6 +342,11 @@ function emptyStatus(): RuntimeConfigStatus {
         value: DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS,
       },
       manifestProxySecret: { configured: false, source: 'unset' },
+      manifestProxyKeyAccess: {
+        configured: true,
+        source: 'env',
+        value: true,
+      },
       logSink: { configured: true, source: 'env' },
       residentialProxyEnabled: { configured: false, source: 'unset' },
       residentialProxyUrl: { configured: false, source: 'unset' },
@@ -392,6 +402,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       segmentProxyTokenTtlMs: NullableTtlSchema,
       manifestProxyTokenTtlMs: NullableTtlSchema,
       manifestProxySecret: NullableStringSchema,
+      manifestProxyKeyAccess: NullableBoolSchema,
       logSink: NullableLogSinkSchema,
       residentialProxyEnabled: NullableBoolSchema,
       residentialProxyUrl: ProxyUrlSchema,
@@ -433,6 +444,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       | 'CLOUDFLARE_TOKEN'
       | 'SEGMENT_PROXY_BASE_URL'
       | 'MANIFEST_PROXY_SECRET'
+      | 'MANIFEST_PROXY_KEY_ACCESS'
       | 'LOG_SINK'
       | 'RESIDENTIAL_PROXY_ENABLED'
       | 'RESIDENTIAL_PROXY_URL'
@@ -450,6 +462,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       patch.segmentProxyBaseUrl = env.SEGMENT_PROXY_BASE_URL;
       if (env.MANIFEST_PROXY_SECRET) patch.manifestProxySecret = env.MANIFEST_PROXY_SECRET;
     }
+    if (env.MANIFEST_PROXY_KEY_ACCESS === false) patch.manifestProxyKeyAccess = false;
     if (env.LOG_SINK && env.LOG_SINK !== DEFAULT_LOG_SINK) patch.logSink = env.LOG_SINK;
     if (env.RESIDENTIAL_PROXY_ENABLED) patch.residentialProxyEnabled = true;
     if (env.RESIDENTIAL_PROXY_URL) patch.residentialProxyUrl = env.RESIDENTIAL_PROXY_URL;
@@ -472,6 +485,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       | 'SEGMENT_PROXY_TOKEN_TTL_MS'
       | 'MANIFEST_PROXY_TOKEN_TTL_MS'
       | 'MANIFEST_PROXY_SECRET'
+      | 'MANIFEST_PROXY_KEY_ACCESS'
       | 'LOG_SINK'
       | 'RESIDENTIAL_PROXY_ENABLED'
       | 'RESIDENTIAL_PROXY_URL'
@@ -498,6 +512,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       segmentProxyTokenTtlMs: undefined,
       manifestProxyTokenTtlMs: undefined,
       manifestProxySecret: undefined,
+      manifestProxyKeyAccess: undefined,
       logSink: undefined,
       residentialProxyEnabled: undefined,
       residentialProxyUrl: undefined,
@@ -661,6 +676,9 @@ export function applyRuntimeConfigToEnv(
     env.LOG_SINK = values.logSink ?? DEFAULT_LOG_SINK;
   }
 
+  if (managed.has('manifestProxyKeyAccess')) {
+    env.MANIFEST_PROXY_KEY_ACCESS = values.manifestProxyKeyAccess ?? true;
+  }
   if (managed.has('residentialProxyEnabled')) {
     env.RESIDENTIAL_PROXY_ENABLED = values.residentialProxyEnabled ?? false;
   }

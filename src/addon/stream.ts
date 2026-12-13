@@ -270,6 +270,9 @@ export async function handleStreamRoute(
                 ttlMs: ctx.manifestProxy.ttlMs,
                 store: ctx.manifestProxy.store,
                 now: ctx.manifestProxy.now,
+                ...(ctx.manifestProxy.keyAccessEnabled
+                  ? { keyAccessEnabled: ctx.manifestProxy.keyAccessEnabled }
+                  : {}),
               }
             : undefined,
           parsedId.season !== undefined && parsedId.episode !== undefined

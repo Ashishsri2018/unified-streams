@@ -95,6 +95,16 @@ const ADMIN_GROUPS: AdminGroupSpec[] = [
       { field: 'manifestProxyTokenTtlMs', label: 'Manifest stream token TTL (ms)', type: 'number', clearLabel: 'Reset to default' },
       { field: 'manifestProxySecret', label: 'Manifest stream proxy secret', type: 'password', clearLabel: 'Clear (suppresses env fallback)' },
       {
+        field: 'manifestProxyKeyAccess',
+        label: 'Token key access (unlisted hosts)',
+        type: 'select',
+        clearLabel: 'Reset to default (enabled)',
+        options: [
+          { value: 'true', label: 'Enabled' },
+          { value: 'false', label: 'Disabled (allowlist only)' },
+        ],
+      },
+      {
         field: 'logSink',
         label: 'Log sink',
         type: 'select',

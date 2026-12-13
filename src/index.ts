@@ -440,6 +440,8 @@ async function main(): Promise<void> {
             secret: manifestProxySecret,
             ttlMs: env.MANIFEST_PROXY_TOKEN_TTL_MS,
             store: manifestProxyStore,
+            keyAccessEnabled: () =>
+              runtimeConfigStore.resolve(env).values.manifestProxyKeyAccess !== false,
             ...(segmentProxy ? { segmentProxy } : {}),
           },
         }
