@@ -954,7 +954,7 @@ describe('manifest proxy route', () => {
     }
   });
 
-  it('byte-proxies key-access segments when a segment Worker is configured', async () => {
+  it('keeps key-access segments direct even when a segment Worker is configured', async () => {
     const { store, cleanup } = tempStore();
     try {
       const fetchImpl = vi.fn(
@@ -972,6 +972,9 @@ describe('manifest proxy route', () => {
         { Origin: 'https://provider.example' },
       );
 
+      // Key-access (no entry) streams are playlist-only: segments stay
+      // direct even with a Worker configured. Byte-proxying them regressed
+      // redirect-heavy/IP-bound CDNs in live probes (see known-issues).
       const proxied = makeApp(
         store,
         runtime(store, {
@@ -983,30 +986,9 @@ describe('manifest proxy route', () => {
         `/proxy/manifest?t=${encodeURIComponent(token)}`,
       );
       expect(withWorker.status).toBe(200);
-      const lines = withWorker.text.split('\n');
-      expect(lines[2]).toContain('https://segments.example/proxy/segment?t=');
-      expect(decodeToken(lines[2])).toMatchObject({
-        u: 'https://evil.example/seg/seg1.ts',
-        m: 'https://evil.example/',
-        h: { Origin: 'https://provider.example' },
-      });
-      expect(lines[4]).toContain('https://segments.example/proxy/segment?t=');
-      expect(decodeToken(lines[4])).toMatchObject({
-        u: 'https://other-cdn.example.net/seg2.ts',
-        m: 'https://other-cdn.example.net/',
-      });
-
-      const direct = makeApp(
-        store,
-        runtime(store, { fetchImpl: fetchImpl as unknown as typeof fetch }),
-      );
-      const withoutWorker = await request(direct).get(
-        `/proxy/manifest?t=${encodeURIComponent(token)}`,
-      );
-      expect(withoutWorker.status).toBe(200);
-      expect(withoutWorker.text).toContain('https://evil.example/seg/seg1.ts');
-      expect(withoutWorker.text).toContain('https://other-cdn.example.net/seg2.ts');
-      expect(withoutWorker.text).not.toContain('/proxy/segment');
+      expect(withWorker.text).toContain('https://evil.example/seg/seg1.ts');
+      expect(withWorker.text).toContain('https://other-cdn.example.net/seg2.ts');
+      expect(withWorker.text).not.toContain('/proxy/segment');
     } finally {
       cleanup();
     }

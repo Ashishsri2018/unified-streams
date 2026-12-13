@@ -926,29 +926,7 @@ export async function handleManifestProxyRoute(
           now,
           headers: mergeProxyHeaders(inheritedAutoHeaders, finalEntry.headers),
         }
-      : !entry && !finalEntry && runtime.segmentProxy
-        ? {
-            // Key-access streams have no entry: sign segments against a
-            // synthetic origin-root entry (per-origin fallback covers
-            // cross-host segments) with the token's own headers. Reachable
-            // only when key access is on (off was rejected above).
-            entry: {
-              id: 'key-access',
-              match: `${new URL(verified.url).origin}/`,
-              matchKind: 'prefix',
-              mode: 'full',
-              enabled: true,
-              headers: {},
-              createdAt: '',
-              updatedAt: '',
-            },
-            baseUrl: runtime.segmentProxy.baseUrl,
-            secret: runtime.secret,
-            ttlMs: runtime.segmentProxy.ttlMs,
-            now,
-            headers: autoHeaders,
-          }
-        : undefined;
+      : undefined;
   res.status(200).send(
     rewriteManifest(
       result.body,
