@@ -56,6 +56,31 @@ Current caveats only (open / mitigated / accepted); fixed work is in `memory.md`
 - **Residential proxy (caveats; setup in `SECRETS.md`):** default-off; `hosts: *` fans out ~150 proxied connections/query, saturating home uplinks (slow providers die on timeout — raise `HTTP_TIMEOUT_MS`<`SEARCH_TIMEOUT_MS`<`BACKEND_TIMEOUT_MS` together or narrow `RESIDENTIAL_PROXY_HOSTS`). SSH `-R` binds loopback unless `GatewayPorts yes` (public URL needs `-R 0.0.0.0:…`/socat + open firewall).
 - **UI (accepted):** catalog read-only, no account/sync, `<dialog>` fallback, hashed immutable assets; raw bundle budgets unmet.
 
+## Parameterization candidates (open)
+
+Hardcoded values not yet env/admin-parameterized. Candidates only — parameterization should follow existing patterns (`config/defaults.env` → profile → process env, runtime-config admin fields with stored-wins semantics, or `config/providers.json`/entry stores). Protocol/safety caps that must stay coded (and in gateway↔Worker sync) are listed as leave-alone.
+
+### Manifest/segment proxy
+
+- **Key-access policy (unconditional today):** valid signed tokens fetch any public host; only per-host deny exists (disabled entry). Candidate: runtime toggle plus per-family trust list for forced minting, so rotating domains can be pre-blocked/pre-approved without code.
+- **Cross-host segment fallback (automatic for origin-root full entries):** candidate per-entry `allowCrossHostSegments` flag so an entry can stay pinned to its own host.
+- **Segment proxying for no-entry key-access streams:** off by construction (segment options only built for full entries). Candidate toggle + synthetic headers/mode per forced family (per-origin segment signing now exists for entries).
+- **Forced-trigger lists:** Origin-presence and `*.workers.dev/hls/*` in `rewriteForcedProxyStreamUrl`, and `UA_SENSITIVE_HOSTS` in `src/addon/merge.ts`, are hardcoded. Candidate admin lists (forced origins/host suffixes, UA-sensitive hosts) so families/exclusions change without a deploy.
+- **Default entry `match` override:** moon/sun2/Reno matches are code defaults; admin can toggle/mode/disable but not repoint a default host (duplicate check includes defaults in `ManifestProxyStore.add`). Candidate: persisted same-id override of `match` (merge by id already lets persisted entries win).
+- Leave-alone: token/URL/header caps and suffix-derivation lists (`SHARED_PLATFORM_SUFFIXES`, `TWO_LEVEL_PUBLIC_SUFFIXES`) — protocol limits must stay in gateway↔Worker sync, derivation lists are correctness data.
+
+### Project-wide
+
+- **Fetch timeouts/TTLs scattered as constants:** manifest fetch `FETCH_TIMEOUT_MS` (8s, `runtime.timeoutMs` override exists but unwired by default), GramCinema fetch timeout/cache TTL/max entries/refresh TTL (`gramCinemaRefresh.ts`: 8s/5min/500/7d — cache TTL trades against the 100 `genLink`/day quota), provider-catalog TTLs + worker timeout (`catalog.ts`: 15s/5s/1500ms), stats flush interval 60s (`src/index.ts`). Candidates: wire to existing runtime/env timeouts or new runtime fields.
+- **Updater/scheduler constants:** retry delay 5min/max retries 3/worker-ready 30s+1s poll (`scheduler.ts`), branch-resolution TTLs 1h success/5m fallback (`sources.ts`), SA7 updater fallbacks (concurrency 8, 15s/60s archive timeouts — env options already override) and archive caps (32MiB archive/64MiB total/500 entries/8MiB file in `sa7.ts`; generic tarball defaults 5000 entries/8MiB/128MiB/64MiB in `tarball.ts`). Candidates: env for retry/ready/branch TTLs only; caps stay coded (decompression safety).
+- **Metadata budgets:** `RESOLVE_MIN_MS`/`METADATA_RESOLVE_MAX_MS`/MAL bounds in `src/core/env.ts` and the 35% Kitsu / 40% AnimeAPI fractions in `src/core/metadata.ts` are hardcoded while the total budget derives from deadline envs. Candidate: env fractions/bounds if per-profile tuning is ever needed (Beamup vs Railway).
+- **Browser/WAF:** `MAX_CONCURRENT_CONTEXTS` 4 in `src/core/browser.ts` (memory-per-context vs instance size); Vega WAF solve timeout 30s/min-budget 3s/cache TTL 5min + failure 30s/64 entries in `waf.ts` (options exist, fleet wiring uses defaults). Candidates: env for context count + WAF cache/timeout wiring like `httpTimeoutMs`. Leave `BROWSER_CHROME_VERSION` pinned (must match installed Chromium).
+- **Fleet response/body caps:** Nuvio loader 16MiB provider-response / 1MiB range-probe caps and 3s settings timeout (`loader.ts`), Vega 32MiB native cap — fleet constants, partly deliberate per-fleet differences. Candidate: single env cap honoured by all fleets (fleet-alignment §4) if ever tuned.
+- **SA7 Cinemeta cache:** 24h positive / 60s negative TTL and 8s request timeout hardcoded in `src/fleets/sa7/cinemeta.js` (URL + cache size already env-config). Low value.
+- **Admin session:** `SESSION_MAX_AGE_SECONDS` 12h hardcoded in `adminAuth.ts`. Candidate env only if session policy ever needs tuning.
+- **Docker heap:** `--max-old-space-size=512` hardcoded in `docker-entrypoint.sh` (`SEMI_SPACE_MB` already env). Candidate `HEAP_MB` env for differing instance sizes.
+- Leave-alone: safety caps (metadata API 1MiB response caps, internal body 64KiB, browser URL/data/cookie caps, credential/secret length caps), decompression ratio, UI client poll/abort timers (`ui/client.ts` cosmetics), `FORK_PATCH_EPOCH`.
+
 ## Stream latency (12-10)
 - **Partial ⇒ 30s TTL (accepted):** any fleet `partial: true` (or within 1s of proximity bound) makes the whole result partial → `CACHE_PARTIAL_TTL_MS=30000` instead of 180s. Deadline-bound popular titles (e.g. `tt9362722`: ~34s fresh, cache hit <1s, refetch at +40s) therefore re-fetch constantly. Raising partial TTL (e.g. 120s) is an undecided env-only lever.
 - **Concurrency isn't the bottleneck (accepted):** 40/fleet already ≥ fleet sizes (~15 SA7 / ~21 Vega / ~30 Nuvio of 66 active; workers cap 60, Nuvio starts all scrapers at t=0); 40→60 tested, reverted no-op. Latency = per-provider sequential chains + slowest fleet (median provider ~3s, slowest ~21–26s, zero timeout-class errors live).
