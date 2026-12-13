@@ -220,14 +220,18 @@ export class MetadataResolver {
       let year = cinemeta.year;
       let tmdbId = cinemeta.tmdbId;
 
-      if (tmdbId === undefined && find.tmdbId !== undefined) {
+      if (find.tmdbId !== undefined && find.tmdbId !== tmdbId) {
+        // TMDB /find is keyed by the IMDb id itself; when it disagrees with
+        // Cinemeta's mapping (or Cinemeta has none), its detail wins for
+        // title/year too. Cinemeta occasionally carries a wholly wrong
+        // title for an id (e.g. tt0903743 resolves to a UEFA championship
+        // meta), which would otherwise forward a bogus title/year to every
+        // fleet and zero out results despite the correct tmdbId.
+        const detail = await this.resolveTmdb(type, find.tmdbId, ctx.signal);
         tmdbId = find.tmdbId;
-        if (!title || year === undefined) {
-          const detail = await this.resolveTmdb(type, find.tmdbId, ctx.signal);
-          if (detail) {
-            if (!title) title = detail.title;
-            year = year ?? detail.year;
-          }
+        if (detail) {
+          title = detail.title;
+          year = detail.year;
         }
       }
 

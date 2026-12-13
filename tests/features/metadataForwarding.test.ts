@@ -196,6 +196,47 @@ describe('Metadata Forwarding between Gateway and Loopback Workers', () => {
     expect(meta?.imdbId).toBe('tt0409591');
   });
 
+  it('prefers TMDB detail title/year when Cinemeta carries a wrong title for the IMDb id', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('cinemeta.test/meta/series/tt0903743.json')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            meta: { name: '2000 UEFA European Football Championship', year: '2000' },
+          }),
+        });
+      }
+      if (url.includes('tmdb.test/3/find/tt0903743')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ movie_results: [], tv_results: [{ id: 1396 }] }),
+        });
+      }
+      if (url.includes('tmdb.test/3/tv/1396')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            name: 'Breaking Bad',
+            first_air_date: '2008-01-20',
+            external_ids: { imdb_id: 'tt0903743' },
+          }),
+        });
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const resolver = new MetadataResolver('https://cinemeta.test', 'tmdb-key', undefined, {
+      tmdbUrl: 'https://tmdb.test/3',
+    });
+    const meta = await resolver.resolveImdb('series', 'tt0903743');
+
+    expect(meta?.title).toBe('Breaking Bad');
+    expect(meta?.year).toBe(2008);
+    expect(meta?.tmdbId).toBe(1396);
+    expect(meta?.imdbId).toBe('tt0903743');
+  });
+
   it('treats an empty Cinemeta payload as a miss and falls back to TMDB /find', async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes('cinemeta.test/meta/series/tt9999999.json')) {
