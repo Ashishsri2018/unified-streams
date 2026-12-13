@@ -954,6 +954,64 @@ describe('manifest proxy route', () => {
     }
   });
 
+  it('byte-proxies key-access segments when a segment Worker is configured', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const fetchImpl = vi.fn(
+        async () =>
+          new Response(
+            '#EXTM3U\n#EXTINF:4,\nhttps://evil.example/seg/seg1.ts\n#EXTINF:4,\nhttps://other-cdn.example.net/seg2.ts\n#EXT-X-ENDLIST\n',
+            { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } },
+          ),
+      );
+      const token = signManifestProxyToken(
+        'https://evil.example/master.m3u8',
+        SECRET,
+        TTL,
+        Date.now(),
+        { Origin: 'https://provider.example' },
+      );
+
+      const proxied = makeApp(
+        store,
+        runtime(store, {
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+          segmentProxy: { baseUrl: 'https://segments.example', ttlMs: 3_600_000 },
+        }),
+      );
+      const withWorker = await request(proxied).get(
+        `/proxy/manifest?t=${encodeURIComponent(token)}`,
+      );
+      expect(withWorker.status).toBe(200);
+      const lines = withWorker.text.split('\n');
+      expect(lines[2]).toContain('https://segments.example/proxy/segment?t=');
+      expect(decodeToken(lines[2])).toMatchObject({
+        u: 'https://evil.example/seg/seg1.ts',
+        m: 'https://evil.example/',
+        h: { Origin: 'https://provider.example' },
+      });
+      expect(lines[4]).toContain('https://segments.example/proxy/segment?t=');
+      expect(decodeToken(lines[4])).toMatchObject({
+        u: 'https://other-cdn.example.net/seg2.ts',
+        m: 'https://other-cdn.example.net/',
+      });
+
+      const direct = makeApp(
+        store,
+        runtime(store, { fetchImpl: fetchImpl as unknown as typeof fetch }),
+      );
+      const withoutWorker = await request(direct).get(
+        `/proxy/manifest?t=${encodeURIComponent(token)}`,
+      );
+      expect(withoutWorker.status).toBe(200);
+      expect(withoutWorker.text).toContain('https://evil.example/seg/seg1.ts');
+      expect(withoutWorker.text).toContain('https://other-cdn.example.net/seg2.ts');
+      expect(withoutWorker.text).not.toContain('/proxy/segment');
+    } finally {
+      cleanup();
+    }
+  });
+
   it('follows key-access redirects and still blocks private targets', async () => {
     const { store, cleanup } = tempStore();
     try {
