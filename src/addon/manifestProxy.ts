@@ -50,6 +50,7 @@ const AUTO_BLOCKED_HEADERS = new Set([
 
 const PLAYLIST_URI_TAGS = new Set([
   'EXT-X-MEDIA',
+  'EXT-X-STREAM-INF',
   'EXT-X-I-FRAME-STREAM-INF',
   'EXT-X-RENDITION-REPORT',
 ]);
@@ -430,6 +431,9 @@ function rewriteInlineUris(
   const tag = line.slice(1).split(/[:\s]/, 1)[0];
   return line.replace(/URI="([^"]*)"/g, (_match, value: string) => {
     if (PLAYLIST_URI_TAGS.has(tag)) {
+      // STREAM-INF variants proxy unconditionally (any extension), matching
+      // the bare next-line branch above; other rendition playlists keep
+      // the extension-gated behaviour in manifest mode.
       return `URI="${rewritePlaylistUri(
         value,
         upstreamUrl,
@@ -437,7 +441,7 @@ function rewriteInlineUris(
         secret,
         ttlMs,
         now,
-        Boolean(segmentProxy),
+        tag === 'EXT-X-STREAM-INF' || Boolean(segmentProxy),
         headers,
       )}"`;
     }
@@ -470,7 +474,9 @@ export function rewriteManifest(
 
   for (const line of lines) {
     if (line.startsWith('#')) {
-      if (line.startsWith('#EXT-X-STREAM-INF')) expectStreamUri = true;
+      // An inline STREAM-INF URI is already consumed by the inline rewrite
+      // below; only a bare STREAM-INF expects the next URI line.
+      if (line.startsWith('#EXT-X-STREAM-INF')) expectStreamUri = !line.includes('URI="');
       if (line.includes('URI="')) {
         output.push(
           rewriteInlineUris(line, upstreamUrl, baseUrl, secret, ttlMs, now, segmentProxy, headers),
@@ -497,10 +503,13 @@ export function rewriteManifest(
       continue;
     }
 
+    // Bare .m3u8 lines are nested playlists even without EXT-X-STREAM-INF,
+    // so full mode must not send them to the segment Worker as media.
+    const absolute = resolveUri(line, upstreamUrl);
     output.push(
-      segmentProxy
+      segmentProxy && !isHlsPlaylistUrl(absolute)
         ? rewriteSegmentUri(line, upstreamUrl, segmentProxy)
-        : rewritePlaylistUri(line, upstreamUrl, baseUrl, secret, ttlMs, now, false, headers),
+        : rewritePlaylistUri(line, upstreamUrl, baseUrl, secret, ttlMs, now, Boolean(segmentProxy), headers),
     );
   }
 

@@ -223,6 +223,41 @@ describe('manifest proxy tokens and rewrite', () => {
     expect(output).toContain('https://gateway.example/proxy/manifest?t=');
   });
 
+  it('proxies an inline EXT-X-STREAM-INF URI and does not consume the next segment line', () => {
+    const output = rewriteManifest(
+      '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,URI="video/index"\n#EXTINF:6,\nseg/1.ts\n',
+      'https://moon.goldenkite.top/master.m3u8',
+      BASE,
+      SECRET,
+      TTL,
+    );
+    const lines = output.split('\n');
+    expect(lines[1]).toContain('URI="https://gateway.example/proxy/manifest?t=');
+    expect(lines[3]).toBe('https://moon.goldenkite.top/seg/1.ts');
+  });
+
+  it('keeps bare .m3u8 lines on the gateway playlist proxy in full mode', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const entry = sun2Entry(store);
+      const now = 1_700_000_000_000;
+      const output = rewriteManifest(
+        '#EXTM3U\nvideo/index.m3u8\nseg/1.ts\n',
+        'https://sun2.warmsquare.top/r6/master.m3u8',
+        BASE,
+        SECRET,
+        TTL,
+        now,
+        { entry, baseUrl: BASE, secret: SECRET, ttlMs: TTL, now },
+      );
+      const lines = output.split('\n');
+      expect(lines[1]).toMatch(/^https:\/\/gateway\.example\/proxy\/manifest\?t=/);
+      expect(lines[2]).toMatch(/^https:\/\/gateway\.example\/proxy\/segment\?t=/);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('rewrites I-frame and rendition playlist URIs but leaves parts direct', () => {
     const output = rewriteManifest(
       [

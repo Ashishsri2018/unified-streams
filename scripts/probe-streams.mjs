@@ -18,6 +18,11 @@
 //     "node -e \"require('fs').writeFileSync('/tmp/probe-streams.mjs',Buffer.from(process.argv[1],'base64'))\" $B64 && node /tmp/probe-streams.mjs 'series/tt13210838:2:5'"
 // Diagnostic only: creates /tmp files in the container (ephemeral), and
 // the stream-list fetch itself costs one normal gateway fan-out.
+// Env knobs (defaults preserve historical behaviour):
+//   PROBE_TIMEOUT_MS=30000 PROBE_CONCURRENCY=1 PROBE_TITLE_FILTER=austin
+// Title filter probes only streams whose title contains the substring
+// (case-insensitive); combined with concurrency 1 / a long timeout it
+// retests slow or throttled links serially.
 const ROUTE = process.argv[2] || 'movie/tt15239678';
 const BASE_URL = (
   process.env.GATEWAY_BASE_URL ||
@@ -27,8 +32,10 @@ const BASE_URL = (
 const CAP_FILE = 262144;
 const CAP_PLAYLIST = 524288;
 const CAP_SEG = 65536;
-const TIMEOUT_MS = 10000;
-const CONCURRENCY = 6;
+const TIMEOUT_MS = Number(process.env.PROBE_TIMEOUT_MS) > 0 ? Number(process.env.PROBE_TIMEOUT_MS) : 10000;
+const CONCURRENCY =
+  Number(process.env.PROBE_CONCURRENCY) > 0 ? Math.floor(Number(process.env.PROBE_CONCURRENCY)) : 6;
+const TITLE_FILTER = (process.env.PROBE_TITLE_FILTER || '').trim().toLowerCase();
 
 async function fetchCap(url, headers, cap, timeoutMs = TIMEOUT_MS) {
   const ctrl = new AbortController();
@@ -81,6 +88,7 @@ function sniff(body) {
   if (body.length > 12 && body.toString('latin1', 4, 8) === 'ftyp') return 'mp4';
   if (body[0] === 0x50 && body[1] === 0x4b) return 'zip';
   if (body[0] === 0x47) return 'ts';
+  if (body.length >= 4 && body[0] === 0x89 && body[1] === 0x50 && body[2] === 0x4e && body[3] === 0x47) return 'png';
   if (text.startsWith('{') || text.startsWith('[')) return 'json';
   return 'binary';
 }
@@ -109,13 +117,35 @@ function firstUriLine(text) {
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i].trim();
-    if (l.startsWith('#EXT-X-STREAM-INF') && lines[i + 1]) return lines[i + 1].trim();
+    if (l.startsWith('#EXT-X-STREAM-INF')) {
+      const m = /URI="([^"]+)"/.exec(l);
+      if (m) return m[1];
+      if (lines[i + 1]) return lines[i + 1].trim();
+    }
   }
   for (const l of lines) {
     const t = l.trim();
     if (t && !t.startsWith('#')) return t;
   }
   return null;
+}
+function playlistKind(text) {
+  if (/#EXT-X-STREAM-INF\b/.test(text)) return 'master';
+  if (/#EXTINF:|#EXT-X-TARGETDURATION|#EXT-X-MAP\b/.test(text)) return 'media';
+  return 'unknown';
+}
+// Only gateway-minted playlist routes are rebased to BASE_URL. Segment
+// Worker URLs also live under /proxy/ but on another host and must be
+// fetched as-is; rebasing them to the gateway 404s (the /proxy/segment
+// route only exists on the Worker, not the gateway).
+function rebaseGatewayProxy(u) {
+  try {
+    const p = new URL(u);
+    if (p.pathname === '/proxy/manifest' || p.pathname.startsWith('/proxy/gramcinema')) {
+      return BASE_URL + p.pathname + p.search;
+    }
+  } catch { /* keep raw */ }
+  return u;
 }
 function mapUri(text) {
   const line = text.split(/\r?\n/).find((l) => l.startsWith('#EXT-X-MAP'));
@@ -154,11 +184,7 @@ async function probeStream(s, idx) {
   if (raw.startsWith('magnet:')) return { ...rec, cls: 'torrent', host: null };
   const url = raw.startsWith('/') ? BASE_URL + raw : raw;
   // Gateway proxy URLs may carry the public host; rewrite to the base in use.
-  let fetchUrl = url;
-  try {
-    const u = new URL(url);
-    if (u.pathname.startsWith('/proxy/')) fetchUrl = BASE_URL + u.pathname + u.search;
-  } catch { /* keep raw */ }
+  const fetchUrl = rebaseGatewayProxy(url);
   const headers = streamHeaders(s);
   rec.kind = kind;
   rec.host = hostOf(url);
@@ -190,7 +216,7 @@ async function probeStream(s, idx) {
       if (rec.sniff === 'hls') {
         // Extensionless playlist: continue to variant stage below.
         rec.playlistBody = r.body.toString('utf8');
-      } else if (rec.sniff === 'html' || rec.sniff === 'json' || rec.sniff === 'empty') {
+      } else if (rec.sniff === 'html' || rec.sniff === 'json' || rec.sniff === 'empty' || rec.sniff === 'png') {
         rec.cls = `fail_${rec.sniff}`;
         return rec;
       } else {
@@ -224,43 +250,52 @@ async function probeStream(s, idx) {
     }
     playlistText = r.body.toString('utf8');
   }
-  const variantRel = firstUriLine(playlistText);
-  if (!variantRel) {
+  // Walk master playlists hop by hop (usually one variant hop); a media
+  // playlist has no variant stage — its first URI is a segment. Treating a
+  // media playlist's first segment as a variant mislabels playable streams
+  // as fail_variant_bad.
+  rec.playlistKind = playlistKind(playlistText);
+  let mediaText = playlistText;
+  let mediaBase = fetchUrl;
+  for (let hop = 0; hop < 3 && playlistKind(mediaText) === 'master'; hop += 1) {
+    const variantRel = firstUriLine(mediaText);
+    if (!variantRel) {
+      rec.cls = 'fail_no_variant';
+      return rec;
+    }
+    const variantFetch = rebaseGatewayProxy(resolve(mediaBase, variantRel));
+    const vr = await fetchCap(variantFetch, { ...headers, Accept: 'application/vnd.apple.mpegurl,*/*' }, CAP_PLAYLIST);
+    rec.variantStatus = vr.status;
+    if (vr.error) {
+      rec.cls = 'fail_variant_network';
+      rec.error = vr.error;
+      return rec;
+    }
+    if (!(vr.status >= 200 && vr.status < 300) || sniff(vr.body) !== 'hls') {
+      rec.cls = vr.status >= 400 ? `fail_variant_http_${vr.status}` : 'fail_variant_bad';
+      rec.bodyHead = vr.body.subarray(0, 120).toString('utf8').replace(/\s+/g, ' ');
+      return rec;
+    }
+    mediaText = vr.body.toString('utf8');
+    mediaBase = variantFetch;
+  }
+  if (playlistKind(mediaText) === 'master') {
     rec.cls = 'fail_no_variant';
     return rec;
   }
-  const variantUrl = resolve(fetchUrl, variantRel);
-  let variantFetch = variantUrl;
-  try {
-    const vu = new URL(variantUrl);
-    if (vu.pathname.startsWith('/proxy/')) variantFetch = BASE_URL + vu.pathname + vu.search;
-  } catch { /* keep */ }
-  const vr = await fetchCap(variantFetch, { ...headers, Accept: 'application/vnd.apple.mpegurl,*/*' }, CAP_PLAYLIST);
-  rec.variantStatus = vr.status;
-  if (vr.error) {
-    rec.cls = 'fail_variant_network';
-    rec.error = vr.error;
-    return rec;
-  }
-  const vText = vr.body.toString('utf8');
-  if (!(vr.status >= 200 && vr.status < 300) || sniff(vr.body) !== 'hls') {
-    rec.cls = vr.status >= 400 ? `fail_variant_http_${vr.status}` : 'fail_variant_bad';
-    rec.bodyHead = vr.body.subarray(0, 120).toString('utf8').replace(/\s+/g, ' ');
-    return rec;
-  }
-  const segRel = firstUriLine(vText);
-  const mapRel = mapUri(vText);
-  rec.segHost = segRel ? hostOf(resolve(variantFetch, segRel)) : null;
+  const segRel = firstUriLine(mediaText);
+  const mapRel = mapUri(mediaText);
+  rec.segHost = segRel ? hostOf(resolve(mediaBase, segRel)) : null;
   let segOk = false;
   let initOk = null;
   if (mapRel) {
-    const initUrl = resolve(variantFetch, mapRel);
+    const initUrl = resolve(mediaBase, mapRel);
     const ir = await fetchCap(initUrl, { ...headers, Range: `bytes=0-${CAP_SEG - 1}` }, CAP_SEG);
     rec.initStatus = ir.status;
     initOk = ir.status === 200 || ir.status === 206;
   }
   if (segRel) {
-    const segUrl = resolve(variantFetch, segRel);
+    const segUrl = resolve(mediaBase, segRel);
     const sr = await fetchCap(segUrl, { ...headers, Range: `bytes=0-${CAP_SEG - 1}` }, CAP_SEG);
     rec.segStatus = sr.status;
     rec.segSniff = sniff(sr.body);
@@ -269,7 +304,8 @@ async function probeStream(s, idx) {
       (sr.status === 200 || sr.status === 206) &&
       rec.segSniff !== 'html' &&
       rec.segSniff !== 'json' &&
-      rec.segSniff !== 'empty';
+      rec.segSniff !== 'empty' &&
+      rec.segSniff !== 'png';
     if (!segOk) rec.segHead = sr.body.subarray(0, 120).toString('utf8').replace(/\s+/g, ' ');
   }
   rec.cls = segOk ? (initOk === false ? 'playable_noinit' : 'playable_fullchain') : 'fail_segment';
@@ -289,11 +325,15 @@ async function main() {
   const data = await res.json();
   const streams = data.streams || [];
   console.log(JSON.stringify({ meta: 'count', n: streams.length }));
+  const selected = TITLE_FILTER
+    ? streams.flatMap((s, i) => (String(s.title || '').toLowerCase().includes(TITLE_FILTER) ? [i] : []))
+    : streams.map((_s, i) => i);
+  if (TITLE_FILTER) console.log(JSON.stringify({ meta: 'title_filter', filter: TITLE_FILTER, n: selected.length }));
   const results = new Array(streams.length);
   let next = 0;
   async function worker() {
-    while (next < streams.length) {
-      const i = next++;
+    while (next < selected.length) {
+      const i = selected[next++];
       try {
         results[i] = await probeStream(streams[i], i);
       } catch (e) {
@@ -302,9 +342,9 @@ async function main() {
     }
   }
   await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-  for (const r of results) console.log(JSON.stringify(r));
+  for (const i of selected) console.log(JSON.stringify(results[i]));
   const counts = {};
-  for (const r of results) counts[r.cls] = (counts[r.cls] || 0) + 1;
+  for (const i of selected) counts[results[i].cls] = (counts[results[i].cls] || 0) + 1;
   console.log(JSON.stringify({ meta: 'summary', counts }));
 }
 
