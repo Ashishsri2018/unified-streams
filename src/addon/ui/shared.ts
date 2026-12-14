@@ -5,7 +5,10 @@ import {
   encodeUserConfig,
   type UserConfig,
 } from '../userConfig.js';
-import { STREAM_SORT_LABELS } from '../filters.js';
+import {
+  SOURCE_QUALITY_LABELS,
+  STREAM_SORT_LABELS,
+} from '../filters.js';
 
 /**
  * Pure helpers shared by the server renderers, the catalog route, and the
@@ -62,6 +65,10 @@ export function validateUiConfig(value: unknown): string[] {
   if (raw.subtitleMode === 'languages' && langs.length === 0) {
     issues.push('Add at least one subtitle language or switch to All tracks.');
   }
+  const qualities = Array.isArray(raw.excludeQualities) ? raw.excludeQualities : [];
+  if (qualities.some((tag) => typeof tag !== 'string' || !(tag in SOURCE_QUALITY_LABELS))) {
+    issues.push('Unknown source quality tag.');
+  }
   return issues;
 }
 
@@ -74,6 +81,7 @@ export function activeFilterCount(value: unknown): number {
   let count = 0;
   if (config.minRes !== null || config.maxRes !== null) count += 1;
   if (config.maxSizeGB !== null) count += 1;
+  if (config.excludeQualities.length > 0) count += 1;
   if (config.subtitleMode !== 'all' || config.subtitleLangs.length > 0) count += 1;
   return count;
 }
@@ -101,6 +109,13 @@ export function configSummary(value: unknown): SummaryItem[] {
   items.push({
     label: 'File size',
     value: config.maxSizeGB === null ? 'No limit' : `Up to ${config.maxSizeGB} GB`,
+  });
+  items.push({
+    label: 'Source quality',
+    value:
+      config.excludeQualities.length === 0
+        ? 'All sources'
+        : `Hide ${config.excludeQualities.map((tag) => SOURCE_QUALITY_LABELS[tag]).join(', ')}`,
   });
   items.push({ label: 'Order', value: STREAM_SORT_LABELS[config.sortBy] });
   items.push({

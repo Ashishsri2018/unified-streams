@@ -47,6 +47,22 @@ describe('filtered-out notices', () => {
     );
   });
 
+  it('labels quality exclusions with the matched tags or configured labels', () => {
+    const withValues = buildFilteredOutStreams(
+      [{ fleet: 'nuvio', count: 1, reasons: [{ code: 'quality-excluded', count: 1, values: ['HDTC'] }] }],
+      { ...config, excludeQualities: ['hdtc'] },
+      'https://streams.example.com/#filters',
+    );
+    expect(withValues[0].title).toContain('source quality excluded (HDTC)');
+
+    const fallback = buildFilteredOutStreams(
+      [{ fleet: 'vega', count: 1, reasons: [{ code: 'quality-excluded', count: 1, values: [] }] }],
+      { ...config, excludeQualities: ['cam', 'ts'] },
+      'https://streams.example.com/#filters',
+    );
+    expect(fallback[0].title).toContain('source quality excluded (CAM, TS / Telesync)');
+  });
+
   it('returns no notice for an empty report', () => {
     expect(buildFilteredOutStreams([], config, 'https://streams.example.com/#filters')).toEqual([]);
   });

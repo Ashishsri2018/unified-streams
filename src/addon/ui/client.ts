@@ -8,9 +8,15 @@ export const UI_CLIENT_JS = `(function () {
 
   var DEFAULTS = {
     v: 2, minRes: null, maxRes: null, includeUnknownRes: true,
-    maxSizeGB: null, includeUnknownSize: true, subtitleMode: 'all',
+    maxSizeGB: null, includeUnknownSize: true, excludeQualities: [],
+    subtitleMode: 'all',
     subtitleLangs: [], includeUnknownSubtitleLang: true, sortBy: 'default',
     backends: ['sa7', 'nuvio', 'vega']
+  };
+  var QUALITY_OPTIONS = ['cam', 'hdtc', 'hdts', 'ts', 'telesync', 'hdcam', 'camrip', 'workprint', 'wp'];
+  var QUALITY_LABELS = {
+    cam: 'CAM', hdtc: 'HDTC', hdts: 'HDTS', ts: 'TS / Telesync', telesync: 'Telesync',
+    hdcam: 'HDCAM', camrip: 'CAMRip', workprint: 'Workprint', wp: 'WP'
   };
   var FLEETS = ['sa7', 'nuvio', 'vega'];
   var SORT_OPTIONS = ['default', 'resolution-desc', 'resolution-asc', 'size-desc', 'size-asc'];
@@ -96,6 +102,14 @@ export const UI_CLIENT_JS = `(function () {
       }
     }
     config.subtitleLangs = langs;
+    var qualities = [];
+    if (Array.isArray(config.excludeQualities)) {
+      for (var q = 0; q < config.excludeQualities.length && qualities.length < 9; q += 1) {
+        var tag = String(config.excludeQualities[q] || '').trim().toLowerCase();
+        if (QUALITY_OPTIONS.indexOf(tag) !== -1 && qualities.indexOf(tag) === -1) qualities.push(tag);
+      }
+    }
+    config.excludeQualities = qualities;
     var backends = [];
     if (Array.isArray(config.backends)) {
       for (var k = 0; k < FLEETS.length; k += 1) {
@@ -125,6 +139,7 @@ export const UI_CLIENT_JS = `(function () {
     var count = 0;
     if (config.minRes !== null || config.maxRes !== null) count += 1;
     if (config.maxSizeGB !== null) count += 1;
+    if (config.excludeQualities && config.excludeQualities.length > 0) count += 1;
     if (config.subtitleMode !== 'all' || config.subtitleLangs.length > 0) count += 1;
     return count;
   }
@@ -149,10 +164,14 @@ export const UI_CLIENT_JS = `(function () {
       : config.subtitleLangs.length === 0
         ? 'All tracks retained'
         : config.subtitleLangs.join(', ');
+    var qualities = config.excludeQualities && config.excludeQualities.length > 0
+      ? 'Hide ' + config.excludeQualities.map(function (tag) { return QUALITY_LABELS[tag] || tag; }).join(', ')
+      : 'All sources';
     return [
       { label: 'Fleets', value: config.backends.join(', ') },
       { label: 'Resolution', value: resolution },
       { label: 'File size', value: config.maxSizeGB === null ? 'No limit' : 'Up to ' + config.maxSizeGB + ' GB' },
+      { label: 'Source quality', value: qualities },
       { label: 'Order', value: SORT_LABELS[config.sortBy] || SORT_LABELS['default'] },
       { label: 'Subtitles', value: subtitles }
     ];
@@ -311,6 +330,10 @@ export const UI_CLIENT_JS = `(function () {
           : config.minRes === 2160 && config.maxRes === 2160 ? '2160' : 'custom';
     all('[data-preset]').forEach(function (button) {
       var active = button.getAttribute('data-preset') === activePreset;
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    all('[data-quality]').forEach(function (button) {
+      var active = config.excludeQualities.indexOf(button.getAttribute('data-quality')) !== -1;
       button.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
   }
@@ -844,6 +867,7 @@ export const UI_CLIENT_JS = `(function () {
     state.config.minRes = null;
     state.config.maxRes = null;
     state.config.maxSizeGB = null;
+    state.config.excludeQualities = [];
     state.config.includeUnknownRes = true;
     state.config.includeUnknownSize = true;
     state.config.subtitleMode = 'all';
@@ -916,6 +940,14 @@ export const UI_CLIENT_JS = `(function () {
           }
           state.config.backends.sort(function (a, b) { return FLEETS.indexOf(a) - FLEETS.indexOf(b); });
         }
+        updateDerivedOnly();
+      } else if (action === 'quality-toggle') {
+        var tag = trigger.getAttribute('data-quality');
+        var index = state.config.excludeQualities.indexOf(tag);
+        if (index === -1) state.config.excludeQualities.push(tag);
+        else state.config.excludeQualities.splice(index, 1);
+        state.config.excludeQualities.sort(function (a, b) { return QUALITY_OPTIONS.indexOf(a) - QUALITY_OPTIONS.indexOf(b); });
+        syncControls();
         updateDerivedOnly();
       } else if (action === 'preset') {
         applyPreset(trigger.getAttribute('data-preset'));

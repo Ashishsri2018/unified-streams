@@ -104,6 +104,16 @@ describe('userConfig encoding and decoding', () => {
     expect(decoded.maxRes).toBeNull();
   });
 
+  it('round-trips excludeQualities and filters unknown tags', () => {
+    const encoded = encodeUserConfig({ excludeQualities: ['cam', 'hdtc', 'bogus' as never] });
+    const decoded = decodeUserConfig(encoded);
+    expect(decoded.excludeQualities).toEqual(['cam', 'hdtc']);
+    expect(toFilterConfig(decoded).excludeQualities).toEqual(['cam', 'hdtc']);
+
+    const legacy = decodeUserConfig(encodeUserConfig({}));
+    expect(legacy.excludeQualities).toEqual([]);
+  });
+
   it('keeps subtitle fields only for backwards-compatible decoding', () => {
     const encoded = encodeUserConfig({ subtitleMode: 'none', subtitleLangs: ['en'] });
     const decoded = decodeUserConfig(encoded);

@@ -1,4 +1,5 @@
 import type { StremioStream, StreamFilterConfig } from './filters.js';
+import { SOURCE_QUALITY_LABELS } from './filters.js';
 import type { FilteredFleetSummary, FilteredReasonSummary } from './merge.js';
 
 const FLEET_LABELS: Record<string, string> = {
@@ -37,6 +38,14 @@ function reasonLabel(reason: FilteredReasonSummary, config: StreamFilterConfig):
       return config.maxSizeGB === null ? 'file size limit' : `max size ${config.maxSizeGB} GB`;
     case 'size-unknown':
       return 'unknown file size excluded';
+    case 'quality-excluded': {
+      // `value` carries the matched labels for this fleet; fall back to the
+      // configured tags when a legacy summary has no values.
+      const labels = reason.values.length > 0
+        ? reason.values
+        : (config.excludeQualities ?? []).map((tag) => SOURCE_QUALITY_LABELS[tag]);
+      return `source quality excluded${formatValues(labels)}`;
+    }
   }
 }
 

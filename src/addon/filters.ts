@@ -1,8 +1,22 @@
 import { SubtitleTrack, filterSubtitleTracks } from './subtitles.js';
 import { DrmInfo } from '../core/drm.js';
-import { inferResolution, inferSizeBytes } from '../core/streamQuality.js';
+import { inferResolution, inferSizeBytes, inferSourceQualityTags, type SourceQualityTag } from '../core/streamQuality.js';
 
-export { inferResolution, inferSizeBytes };
+export { inferResolution, inferSizeBytes, inferSourceQualityTags, type SourceQualityTag };
+
+export const SOURCE_QUALITY_OPTIONS = ['cam', 'hdtc', 'hdts', 'ts', 'telesync', 'hdcam', 'camrip', 'workprint', 'wp'] as const;
+
+export const SOURCE_QUALITY_LABELS: Record<SourceQualityTag, string> = {
+  cam: 'CAM',
+  hdtc: 'HDTC',
+  hdts: 'HDTS',
+  ts: 'TS / Telesync',
+  telesync: 'Telesync',
+  hdcam: 'HDCAM',
+  camrip: 'CAMRip',
+  workprint: 'Workprint',
+  wp: 'WP',
+};
 
 export interface StremioStream {
   url?: string;
@@ -55,6 +69,8 @@ export interface StreamFilterConfig {
   includeUnknownRes: boolean;
   maxSizeGB: number | null;
   includeUnknownSize: boolean;
+  /** Source-quality tags to hide (e.g. CAM/HDTC). Empty keeps everything. */
+  excludeQualities?: SourceQualityTag[];
   subtitleMode: 'all' | 'none' | 'languages';
   subtitleLangs: string[];
   includeUnknownSubtitleLang: boolean;
@@ -67,7 +83,8 @@ export type StreamFilterReasonCode =
   | 'resolution-below-min'
   | 'resolution-above-max'
   | 'size-unknown'
-  | 'size-above-max';
+  | 'size-above-max'
+  | 'quality-excluded';
 
 export interface StreamFilterRejection {
   code: StreamFilterReasonCode;
@@ -127,11 +144,23 @@ export function evaluateStreamFilter(
     }
   }
 
+  // 3. Source-quality filter (CAM/HDTC/TS/... tags in the stream text)
+  if (config.excludeQualities && config.excludeQualities.length > 0) {
+    const tags = inferSourceQualityTags(stream);
+    const matched = tags.filter((tag) => config.excludeQualities!.includes(tag));
+    if (matched.length > 0) {
+      rejections.push({
+        code: 'quality-excluded',
+        value: matched.map((tag) => SOURCE_QUALITY_LABELS[tag]).join(', '),
+      });
+    }
+  }
+
   if (rejections.length > 0) {
     return { stream: null, rejection: rejections[0], rejections };
   }
 
-  // 3. Subtitle Tracks Filter (Streams are NEVER dropped because of subtitles)
+  // 4. Subtitle Tracks Filter (Streams are NEVER dropped because of subtitles)
   if (stream.subtitles && stream.subtitles.length > 0 && config.subtitleMode !== 'all') {
     const filteredTracks = filterSubtitleTracks(
       stream.subtitles,

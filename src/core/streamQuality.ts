@@ -65,6 +65,29 @@ export function inferQuality(input: unknown): number {
 
 const CAM_PATTERN = /(\bcam\b|hdcam|\bcamrip\b|\bts\b|telesync)/i;
 
+/** Source-quality tags (recording origin), matched on the same text corpus as resolution inference. */
+export const SOURCE_QUALITY_TAGS = ['cam', 'hdtc', 'hdts', 'ts', 'telesync', 'hdcam', 'camrip', 'workprint', 'wp'] as const;
+export type SourceQualityTag = (typeof SOURCE_QUALITY_TAGS)[number];
+
+const SOURCE_QUALITY_PATTERNS: Record<SourceQualityTag, RegExp> = {
+  cam: /(\bcam\b|hdcam|camrip)/i,
+  hdtc: /\bhdtc\b/i,
+  hdts: /\bhdts\b/i,
+  ts: /\bts\b/i,
+  telesync: /\btelesync\b/i,
+  hdcam: /\bhdcam\b/i,
+  camrip: /\bcamrip\b/i,
+  workprint: /\bworkprint\b/i,
+  wp: /\bwp\b/i,
+};
+
+/** All source-quality tags present in the stream text (quality/name/title/description). */
+export function inferSourceQualityTags(input: unknown): SourceQualityTag[] {
+  const corpus = extractTextCorpus(input);
+  if (!corpus) return [];
+  return SOURCE_QUALITY_TAGS.filter((tag) => SOURCE_QUALITY_PATTERNS[tag].test(corpus));
+}
+
 /** Returns sort rank 0 (highest) to 5 (cam/telesync). */
 export function inferQualityRank(input: unknown): number {
   const corpus = extractTextCorpus(input);

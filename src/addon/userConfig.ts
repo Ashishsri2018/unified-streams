@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   DEFAULT_STREAM_SORT,
+  SOURCE_QUALITY_OPTIONS,
   STREAM_SORT_OPTIONS,
   type StreamFilterConfig,
 } from './filters.js';
@@ -14,6 +15,16 @@ export const UserConfigSchema = z.object({
   includeUnknownRes: z.boolean().default(true).catch(true),
   maxSizeGB: z.number().min(0.1).max(1024).nullable().default(null).catch(null),
   includeUnknownSize: z.boolean().default(true).catch(true),
+  excludeQualities: z
+    .preprocess(
+      (value) =>
+        Array.isArray(value)
+          ? [...new Set(value.filter((v): v is string => typeof v === 'string' && (SOURCE_QUALITY_OPTIONS as readonly string[]).includes(v)))]
+          : value,
+      z.array(z.enum(SOURCE_QUALITY_OPTIONS)).max(9),
+    )
+    .default([])
+    .catch(() => []),
   subtitleMode: z.enum(['all', 'none', 'languages']).default('all').catch('all'),
   subtitleLangs: z
     .preprocess(
@@ -48,6 +59,7 @@ export const DEFAULT_USER_CONFIG: UserConfig = {
   includeUnknownRes: true,
   maxSizeGB: null,
   includeUnknownSize: true,
+  excludeQualities: [],
   subtitleMode: 'all',
   subtitleLangs: [],
   includeUnknownSubtitleLang: true,
@@ -132,6 +144,7 @@ export function toFilterConfig(config: UserConfig): StreamFilterConfig {
     includeUnknownRes: config.includeUnknownRes,
     maxSizeGB: config.maxSizeGB,
     includeUnknownSize: config.includeUnknownSize,
+    excludeQualities: config.excludeQualities,
     subtitleMode,
     subtitleLangs: config.subtitleLangs,
     includeUnknownSubtitleLang: config.includeUnknownSubtitleLang,

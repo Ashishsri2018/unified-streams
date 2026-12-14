@@ -1,7 +1,7 @@
 import { UI_CRITICAL_CSS, UI_CSS_URL, UI_JS_URL } from './assets.js';
 import { serializeBootstrap, type UiBootstrap, type UiTab } from './bootstrap.js';
 import { DEFAULT_USER_CONFIG, type UserConfig } from '../userConfig.js';
-import { STREAM_SORT_LABELS, STREAM_SORT_OPTIONS } from '../filters.js';
+import { SOURCE_QUALITY_LABELS, SOURCE_QUALITY_OPTIONS, STREAM_SORT_LABELS, STREAM_SORT_OPTIONS } from '../filters.js';
 import { activeFilterCount, configSummary } from './shared.js';
 
 export interface ConfigurePageOptions {
@@ -248,6 +248,15 @@ function filtersPanel(): string {
           <div class="switch-copy"><strong>Include unknown size</strong><span>Available when a size limit is set.</span></div>
           <button type="button" class="switch" id="includeUnknownSize" role="switch" aria-checked="true" aria-label="Include unknown file size" data-action="switch" data-config="includeUnknownSize"></button>
         </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title"><h3>Source quality</h3>${helpTip('quality', 'How source quality filtering works', 'Hides streams whose name or title carries a recording-source tag (CAM, HDTC, TS, ...). Streams without any tag are always kept.')}</div></div>
+        <div class="chip-row filter-chips" role="group" aria-label="Excluded source qualities">
+          ${SOURCE_QUALITY_OPTIONS.map(
+            (tag) => `<button type="button" class="chip chip-button" data-action="quality-toggle" data-quality="${tag}" aria-pressed="false">${SOURCE_QUALITY_LABELS[tag]}</button>`,
+          ).join('')}
+        </div>
+        <p class="field-help">Selected tags are hidden from your results. With nothing selected every source is kept (CAM/TS streams still sort last). Tags are matched in each stream&apos;s quality, name, title and description text.</p>
       </div>
       <div class="card">
         <div class="card-head"><div class="card-title"><h3>Sorting</h3>${helpTip('sort', 'How stream sorting works', 'Chooses the order of the streams that survived filtering. Streams with an unknown resolution or size stay at the end.')}</div></div>

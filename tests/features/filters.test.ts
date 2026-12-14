@@ -4,6 +4,7 @@ import {
   filterStream,
   inferResolution,
   inferSizeBytes,
+  inferSourceQualityTags,
   StreamFilterConfig,
   StremioStream,
 } from '../../src/addon/filters.js';
@@ -67,6 +68,28 @@ describe('stream filters', () => {
     expect(filterStream(small, config)).not.toBeNull();
     expect(filterStream(large, config)).toBeNull();
     expect(filterStream(unknown, config)).toBeNull();
+  });
+
+  it('detects source quality tags from stream text', () => {
+    expect(inferSourceQualityTags({ title: 'Movie 2024 HDTC 1080p' })).toEqual(['hdtc']);
+    expect(inferSourceQualityTags({ name: 'CAM 720p' })).toEqual(['cam']);
+    expect(inferSourceQualityTags({ quality: 'HDCAM' })).toEqual(['cam', 'hdcam']);
+    expect(inferSourceQualityTags({ title: 'Movie TS' })).toEqual(['ts']);
+    expect(inferSourceQualityTags({ title: 'Movie 1080p BluRay' })).toEqual([]);
+    expect(inferSourceQualityTags({ title: 'Camera-ready story 1080p' })).toEqual([]);
+    expect(inferSourceQualityTags({ title: 'WP 2160p WEB-DL' })).toEqual(['wp']);
+  });
+
+  it('excludes streams by source quality tag when configured', () => {
+    const config: StreamFilterConfig = { ...baseConfig, excludeQualities: ['cam', 'hdtc', 'ts'] };
+    expect(filterStream({ title: 'Movie HDTC 1080p', url: 'https://test/1.mp4' }, config)).toBeNull();
+    expect(filterStream({ title: 'Movie CAM 720p', url: 'https://test/2.mp4' }, config)).toBeNull();
+    expect(filterStream({ title: 'Movie TS 720p', url: 'https://test/3.mp4' }, config)).toBeNull();
+    expect(filterStream({ title: 'Movie 1080p WEB-DL', url: 'https://test/4.mp4' }, config)).not.toBeNull();
+    // Default (unset): nothing filtered
+    expect(filterStream({ title: 'Movie HDTC 1080p', url: 'https://test/5.mp4' }, baseConfig)).not.toBeNull();
+    const evaluation = evaluateStreamFilter({ title: 'Movie HDTC', url: 'https://test/6.mp4' }, config);
+    expect(evaluation.rejections[0]).toMatchObject({ code: 'quality-excluded', value: 'HDTC' });
   });
 
   it('filters subtitle tracks while never dropping the stream itself', () => {
