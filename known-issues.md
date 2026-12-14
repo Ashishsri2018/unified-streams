@@ -1,7 +1,5 @@
 # Unified Streams — Known Issues
 
-Current caveats only (open / mitigated / accepted); fixed work is in `memory.md`, behavior in `architecture.md`, vendored provider bugs in `provider-bugs.md`.
-
 ## Playback
 - **Vidlink 428 (mitigated):** `bcdn.hakunaymatata.com` rejects browser UAs; gateway injects `okhttp/4.12.0` + `notWebReady` when no UA set. Only clients honoring `proxyHeaders.request` benefit.
 - **Rynara/Vidy IP-bound playlists (mitigated):** need Vidy Referer + Railway egress IP; `/proxy/manifest` covers playlists only (6h tokens; valid signed tokens fetch without an entry — key access, playlist-only — while entries supply headers/full mode and a disabled entry blocks its host). Expired signatures can't refresh; egress rotation → intermittent 403s; config reloads only at startup; moon segments public, sun2 need headers. Token access trust boundary: gateway minting is the policy for unlisted hosts (forced class only: Origin/worker-gated streams), so a rogue provider-returned URL fetches from Railway egress; per-host containment is the disabled-entry kill switch.
