@@ -10,6 +10,8 @@ import {
   createRuntimeConfigStore,
 } from '../../src/core/runtimeConfig.js';
 import { readDataDirUsage } from '../../src/core/systemDisk.js';
+import { loadConfig as loadNuvioConfig } from '../../src/fleets/nuvio/config.js';
+import { loadConfig as loadVegaConfig } from '../../src/fleets/vega/config.js';
 
 describe('provider policy and concurrency', () => {
   it('enforces shared allow and deny provider selection', () => {
@@ -348,6 +350,35 @@ describe('provider policy and concurrency', () => {
 
     const nuvioCustomEnv = deriveFleetEnv(customAppEnv, 'nuvio', 7002);
     expect(nuvioCustomEnv.SCRAPER_CONCURRENCY).toBe('15');
+
+    // Total stream cap forwards to every fleet (SA7 via MAX_TOTAL_STREAMS).
+    const cappedEnv = loadAppEnv({ MAX_STREAMS: '500' });
+    expect(deriveFleetEnv(cappedEnv, 'nuvio', 7002).MAX_STREAMS).toBe('500');
+    expect(deriveFleetEnv(cappedEnv, 'vega', 7003).MAX_STREAMS).toBe('500');
+    expect(deriveFleetEnv(cappedEnv, 'sa7', 7001).MAX_TOTAL_STREAMS).toBe('500');
+  });
+
+  it('fleet configs accept the full gateway runtime ranges', () => {
+    // Runtime-admin maxima (concurrency/threshold 1000, timeouts 300000)
+    // must not exceed fleet zod caps, or a valid admin save would crash
+    // the Nuvio/Vega workers at startup.
+    const nuvio = loadNuvioConfig({
+      SCRAPER_CONCURRENCY: '1000',
+      SCRAPER_TIMEOUT_MS: '299000',
+      BREAKER_FAILURE_THRESHOLD: '1000',
+    });
+    expect(nuvio.scraperConcurrency).toBe(1000);
+    expect(nuvio.scraperTimeoutMs).toBe(299000);
+    expect(nuvio.breakerFailureThreshold).toBe(1000);
+
+    const vega = loadVegaConfig({
+      SEARCH_CONCURRENCY: '1000',
+      SEARCH_TIMEOUT_MS: '299000',
+      BREAKER_FAILURE_THRESHOLD: '1000',
+    });
+    expect(vega.searchConcurrency).toBe(1000);
+    expect(vega.searchTimeoutMs).toBe(299000);
+    expect(vega.breakerFailureThreshold).toBe(1000);
   });
 
   it('validates the segment proxy origin and token TTL', () => {
