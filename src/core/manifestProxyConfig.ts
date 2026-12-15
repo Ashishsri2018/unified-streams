@@ -45,6 +45,8 @@ const BLOCKED_HEADERS = new Set([
   'transfer-encoding',
   'cookie',
   'set-cookie',
+  'authorization',
+  'proxy-authorization',
   'range',
   'accept-encoding',
   'content-encoding',
@@ -93,12 +95,36 @@ function isPrivateIpv6(hostname: string): boolean {
   return false;
 }
 
+function canonicalHostname(raw: string): string {
+  const value = raw.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  // A trailing DNS root dot names the same host; strip it before matching or
+  // private-target checks so `localhost.` and `moon.example./` cannot bypass them.
+  return value.includes(':') ? value : value.replace(/\.+$/, '');
+}
+
+/** Canonicalize a URL host in place; IPv6 literals are left untouched. */
+export function canonicalizeUrlHostname(url: URL): boolean {
+  const hostname = url.hostname;
+  if (!hostname) return false;
+  if (hostname.includes(':') || hostname.startsWith('[')) return true;
+  const canonical = canonicalHostname(hostname);
+  if (!canonical) return false;
+  if (canonical !== hostname) {
+    try {
+      url.hostname = canonical;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Best-effort literal check. Hostnames are resolved again before every
  * upstream fetch; this only rejects obvious local targets at config time.
  */
 export function isPrivateHostname(hostname: string): boolean {
-  const value = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const value = canonicalHostname(hostname);
   if (!value) return true;
   if (value === 'localhost' || value.endsWith('.localhost')) return true;
   if (value.endsWith('.local')) return true;
@@ -121,6 +147,7 @@ export function normalizeManifestProxyMatch(raw: string): string {
   if (url.username || url.password) throw new Error('URL must not contain credentials');
   if (url.port && url.port !== '443') throw new Error('URL must use the standard https port');
   if (url.search || url.hash) throw new Error('URL must not contain a query or fragment');
+  if (!canonicalizeUrlHostname(url)) throw new Error('URL host is invalid');
   if (isPrivateHostname(url.hostname)) {
     throw new Error('URL host must be public');
   }
@@ -187,7 +214,7 @@ function isIpLiteralHost(hostname: string): boolean {
  * last three under a known two-level public suffix).
  */
 export function deriveManifestProxySuffixDomain(rawHostname: string): string {
-  const hostname = rawHostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = canonicalHostname(rawHostname);
   if (!hostname) throw new Error('URL host is invalid');
   if (isIpLiteralHost(hostname)) return hostname;
   if (!/^[a-z0-9.-]+$/.test(hostname) || hostname.includes('..')) {
@@ -232,6 +259,7 @@ export function normalizeManifestProxySuffixMatch(raw: string): string {
   if (url.protocol !== 'https:') throw new Error('URL must use https');
   if (url.username || url.password) throw new Error('URL must not contain credentials');
   if (url.port && url.port !== '443') throw new Error('URL must use the standard https port');
+  if (!canonicalizeUrlHostname(url)) throw new Error('URL host is invalid');
   if (isPrivateHostname(url.hostname)) throw new Error('URL host must be public');
   const domain = deriveManifestProxySuffixDomain(url.hostname);
   if (isPrivateHostname(domain)) throw new Error('URL host must be public');
@@ -405,7 +433,7 @@ export interface FindManifestProxyEntryOptions {
 
 function suffixEntryDomain(entry: ManifestProxyEntry): string | null {
   try {
-    return new URL(entry.match).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return canonicalHostname(new URL(entry.match).hostname) || null;
   } catch {
     return null;
   }
@@ -440,11 +468,12 @@ export function findManifestProxyEntry(
   if (rawUrl.length > (options.maxUrlLength ?? MAX_MANIFEST_PROXY_URL_LENGTH)) return null;
   if (url.username || url.password) return null;
   if (url.port && url.port !== '443') return null;
+  if (!canonicalizeUrlHostname(url)) return null;
   if (isPrivateHostname(url.hostname)) return null;
 
   let best: ManifestProxyEntry | null = null;
   const normalizedUrl = url.href;
-  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = canonicalHostname(url.hostname);
   for (const entry of entries) {
     if (!entry.enabled && !options.includeDisabled) continue;
     if (options.mode && entry.mode !== options.mode) continue;

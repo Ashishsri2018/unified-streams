@@ -127,6 +127,8 @@ describe('manifest proxy tokens and rewrite', () => {
       'X-Provider-Token': 'abc',
       Host: 'evil.example',
       Cookie: 'session=secret',
+      Authorization: 'Bearer secret',
+      'Proxy-Authorization': 'Basic c2VjcmV0',
       'X-Injected': 'ok\r\nX-Bad: yes',
       'X-Too-Long': 'x'.repeat(1025),
     };
@@ -145,6 +147,36 @@ describe('manifest proxy tokens and rewrite', () => {
         'X-Provider-Token': 'abc',
       },
     });
+  });
+
+  it('canonicalizes trailing-dot hosts when signing tokens', () => {
+    const now = 1_700_000_000_000;
+    const manifestToken = signManifestProxyToken(
+      'https://moon.goldenkite.top./a.m3u8',
+      SECRET,
+      TTL,
+      now,
+    );
+    expect(verifyManifestProxyToken(manifestToken, SECRET, now)?.url).toBe(
+      'https://moon.goldenkite.top/a.m3u8',
+    );
+
+    const { store, cleanup } = tempStore();
+    try {
+      const segmentUrl = signSegmentProxyToken(
+        'https://sun2.warmsquare.top./seg/1.ts',
+        sun2Entry(store),
+        BASE,
+        SECRET,
+        TTL,
+        now,
+      );
+      expect(decodeToken(segmentUrl)).toMatchObject({
+        u: 'https://sun2.warmsquare.top/seg/1.ts',
+      });
+    } finally {
+      cleanup();
+    }
   });
 
   it('rewrites master and media playlists, keeping segments direct', () => {
@@ -880,8 +912,13 @@ describe('manifest proxy route', () => {
     const { store, cleanup } = tempStore();
     try {
       const app = makeApp(store, runtime(store, { fetchImpl: vi.fn() as unknown as typeof fetch }));
-      expect((await request(app).get('/proxy/manifest')).status).toBe(400);
-      expect((await request(app).get('/proxy/manifest?t=garbage')).status).toBe(403);
+      const missing = await request(app).get('/proxy/manifest');
+      expect(missing.status).toBe(400);
+      expect(missing.headers['cache-control']).toBe('no-store');
+      expect(missing.headers['access-control-allow-origin']).toBe('*');
+      const invalid = await request(app).get('/proxy/manifest?t=garbage');
+      expect(invalid.status).toBe(403);
+      expect(invalid.headers['access-control-allow-origin']).toBe('*');
 
       const expired = signManifestProxyToken(
         'https://moon.goldenkite.top/master.m3u8',
@@ -1062,6 +1099,38 @@ describe('manifest proxy route', () => {
     }
   });
 
+  it('blocks key-access redirects into disabled manifest entries', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      store.toggle('vidy-moon', false);
+      const cancel = vi.fn();
+      const fetchImpl = vi.fn(async (rawUrl: string) => {
+        if (rawUrl.includes('first.example')) {
+          const body = new ReadableStream<Uint8Array>({
+            cancel,
+          });
+          return new Response(body, {
+            status: 302,
+            headers: { location: 'https://moon.goldenkite.top/master.m3u8' },
+          });
+        }
+        return new Response('#EXTM3U\n#EXT-X-ENDLIST\n', {
+          status: 200,
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        });
+      });
+      const app = makeApp(store, runtime(store, { fetchImpl: fetchImpl as unknown as typeof fetch }));
+      const token = signManifestProxyToken('https://first.example/master.m3u8', SECRET, TTL);
+      const response = await request(app).get(`/proxy/manifest?t=${encodeURIComponent(token)}`);
+      expect(response.status).toBe(502);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      expect(cancel).toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
   it('rejects disabled entries immediately', async () => {
     const { store, cleanup } = tempStore();
     try {
@@ -1086,7 +1155,10 @@ describe('manifest proxy route', () => {
           fetchImpl: (async () => new Response('no', { status: 500 })) as typeof fetch,
         }),
       );
-      expect((await request(upstream).get(path)).status).toBe(502);
+      const upstreamResponse = await request(upstream).get(path);
+      expect(upstreamResponse.status).toBe(502);
+      expect(upstreamResponse.headers['cache-control']).toBe('no-store');
+      expect(upstreamResponse.headers['access-control-allow-origin']).toBe('*');
 
       const nonHls = makeApp(
         store,

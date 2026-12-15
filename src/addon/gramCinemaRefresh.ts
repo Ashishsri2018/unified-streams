@@ -256,7 +256,10 @@ async function fetchFreshLinkUncached(
         signal: controller.signal,
       },
     );
-    if (!response.ok) return { ok: false, reason: 'upstream' };
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { ok: false, reason: 'upstream' };
+    }
     const data: unknown = await response.json();
     const freshUrl = parseGenLinkResponse(data);
     if (!freshUrl) return { ok: false, reason: 'upstream' };
@@ -296,6 +299,12 @@ function fileIdHash(fileId: string): string {
   return crypto.createHash('sha256').update(fileId).digest('hex').slice(0, 12);
 }
 
+function setGramCinemaResponseHeaders(res: Response, exposeLocation = false): void {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  if (exposeLocation) res.setHeader('Access-Control-Expose-Headers', 'Location');
+}
+
 export async function handleGramCinemaRefreshRoute(
   req: Request,
   res: Response,
@@ -304,6 +313,7 @@ export async function handleGramCinemaRefreshRoute(
   const startedAt = Date.now();
   const token = typeof req.query.t === 'string' ? req.query.t : '';
   if (!token) {
+    setGramCinemaResponseHeaders(res);
     res.status(400).json({ error: 'missing token' });
     return;
   }
@@ -311,15 +321,14 @@ export async function handleGramCinemaRefreshRoute(
   const now = runtime.now?.() ?? Date.now();
   const verified = verifyGramCinemaRefreshToken(token, runtime.secret, now);
   if (!verified) {
+    setGramCinemaResponseHeaders(res);
     res.status(403).json({ error: 'invalid or expired token' });
     return;
   }
 
   // HEAD probes must not burn genLink quota: validate the token only.
   if (req.method === 'HEAD') {
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Expose-Headers', 'Location');
+    setGramCinemaResponseHeaders(res, true);
     logger.info('gramcinema_refresh_served', {
       status: 200,
       durationMs: Date.now() - startedAt,
@@ -342,6 +351,7 @@ export async function handleGramCinemaRefreshRoute(
       fileIdHash: idHash,
       reason: result.reason,
     });
+    setGramCinemaResponseHeaders(res);
     res
       .status(status)
       .json({ error: result.reason === 'timeout' ? 'upstream timeout' : 'upstream failed' });
@@ -354,9 +364,7 @@ export async function handleGramCinemaRefreshRoute(
   } catch {
     // parseGenLinkResponse already validated the URL; keep the log safe.
   }
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Expose-Headers', 'Location');
+  setGramCinemaResponseHeaders(res, true);
   res.setHeader('Location', result.url);
   logger.info('gramcinema_refresh_served', { status: 302, durationMs, fileIdHash: idHash, host });
   res.status(302).end();

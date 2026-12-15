@@ -52,6 +52,9 @@ describe('SA7 residential proxy matching', () => {
     expect(hostMatchesSuffix('www.hubcloud.cx', 'hubcloud.')).toBe(true);
     expect(hostMatchesSuffix('evilhubcloud.cx', 'hubcloud.')).toBe(false);
     expect(hostMatchesSuffix('anything.example', '*')).toBe(true);
+    expect(hostMatchesSuffix('hubcloud.cx.', 'hubcloud.')).toBe(true);
+    expect(hostMatchesSuffix('evilhubcloud.cx.', 'hubcloud.')).toBe(false);
+    expect(resolveProxyUrl(baseConfig, 'https://hubcloud.cx./file')).toBe(baseConfig.residentialProxyUrl);
   });
 
   it('resolves matching URLs and leaves unrelated hosts alone', () => {
@@ -96,6 +99,13 @@ describe('SA7 residential proxy transports', () => {
     expect(
       proxyUrlWithCredentials(
         baseConfig.residentialProxyUrl,
+        baseConfig.residentialProxyUsername,
+        baseConfig.residentialProxyPassword,
+      ),
+    ).toBe('http://user:p%40ss%20word@proxy.example:3128');
+    expect(
+      proxyUrlWithCredentials(
+        'http://old:secret@proxy.example:3128',
         baseConfig.residentialProxyUsername,
         baseConfig.residentialProxyPassword,
       ),

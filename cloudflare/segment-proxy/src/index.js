@@ -173,20 +173,11 @@ async function verifySegmentToken(token, secret, now) {
   return { url: payload.u, prefix: payload.m, headers, exp: payload.e };
 }
 
-function streamedResponse(upstream, method, deadlineMs) {
-  // Enforce the deadline during body streaming too: a slow-drip upstream
-  // must not hold the invocation past the header-phase timeout.
-  const body = upstream.body && deadlineMs
-    ? upstream.body.pipeThrough(new TransformStream({
-        transform(chunk, controller) {
-          if (Date.now() > deadlineMs) {
-            controller.error(new Error('segment stream deadline exceeded'));
-            return;
-          }
-          controller.enqueue(chunk);
-        },
-      }))
-    : upstream.body;
+function cancelBody(response) {
+  return response.body?.cancel().catch(() => undefined);
+}
+
+function streamedResponse(upstream, method, deadlineAt, hooks) {
   const headers = new Headers({
     'Cache-Control': 'no-store',
     'Access-Control-Allow-Origin': '*',
@@ -197,10 +188,65 @@ function streamedResponse(upstream, method, deadlineMs) {
   if (contentRange) headers.set('Content-Range', contentRange);
   const acceptRanges = upstream.headers.get('accept-ranges');
   if (acceptRanges) headers.set('Accept-Ranges', acceptRanges);
-  return new Response(method === 'HEAD' ? null : body, {
-    status: upstream.status,
-    headers,
+
+  if (method === 'HEAD' || !upstream.body) {
+    hooks.clear();
+    void cancelBody(upstream);
+    return new Response(null, { status: upstream.status, headers });
+  }
+
+  const reader = upstream.body.getReader();
+  let finished = false;
+  let streamController;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    hooks.clear();
+  };
+  const fail = (error) => {
+    if (finished) return;
+    finish();
+    try {
+      streamController?.error(error);
+    } catch {
+      // The stream may already be closed or canceled.
+    }
+    void reader.cancel(error).catch(() => undefined);
+  };
+  hooks.setOnTimeout(() => fail(new Error('segment stream deadline exceeded')));
+
+  const body = new ReadableStream({
+    start(controller) {
+      streamController = controller;
+    },
+    async pull(controller) {
+      if (finished) return;
+      if (Date.now() > deadlineAt) {
+        fail(new Error('segment stream deadline exceeded'));
+        return;
+      }
+      try {
+        const { done, value } = await reader.read();
+        if (finished) return;
+        if (done) {
+          finish();
+          controller.close();
+          return;
+        }
+        if (value) controller.enqueue(value);
+      } catch (error) {
+        if (finished) return;
+        finish();
+        controller.error(error instanceof Error ? error : new Error('segment stream failed'));
+      }
+    },
+    cancel(reason) {
+      finish();
+      hooks.abort();
+      return reader.cancel(reason).catch(() => undefined);
+    },
   });
+  return new Response(body, { status: upstream.status, headers });
 }
 
 async function proxySegment(req, verified) {
@@ -209,7 +255,26 @@ async function proxySegment(req, verified) {
   const headers = { ...verified.headers, ...(range ? { Range: range } : {}) };
   const controller = new AbortController();
   const deadlineAt = Date.now() + UPSTREAM_TIMEOUT_MS;
-  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  let onStreamTimeout = null;
+  let timer;
+  let handedOff = false;
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  timer = setTimeout(() => {
+    controller.abort();
+    onStreamTimeout?.();
+  }, UPSTREAM_TIMEOUT_MS);
+  const hooks = {
+    clear: clearTimer,
+    setOnTimeout: (callback) => {
+      onStreamTimeout = callback;
+    },
+    abort: () => controller.abort(),
+  };
 
   try {
     let currentUrl = verified.url;
@@ -222,41 +287,44 @@ async function proxySegment(req, verified) {
       });
       if (REDIRECT_STATUSES.has(upstream.status)) {
         if (hop === MAX_REDIRECTS) {
-          clearTimeout(timer);
+          await cancelBody(upstream);
           return errorResponse(502, 'too many upstream redirects');
         }
         const location = upstream.headers.get('location');
         if (!location) {
-          clearTimeout(timer);
+          await cancelBody(upstream);
           return errorResponse(502, 'invalid upstream redirect');
         }
         let nextUrl;
         try {
           nextUrl = new URL(location, currentUrl).href;
         } catch {
-          clearTimeout(timer);
+          await cancelBody(upstream);
           return errorResponse(502, 'invalid upstream redirect');
         }
         if (!isSafeUpstreamUrl(nextUrl) || !nextUrl.startsWith(verified.prefix)) {
-          clearTimeout(timer);
+          await cancelBody(upstream);
           return errorResponse(502, 'upstream redirect outside allowed prefix');
         }
+        await cancelBody(upstream);
         currentUrl = nextUrl;
         continue;
       }
 
-      clearTimeout(timer);
       if (upstream.status !== 200 && upstream.status !== 206) {
+        await cancelBody(upstream);
         return errorResponse(502, 'upstream failed');
       }
-      return streamedResponse(upstream, req.method, deadlineAt);
+      const response = streamedResponse(upstream, req.method, deadlineAt, hooks);
+      handedOff = true;
+      return response;
     }
     return errorResponse(502, 'too many upstream redirects');
   } catch {
     if (controller.signal.aborted) return errorResponse(504, 'upstream timeout');
     return errorResponse(502, 'upstream failed');
   } finally {
-    clearTimeout(timer);
+    if (!handedOff) clearTimer();
   }
 }
 

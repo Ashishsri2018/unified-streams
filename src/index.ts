@@ -239,39 +239,6 @@ async function main(): Promise<void> {
   manifestProxyStore.load();
   const manifestProxyFileExistedAtLoad = fs.existsSync(manifestProxyStore.getFilePath());
 
-  const manifestProxySecret = env.MANIFEST_PROXY_SECRET;
-  if (!manifestProxySecret) {
-    logger.warn('manifest_proxy.disabled_missing_secret', {
-      message: 'MANIFEST_PROXY_SECRET is unset; manifest proxying is disabled',
-    });
-  }
-
-  // Segment tokens travel to a public Cloudflare Worker, so only use an
-  // explicit manifest proxy secret.
-  let segmentProxy: SegmentProxyRuntime | undefined;
-  if (env.SEGMENT_PROXY_BASE_URL) {
-    if (env.MANIFEST_PROXY_SECRET) {
-      segmentProxy = {
-        baseUrl: env.SEGMENT_PROXY_BASE_URL,
-        ttlMs: env.SEGMENT_PROXY_TOKEN_TTL_MS,
-      };
-    } else {
-      logger.warn('segment_proxy.disabled_missing_secret', {
-        message:
-          'SEGMENT_PROXY_BASE_URL is set but MANIFEST_PROXY_SECRET is not; segment rewriting is disabled',
-      });
-    }
-  }
-
-  const gramCinemaToken = resolveGramCinemaToken(env);
-  const gramCinemaRefresh = gramCinemaToken && manifestProxySecret
-    ? {
-        token: gramCinemaToken,
-        secret: manifestProxySecret,
-        cache: new Map<string, { url: string; expiresAt: number }>(),
-      }
-    : undefined;
-
   // Each deploy profile keeps its own D1 row. The sharing of one row made
   // Beamup and Railway overwrite each other's provider/proxy settings.
   const settingsKey = `provider_overrides:${env.INSTANCE_PROFILE}`;
@@ -381,6 +348,41 @@ async function main(): Promise<void> {
       });
     }
   }
+
+  // Capture proxy/GramCinema runtime after D1 restore has re-applied runtime
+  // config and provider credentials to env.
+  const manifestProxySecret = env.MANIFEST_PROXY_SECRET;
+  if (!manifestProxySecret) {
+    logger.warn('manifest_proxy.disabled_missing_secret', {
+      message: 'MANIFEST_PROXY_SECRET is unset; manifest proxying is disabled',
+    });
+  }
+
+  // Segment tokens travel to a public Cloudflare Worker, so only use an
+  // explicit manifest proxy secret.
+  let segmentProxy: SegmentProxyRuntime | undefined;
+  if (env.SEGMENT_PROXY_BASE_URL) {
+    if (env.MANIFEST_PROXY_SECRET) {
+      segmentProxy = {
+        baseUrl: env.SEGMENT_PROXY_BASE_URL,
+        ttlMs: env.SEGMENT_PROXY_TOKEN_TTL_MS,
+      };
+    } else {
+      logger.warn('segment_proxy.disabled_missing_secret', {
+        message:
+          'SEGMENT_PROXY_BASE_URL is set but MANIFEST_PROXY_SECRET is not; segment rewriting is disabled',
+      });
+    }
+  }
+
+  const gramCinemaToken = resolveGramCinemaToken(env);
+  const gramCinemaRefresh = gramCinemaToken && manifestProxySecret
+    ? {
+        token: gramCinemaToken,
+        secret: manifestProxySecret,
+        cache: new Map<string, { url: string; expiresAt: number }>(),
+      }
+    : undefined;
 
   const { stop: stopFleets, instances: fleetInstances } = await startFleets(env, overridesStore);
   scheduler.start();

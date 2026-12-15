@@ -40,6 +40,9 @@ describe('manifest proxy config', () => {
       expect(
         findManifestProxyEntry('https://MOON.goldenkite.top/master.m3u8', entries),
       ).toMatchObject({ id: 'vidy-moon' });
+      expect(
+        findManifestProxyEntry('https://moon.goldenkite.top./master.m3u8', entries),
+      ).toMatchObject({ id: 'vidy-moon' });
     } finally {
       cleanup();
     }
@@ -47,6 +50,7 @@ describe('manifest proxy config', () => {
 
   it('normalizes matches and rejects unsafe URLs', () => {
     expect(normalizeManifestProxyMatch('https://Example.com')).toBe('https://example.com/');
+    expect(normalizeManifestProxyMatch('https://Example.com./')).toBe('https://example.com/');
     expect(normalizeManifestProxyMatch('https://example.com/path')).toBe(
       'https://example.com/path/',
     );
@@ -74,6 +78,9 @@ describe('manifest proxy config', () => {
     expect(normalizeManifestProxySuffixMatch('cdn.example.co.uk/a/master.m3u8')).toBe(
       'https://example.co.uk/',
     );
+    expect(
+      normalizeManifestProxySuffixMatch('https://source.example.com./playlist/xyz/video.m3u8'),
+    ).toBe('https://example.com/');
     // Shared platforms keep the full worker host, never the platform itself.
     expect(
       normalizeManifestProxySuffixMatch('https://web-utils.abc123.workers.dev/hls/token/master.m3u8'),
@@ -101,6 +108,7 @@ describe('manifest proxy config', () => {
       const entries = store.getEntries();
       expect(findManifestProxyEntry('https://cdn.example.com/hls/a.m3u8', entries)?.id).toBe(prefix.id);
       expect(findManifestProxyEntry('https://other.example.com/a.m3u8', entries)?.id).toBe(suffix.id);
+      expect(findManifestProxyEntry('https://other.example.com./a.m3u8', entries)?.id).toBe(suffix.id);
       expect(findManifestProxyEntry('https://example.com/a.m3u8', entries)?.id).toBe(suffix.id);
       expect(findManifestProxyEntry('https://evilexample.com/a.m3u8', entries)).toBeNull();
       expect(findManifestProxyEntry('https://example.com.evil.com/a.m3u8', entries)).toBeNull();
@@ -150,7 +158,11 @@ describe('manifest proxy config', () => {
     expect(isPrivateHostname('ff02::1')).toBe(true);
     expect(isPrivateHostname('::ffff:808:808')).toBe(false);
     expect(isPrivateHostname('printer.local')).toBe(true);
+    expect(isPrivateHostname('printer.local.')).toBe(true);
+    expect(isPrivateHostname('localhost.')).toBe(true);
+    expect(isPrivateHostname('127.0.0.1.')).toBe(true);
     expect(isPrivateHostname('example.com')).toBe(false);
+    expect(isPrivateHostname('example.com.')).toBe(false);
   });
 
   it('adds, persists, toggles, and removes custom entries', () => {
@@ -270,7 +282,13 @@ describe('manifest proxy config', () => {
   it('blocks headers that would override the segment Worker request', () => {
     const { store, cleanup } = tempStore();
     try {
-      for (const name of ['Range', 'Accept-Encoding', 'Content-Encoding']) {
+      for (const name of [
+        'Range',
+        'Accept-Encoding',
+        'Content-Encoding',
+        'Authorization',
+        'Proxy-Authorization',
+      ]) {
         expect(() =>
           store.add({ match: 'https://cdn.example.com/', headers: { [name]: 'identity' } }),
         ).toThrow(/not allowed/);

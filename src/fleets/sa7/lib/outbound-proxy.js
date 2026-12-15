@@ -11,7 +11,7 @@ function hostnameOf(target) {
 }
 
 function hostMatchesSuffix(host, suffix) {
-  const normalizedHost = String(host || '').trim().toLowerCase();
+  const normalizedHost = String(host || '').trim().toLowerCase().replace(/\.+$/, '');
   const trimmedSuffix = String(suffix || '').trim().toLowerCase();
   if (!normalizedHost) return false;
   if (trimmedSuffix === '*') return true;
@@ -42,8 +42,26 @@ function resolveProxyUrl(config, target) {
 
 function proxyUrlWithCredentials(url, username, password) {
   if (!username) return url;
+  const schemeEnd = String(url).indexOf('://');
+  if (schemeEnd <= 0) return url;
+  try {
+    new URL(url);
+  } catch {
+    return url;
+  }
   const credentials = `${encodeURIComponent(username)}:${encodeURIComponent(password || '')}`;
-  return url.replace('://', `://${credentials}@`);
+  const authorityStart = schemeEnd + 3;
+  const candidates = [
+    url.indexOf('/', authorityStart),
+    url.indexOf('?', authorityStart),
+    url.indexOf('#', authorityStart),
+  ].filter((index) => index >= 0);
+  const authorityEnd = candidates.length > 0 ? Math.min(...candidates) : url.length;
+  const authority = url.slice(authorityStart, authorityEnd);
+  const at = authority.lastIndexOf('@');
+  const hostPort = at >= 0 ? authority.slice(at + 1) : authority;
+  if (!hostPort) return url;
+  return `${url.slice(0, authorityStart)}${credentials}@${hostPort}${url.slice(authorityEnd)}`;
 }
 
 function createDispatcherResolver(config) {

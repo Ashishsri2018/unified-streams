@@ -17,7 +17,7 @@ export interface ProxyHealthResult {
 }
 
 export function hostMatchesSuffix(host: string, suffix: string): boolean {
-  const normalizedHost = host.trim().toLowerCase();
+  const normalizedHost = host.trim().toLowerCase().replace(/\.+$/, '');
   const trimmedSuffix = suffix.trim().toLowerCase();
   if (!normalizedHost) return false;
   if (trimmedSuffix === '*') return true;
@@ -65,8 +65,26 @@ export function proxyUrlWithCredentials(
   password: string | undefined,
 ): string {
   if (!username) return url;
+  const schemeEnd = url.indexOf('://');
+  if (schemeEnd <= 0) return url;
+  try {
+    new URL(url);
+  } catch {
+    return url;
+  }
   const credentials = `${encodeURIComponent(username)}:${encodeURIComponent(password || '')}`;
-  return url.replace('://', `://${credentials}@`);
+  const authorityStart = schemeEnd + 3;
+  const candidates = [
+    url.indexOf('/', authorityStart),
+    url.indexOf('?', authorityStart),
+    url.indexOf('#', authorityStart),
+  ].filter((index) => index >= 0);
+  const authorityEnd = candidates.length > 0 ? Math.min(...candidates) : url.length;
+  const authority = url.slice(authorityStart, authorityEnd);
+  const at = authority.lastIndexOf('@');
+  const hostPort = at >= 0 ? authority.slice(at + 1) : authority;
+  if (!hostPort) return url;
+  return `${url.slice(0, authorityStart)}${credentials}@${hostPort}${url.slice(authorityEnd)}`;
 }
 
 export function buildProxyAgent(config: ResidentialProxyConfig): ProxyAgent | undefined {
@@ -128,9 +146,18 @@ export async function checkProxyHealth(
       dispatcher: agent as never,
       signal: controller.signal,
     });
-    const data = await response.json() as { ip?: string };
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { ok: false, latencyMs: Date.now() - startedAt };
+    }
+    const data: unknown = await response.json();
+    const rawIp =
+      data && typeof data === 'object' && !Array.isArray(data)
+        ? (data as { ip?: unknown }).ip
+        : undefined;
+    const egressIp = typeof rawIp === 'string' ? rawIp.trim() : '';
     const latencyMs = Date.now() - startedAt;
-    return { ok: true, egressIp: data.ip, latencyMs };
+    return egressIp ? { ok: true, egressIp, latencyMs } : { ok: true, latencyMs };
   } catch {
     return { ok: false, latencyMs: Date.now() - startedAt };
   } finally {

@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  checkProxyHealth,
   hostMatchesSuffix,
   ProxyAgentCache,
   proxyUrlWithCredentials,
@@ -17,6 +18,10 @@ const baseConfig: ResidentialProxyConfig = {
   hosts: undefined,
   timeoutMs: 10_000,
 };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const cookieJar: CookieJarApi = {
   getCookieHeader: async () => undefined,
@@ -65,6 +70,9 @@ describe('residential proxy host matching', () => {
     expect(hostMatchesSuffix('www.hubcloud.cx', 'hubcloud.')).toBe(true);
     expect(hostMatchesSuffix('evilhubcloud.cx', 'hubcloud.')).toBe(false);
     expect(hostMatchesSuffix('hubcloudcx.evil.example', 'hubcloud.')).toBe(false);
+    expect(hostMatchesSuffix('hubcloud.cx.', 'hubcloud.')).toBe(true);
+    expect(resolveProxyUrl(baseConfig, 'https://hubcloud.cx./file')).toBe(baseConfig.url);
+    expect(resolveProxyUrl(baseConfig, 'https://evilhubcloud.cx./file')).toBeUndefined();
   });
 });
 
@@ -101,6 +109,40 @@ describe('residential proxy credentials', () => {
       'http://user:p%40ss%20word@proxy.example:3128',
     );
     expect(proxyUrlWithCredentials(baseConfig.url!, undefined, undefined)).toBe(baseConfig.url);
+    expect(
+      proxyUrlWithCredentials('http://old:secret@proxy.example:3128', 'user', 'p@ss word'),
+    ).toBe('http://user:p%40ss%20word@proxy.example:3128');
+    expect(
+      proxyUrlWithCredentials('http://proxy.example:3128/path?x=1', 'user', 'p@ss word'),
+    ).toBe('http://user:p%40ss%20word@proxy.example:3128/path?x=1');
+  });
+
+  it('checks proxy health status and sanitizes the egress IP', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('denied', { status: 407 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ip: ' 203.0.113.7 ' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect((await checkProxyHealth(baseConfig)).ok).toBe(false);
+    expect(await checkProxyHealth(baseConfig)).toMatchObject({
+      ok: true,
+      egressIp: '203.0.113.7',
+    });
+    const missingIp = await checkProxyHealth(baseConfig);
+    expect(missingIp.ok).toBe(true);
+    expect(missingIp.egressIp).toBeUndefined();
   });
 
   it('routes matching native fetch requests through a proxy dispatcher', async () => {

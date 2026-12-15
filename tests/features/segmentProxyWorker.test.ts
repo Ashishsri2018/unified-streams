@@ -211,13 +211,65 @@ describe('segment proxy Worker', () => {
     expect((await pending).status).toBe(504);
   }, 20_000);
 
-  it('does not send a body for HEAD requests', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('bytes', { status: 200 })));
+  it('does not send a body for HEAD requests and cancels the upstream body', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      cancel,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200 })));
     const response = await invoke(signedToken(), { method: 'HEAD' });
     expect(response.status).toBe(200);
     expect(response.body).toBeNull();
     expect(await response.text()).toBe('');
+    await Promise.resolve();
+    expect(cancel).toHaveBeenCalled();
   });
+
+  it('cancels discarded upstream bodies on redirects and error statuses', async () => {
+    const redirectCancel = vi.fn();
+    const redirectBody = new ReadableStream<Uint8Array>({ cancel: redirectCancel });
+    const redirectFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(redirectBody, { status: 302, headers: { location: '/next.ts' } }),
+      )
+      .mockResolvedValueOnce(new Response('ok', { status: 200 }));
+    vi.stubGlobal('fetch', redirectFetch);
+    expect((await invoke(signedToken())).status).toBe(200);
+    await Promise.resolve();
+    expect(redirectCancel).toHaveBeenCalled();
+
+    const errorCancel = vi.fn();
+    const errorBody = new ReadableStream<Uint8Array>({ cancel: errorCancel });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(errorBody, { status: 404 })));
+    expect((await invoke(signedToken())).status).toBe(502);
+    await Promise.resolve();
+    expect(errorCancel).toHaveBeenCalled();
+  });
+
+  it('aborts a stalled streaming body when the upstream timeout expires', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('a'));
+      },
+      cancel,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200 })));
+
+    const response = await invoke(signedToken());
+    expect(response.status).toBe(200);
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('expected a response body');
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toBe('a');
+
+    const stalled = expect(reader.read()).rejects.toThrow(/deadline|timeout|abort/i);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await stalled;
+    expect(cancel).toHaveBeenCalled();
+  }, 20_000);
 
   it('streams the upstream body without buffering it', async () => {
     const chunks = [new TextEncoder().encode('a'), new TextEncoder().encode('b')];

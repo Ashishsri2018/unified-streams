@@ -621,6 +621,33 @@ describe('provider admin gateway', () => {
     }
   });
 
+  it('clears the gateway stream cache after runtime config updates', async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-runtime-cache-'));
+    try {
+      const runtimeConfigStore = createRuntimeConfigStore({ dataDir: configDir });
+      runtimeConfigStore.load();
+      const app = makeApp('secret-token', undefined, undefined, runtimeConfigStore);
+      const login = await request(app)
+        .post('/admin/login')
+        .type('form')
+        .send({ token: 'secret-token' });
+      const cookie = login.headers['set-cookie']?.[0] ?? '';
+      const clearSpy = vi.spyOn(GatewayStreamCache.prototype, 'clear');
+      try {
+        const res = await request(app)
+          .post('/admin/api/integrations')
+          .set('Cookie', cookie)
+          .send({ manifestProxyKeyAccess: false });
+        expect(res.status).toBe(200);
+        expect(clearSpy).toHaveBeenCalled();
+      } finally {
+        clearSpy.mockRestore();
+      }
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
   it('backs up provider credentials to Cloudflare on every credentials save', async () => {
     const credentialDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-credentials-remote-'));
     try {

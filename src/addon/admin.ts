@@ -454,6 +454,7 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
     await serialize(async () => {
       try {
         runtimeConfigStore.update(parsed.data);
+        ctx.cache.clear();
         const status = currentRuntimeConfigStatus();
         // Back up every runtime config change to the instance Cloudflare row so
         // it survives container restarts on hosts without a persistent disk.

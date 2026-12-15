@@ -4,6 +4,7 @@ import type { LookupFunction } from 'node:net';
 import type { Request, Response } from 'express';
 import { Agent } from 'undici';
 import {
+  canonicalizeUrlHostname,
   findManifestProxyEntry,
   isPrivateHostname,
   type ManifestProxyEntry,
@@ -43,6 +44,8 @@ const AUTO_BLOCKED_HEADERS = new Set([
   'transfer-encoding',
   'cookie',
   'set-cookie',
+  'authorization',
+  'proxy-authorization',
   'range',
   'accept-encoding',
   'content-encoding',
@@ -178,6 +181,13 @@ function hmac(body: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(body).digest('base64url');
 }
 
+function parseUpstreamUrl(raw: string): { url: URL; value: string } {
+  const url = new URL(raw);
+  const originalHost = url.hostname;
+  if (!canonicalizeUrlHostname(url)) throw new Error('manifest proxy URL host is invalid');
+  return { url, value: url.hostname === originalHost ? raw : url.href };
+}
+
 export function signManifestProxyToken(
   upstreamUrl: string,
   secret: string,
@@ -185,12 +195,12 @@ export function signManifestProxyToken(
   now = Date.now(),
   headers?: Record<string, string>,
 ): string {
-  const url = new URL(upstreamUrl);
+  const { url, value } = parseUpstreamUrl(upstreamUrl);
   if (url.protocol !== 'https:') throw new Error('manifest proxy URL must use https');
-  if (upstreamUrl.length > MAX_UPSTREAM_URL_LENGTH) throw new Error('manifest proxy URL is too long');
+  if (value.length > MAX_UPSTREAM_URL_LENGTH) throw new Error('manifest proxy URL is too long');
   const safeHeaders = sanitizeAutoProxyHeaders(headers);
   const payload: TokenPayload = {
-    u: upstreamUrl,
+    u: value,
     e: now + Math.max(60_000, Math.trunc(ttlMs)),
     ...(Object.keys(safeHeaders).length > 0 ? { h: safeHeaders } : {}),
   };
@@ -218,12 +228,14 @@ export function signSegmentProxyToken(
     throw new Error('segment proxying is not enabled for this entry');
   }
   let url: URL;
+  let normalized: string;
   try {
-    url = new URL(upstreamUrl);
+    const parsed = parseUpstreamUrl(upstreamUrl);
+    url = parsed.url;
+    normalized = url.href;
   } catch {
     throw new Error('segment proxy URL is invalid');
   }
-  const normalized = url.href;
   if (
     url.protocol !== 'https:' ||
     url.username ||
@@ -761,11 +773,15 @@ async function fetchManifest(
         try {
           nextUrl = new URL(location, currentUrl).toString();
         } catch {
+          await response.body?.cancel().catch(() => undefined);
           return { ok: false, reason: 'upstream' };
         }
+        const nextEntry = findManifestProxyEntry(nextUrl, runtime.store.getEntries(), {
+          includeDisabled: true,
+        });
         if (
-          rootEntryId !== null &&
-          !findManifestProxyEntry(nextUrl, runtime.store.getEntries())
+          (nextEntry && !nextEntry.enabled) ||
+          (rootEntryId !== null && !nextEntry)
         ) {
           await response.body?.cancel().catch(() => undefined);
           return { ok: false, reason: 'upstream' };
@@ -835,12 +851,21 @@ async function fetchManifest(
   }
 }
 
-function setProxyResponseHeaders(res: Response): void {
-  res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+function setProxyCorsHeaders(res: Response): void {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', '*');
+}
+
+function setProxyResponseHeaders(res: Response): void {
+  res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+  setProxyCorsHeaders(res);
+}
+
+function sendProxyError(res: Response, status: number, message: string): void {
+  setProxyCorsHeaders(res);
+  res.status(status).json({ error: message });
 }
 
 export async function handleManifestProxyRoute(
@@ -852,13 +877,13 @@ export async function handleManifestProxyRoute(
   const startedAt = Date.now();
   const token = typeof req.query.t === 'string' ? req.query.t : '';
   if (!token) {
-    res.status(400).json({ error: 'missing token' });
+    sendProxyError(res, 400, 'missing token');
     return;
   }
   const now = runtime.now?.() ?? Date.now();
   const verified = verifyManifestProxyToken(token, runtime.secret, now);
   if (!verified) {
-    res.status(403).json({ error: 'invalid or expired token' });
+    sendProxyError(res, 403, 'invalid or expired token');
     return;
   }
   const entry = findManifestProxyEntry(verified.url, runtime.store.getEntries());
@@ -872,7 +897,7 @@ export async function handleManifestProxyRoute(
     (keyAccessDisabled ||
       findManifestProxyEntry(verified.url, runtime.store.getEntries(), { includeDisabled: true }))
   ) {
-    res.status(403).json({ error: 'host is not allowed' });
+    sendProxyError(res, 403, 'host is not allowed');
     return;
   }
 
@@ -912,7 +937,7 @@ export async function handleManifestProxyRoute(
       tokenHash,
       reason: result.reason,
     });
-    res.status(status).json({ error: result.reason === 'timeout' ? 'upstream timeout' : 'upstream failed' });
+    sendProxyError(res, status, result.reason === 'timeout' ? 'upstream timeout' : 'upstream failed');
     return;
   }
 

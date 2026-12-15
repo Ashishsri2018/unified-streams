@@ -195,15 +195,20 @@ describe('GramCinema refresh route', () => {
 
     const missing = await request(app).get('/proxy/gramcinema');
     expect(missing.status).toBe(400);
+    expect(missing.headers['cache-control']).toBe('no-store');
+    expect(missing.headers['access-control-allow-origin']).toBe('*');
 
     const invalid = await request(app).get('/proxy/gramcinema?t=bad');
     expect(invalid.status).toBe(403);
+    expect(invalid.headers['cache-control']).toBe('no-store');
+    expect(invalid.headers['access-control-allow-origin']).toBe('*');
 
     const expired = signGramCinemaRefreshToken(FILE_ID, SECRET, 60_000, 1_700_000_000_000);
     const response = await request(app).get(
       `/proxy/gramcinema/${FILE_ID}.mkv?t=${encodeURIComponent(expired)}`,
     );
     expect(response.status).toBe(403);
+    expect(response.headers['access-control-allow-origin']).toBe('*');
   });
 
   it('returns 502 for upstream failures and unsafe URLs', async () => {
@@ -213,6 +218,8 @@ describe('GramCinema refresh route', () => {
 
     const upstream = await request(app).get(`/proxy/gramcinema/${FILE_ID}.mkv?t=${encodeURIComponent(token)}`);
     expect(upstream.status).toBe(502);
+    expect(upstream.headers['cache-control']).toBe('no-store');
+    expect(upstream.headers['access-control-allow-origin']).toBe('*');
 
     const unsafeFetch = vi.fn().mockResolvedValue({
       ok: true,
