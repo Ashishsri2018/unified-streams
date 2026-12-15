@@ -150,90 +150,15 @@
       }
     },
     "beamup": {
-      "duplicateMode": "backup",
+      "duplicateMode": "off",
       "sa7": {
-        "deny": [
-          "anizen",
-          "dahmermovies",
-          "dahmermovies-tv",
-          "desiflix",
-          "einthusan",
-          "movix-vf",
-          "playimdb",
-          "redflix",
-          "topcartoons"
-        ]
+        "deny": []
       },
       "nuvio": {
-        "deny": [
-          "durnel",
-          "esvyl",
-          "evyrith",
-          "fendrix",
-          "fjoral",
-          "haylox",
-          "ilvyrel",
-          "jhaeros",
-          "kryxalia",
-          "nyxora",
-          "onyxia",
-          "ozeris",
-          "phraxis",
-          "praxiel",
-          "qorva",
-          "quinox",
-          "rylvane",
-          "rynara",
-          "solunix",
-          "svartok",
-          "tyvrel",
-          "vornix",
-          "waelum",
-          "wrenok",
-          "xandril",
-          "xylos"
-        ]
+        "deny": []
       },
       "vega": {
-        "deny": [
-          "1flex",
-          "a111477",
-          "animesub",
-          "animetsu",
-          "autoEmbed",
-          "cinefreak",
-          "cinemaLuxe",
-          "disneyMirror",
-          "dooflix",
-          "everything",
-          "filmyfly",
-          "flixhq",
-          "guardahd",
-          "hiAnime",
-          "Joya9tv",
-          "kartoons",
-          "katMovieFix",
-          "kmMovies",
-          "mkvDrama",
-          "mod",
-          "moviesApi",
-          "moviezwap",
-          "ogomovies",
-          "primeMirror",
-          "primewire",
-          "protonMovies",
-          "ridoMovies",
-          "ringz",
-          "skyMovieHD",
-          "tokyoInsider",
-          "topmovies",
-          "uhd",
-          "uniquestream",
-          "vadapav",
-          "vega",
-          "world4u",
-          "zeefliz"
-        ]
+        "deny": []
       }
     }
   }

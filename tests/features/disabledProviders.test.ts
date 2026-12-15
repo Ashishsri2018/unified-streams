@@ -72,62 +72,38 @@ describe('provider policy derivation', () => {
     }
   });
 
-  it('keeps every non-primary copy on Beamup', () => {
+  it('enables every duplicate copy on Beamup (duplicateMode off)', () => {
     const appEnv = loadAppEnv({ INSTANCE_PROFILE: 'beamup' });
     const sa7 = policyFrom(deriveFleetEnv(appEnv, 'sa7', 7001));
     const nuvio = policyFrom(deriveFleetEnv(appEnv, 'nuvio', 7002));
     const vega = policyFrom(deriveFleetEnv(appEnv, 'vega', 7003));
 
-    // Nuvio is primary everywhere it appears, so Beamup denies its copies.
-    expect(nuvio.disabled).toEqual(
-      expect.arrayContaining([
-        'hexion',
-        'zyrvael',
-        'lenyr',
-        'karnis',
-        'qyrvaen',
-        'fyron',
-        'fastrion',
-        'soryn',
-        'mavonyx',
-        'pynvix',
-        'gravix',
-      ]),
-    );
-    // Vega primaries are denied on Beamup; non-primary vega copies stay.
-    expect(vega.disabled).toContain('animesalt');
-    expect(vega.disabled).not.toContain('showbox');
-    expect(vega.disabled).not.toContain('4khdhub');
-    expect(vega.disabled).not.toContain('movieBox');
-    expect(vega.disabled).not.toContain('animeworld');
-    // SA7 never holds a primary copy, so duplicate allocation denies nothing.
-    expect(sa7.disabled).not.toContain('4khdhub');
-    expect(sa7.disabled).not.toContain('animesalt');
-    expect(sa7.disabled).not.toContain('moviebox');
+    // Beamup uses duplicateMode 'off' like Railway: no copy is denied
+    // anywhere, including the primary (nuvio) copies backup mode denied.
+    for (const policy of [sa7, nuvio, vega]) {
+      expect(policy.disabled).toEqual([]);
+    }
+    expect(isProviderEnabledByPolicy('hexion', nuvio)).toBe(true);
+    expect(isProviderEnabledByPolicy('animesalt', vega)).toBe(true);
   });
 
-  it('railway has no profile deny lists while beamup keeps its own', () => {
+  it('railway and beamup have no profile deny lists', () => {
     const appEnv = loadAppEnv({ INSTANCE_PROFILE: 'railway' });
     const nuvio = policyFrom(deriveFleetEnv(appEnv, 'nuvio', 7002));
     // Railway deny lists were cleared intentionally: nothing is denied here.
     expect(nuvio.disabled).not.toContain('kethrax');
     expect(nuvio.disabled).not.toContain('sylphera');
 
+    // Beamup deny lists were cleared the same way: nothing is denied on
+    // any fleet (only the global locked list stays hard-off).
     const beamupEnv = loadAppEnv({ INSTANCE_PROFILE: 'beamup' });
-    const sa7 = policyFrom(deriveFleetEnv(beamupEnv, 'sa7', 7001));
-    expect(sa7.disabled).toEqual(
-      expect.arrayContaining([
-        'anizen',
-        'dahmermovies',
-        'desiflix',
-        'einthusan',
-        'movix-vf',
-        'playimdb',
-        'redflix',
-        'topcartoons',
-      ]),
-    );
-    expect(sa7.disabled).not.toContain('moviesdrive');
+    for (const fleet of ['sa7', 'nuvio', 'vega'] as const) {
+      const policy = policyFrom(deriveFleetEnv(beamupEnv, fleet, 7000));
+      expect(policy.disabled).toEqual([]);
+    }
+    const beamupSa7 = policyFrom(deriveFleetEnv(beamupEnv, 'sa7', 7001));
+    expect(isProviderEnabledByPolicy('anizen', beamupSa7)).toBe(true);
+    expect(isProviderEnabledByPolicy('desiflix', beamupSa7)).toBe(true);
   });
 
   it('falls back to the default profile for generic and unknown names', () => {

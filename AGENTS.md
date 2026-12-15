@@ -14,7 +14,7 @@ npm run lint && npm run typecheck
 - Browser-assisted providers share one lazy Chromium (`openWebView`); locally `npx playwright install chromium`, else they fail open `WAF_REQUIRED`.
 
 ## Config and providers
-- Env: `config/defaults.env` → `config/instances/$INSTANCE_PROFILE.env` → process env (`generic` locally; `beamup`/`railway` differ in providers + timeouts).
+- Env: `config/defaults.env` → `config/instances/$INSTANCE_PROFILE.env` → process env (`generic` locally; `beamup`/`railway` differ in timeouts only — provider policy is identical, everything on except `locked`).
 - Providers: deny-only `config/providers.json` (`locked`, `duplicates`, `profiles.<profile>.{duplicateMode,<fleet>.deny}`, `defaultProfile: railway`) is canonical — `*_ENABLED_*`/`*_DISABLED_*` env overrides were removed, don't reintroduce. `src/core/providerPolicy.ts` + `scripts/check-provider-policy.mjs` enforce `locked`; don't duplicate those lists. `config/provider-audit.csv` is local/gitignored — keep aligned (`policy:check` warns on unlisted IDs).
 - Admin settings authority: disk-file-existed-at-load > D1 row `provider_overrides:<INSTANCE_PROFILE>` > env/defaults (env-seeded-same-boot file ≠ disk; `architecture.md` §5). `DATA_DIR` defaults `/data`; use `./data` locally if unwritable.
 

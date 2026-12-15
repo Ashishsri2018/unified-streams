@@ -9,9 +9,25 @@ import {
   parseProviderPolicyPayload,
   resolveDuplicateDenials,
   resolvePolicyProfileName,
+  type ProviderPolicyConfig,
 } from '../../src/core/providerPolicy.js';
 
 const config = loadProviderPolicy();
+
+// Synthetic backup-mode profile: no shipped profile uses 'backup' anymore,
+// but the derivation logic must stay covered.
+const backupConfig: ProviderPolicyConfig = {
+  ...config,
+  profiles: {
+    ...config.profiles,
+    backuptest: {
+      duplicateMode: 'backup',
+      sa7: { deny: [] },
+      nuvio: { deny: [] },
+      vega: { deny: [] },
+    },
+  },
+};
 
 describe('provider policy resolution', () => {
   it('resolves profiles and duplicate modes', () => {
@@ -19,27 +35,30 @@ describe('provider policy resolution', () => {
     expect(resolvePolicyProfileName(config, 'beamup')).toBe('beamup');
     expect(resolvePolicyProfileName(config, 'generic')).toBe('railway');
     expect(resolvePolicyProfileName(config, 'unknown')).toBe('railway');
-    // Railway is duplicateMode 'off': every copy stays enabled, so nothing
-    // duplicate-derived is denied on any fleet.
+    // Railway and Beamup are duplicateMode 'off': every copy stays enabled,
+    // so nothing duplicate-derived is denied on any fleet.
     expect(duplicateModeForProfile(config, 'railway')).toBe('off');
-    expect(duplicateModeForProfile(config, 'beamup')).toBe('backup');
+    expect(duplicateModeForProfile(config, 'beamup')).toBe('off');
   });
 
   it('derives duplicate denials from duplicatePriority', () => {
-    // Railway runs in 'off' mode: all copies active, no duplicate denials.
+    // Railway and Beamup run in 'off' mode: all copies active, no denials.
     expect(resolveDuplicateDenials(config, 'railway', 'nuvio')).toEqual([]);
     expect(resolveDuplicateDenials(config, 'railway', 'vega')).toEqual([]);
     expect(resolveDuplicateDenials(config, 'railway', 'sa7')).toEqual([]);
-    // Beamup keeps backup mode: primary (nuvio) copies are denied.
-    expect(resolveDuplicateDenials(config, 'beamup', 'nuvio')).toContain('hexion');
-    expect(resolveDuplicateDenials(config, 'beamup', 'vega')).not.toContain('4khdhub');
+    expect(resolveDuplicateDenials(config, 'beamup', 'nuvio')).toEqual([]);
+    expect(resolveDuplicateDenials(config, 'beamup', 'vega')).toEqual([]);
+    expect(resolveDuplicateDenials(config, 'beamup', 'sa7')).toEqual([]);
+    // Backup mode (synthetic profile): primary (nuvio) copies are denied.
+    expect(resolveDuplicateDenials(backupConfig, 'backuptest', 'nuvio')).toContain('hexion');
+    expect(resolveDuplicateDenials(backupConfig, 'backuptest', 'vega')).not.toContain('4khdhub');
   });
 
   it('builds a worker payload with locked, disabled, and overrides', () => {
-    // Beamup (backup mode) still exercises duplicate-derived denials.
+    // Synthetic backup-mode profile exercises duplicate-derived denials.
     const payload = buildProviderPolicyPayload(
-      config,
-      'beamup',
+      backupConfig,
+      'backuptest',
       'nuvio',
       { animeworld: true, torrentio: true },
       4,
