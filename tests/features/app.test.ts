@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import request from 'supertest';
 import { createGatewayApp } from '../../src/addon/app.js';
 import { GatewayStreamCache } from '../../src/core/cache.js';
@@ -54,6 +57,10 @@ describe('gateway HTTP endpoints and contract', () => {
     maxStreams: 1000,
     globalDeadlineMs: 12000,
     workerTimeoutMs: 10000,
+    // /health walks dataDir for usedBytes; without this it falls back to
+    // cwd and recursively walks the repo (incl. node_modules), blowing
+    // the test timeout. Production always sets DATA_DIR.
+    dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'gateway-health-data-')),
   };
 
   const app = createGatewayApp(ctx, Date.now());

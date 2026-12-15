@@ -81,7 +81,11 @@ describe('review fixes', () => {
       maxStreams: 1000,
       globalDeadlineMs: 12000,
       workerTimeoutMs: 10000,
+      // /health walks dataDir for usedBytes; without this it falls back
+      // to cwd and recursively walks the repo, blowing the test timeout.
+      dataDir: tmpDir,
     };
+    fs.mkdirSync(tmpDir, { recursive: true });
     const app = createGatewayApp(ctx, Date.now());
 
     const get = await request(app).get('/health');
