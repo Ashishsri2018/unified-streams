@@ -138,7 +138,9 @@ async function main() {
     let allocated = 0;
     try {
       while (allocated < args.allocMb * 1024 * 1024) {
-        retained.push(new ArrayBuffer(chunk));
+        const block = new Uint8Array(chunk);
+        block.fill(1);
+        retained.push(block);
         allocated += chunk;
       }
       print(`softAllocMb=${args.allocMb} ok rssBytes=${process.memoryUsage().rss}`);
@@ -215,25 +217,64 @@ function print(line) {
   console.log(line);
 }
 
-function cgroupBase() {
-  try {
-    const raw = fs.readFileSync('/proc/self/cgroup', 'utf8');
-    for (const line of raw.split('\n')) {
-      const parts = line.split(':');
-      if (parts.length >= 3 && (parts[0] === '0' || parts[0] === '')) {
-        return path.join('/sys/fs/cgroup', parts[2]);
-      }
+function parseCgroupMounts() {
+  const mounts = { v2: null, cpu: null, memory: null };
+  const text = readText('/proc/self/mountinfo');
+  if (!text) return mounts;
+  for (const line of text.split('\n')) {
+    const separator = line.indexOf(' - ');
+    if (separator === -1) continue;
+    const left = line.slice(0, separator).split(/\s+/);
+    const right = line.slice(separator + 3).split(/\s+/);
+    if (left.length < 5 || right.length < 3) continue;
+    const mount = { mountPoint: left[4], mountRoot: left[3] };
+    const fstype = right[0];
+    if (fstype === 'cgroup2') {
+      mounts.v2 ??= mount;
+      continue;
     }
-    for (const line of raw.split('\n')) {
-      const parts = line.split(':');
-      if (parts.length >= 3 && parts[1].includes('cpu')) {
-        return path.join('/sys/fs/cgroup/cpu', parts[2]);
-      }
-    }
-  } catch {
-    // Fall through to v2 root.
+    if (fstype !== 'cgroup') continue;
+    const controllers = `${right[1]},${right[2]}`.split(',').map((token) => token.trim());
+    if (controllers.includes('cpu') || controllers.includes('cpuacct')) mounts.cpu ??= mount;
+    if (controllers.includes('memory')) mounts.memory ??= mount;
   }
-  return '/sys/fs/cgroup';
+  return mounts;
+}
+
+function readCgroupControllers() {
+  const result = { v2: null, cpu: null, memory: null };
+  const raw = readText('/proc/self/cgroup');
+  if (!raw) return result;
+  for (const line of raw.split('\n')) {
+    const first = line.indexOf(':');
+    const second = first === -1 ? -1 : line.indexOf(':', first + 1);
+    if (first === -1 || second === -1) continue;
+    const id = line.slice(0, first);
+    const controllers = line.slice(first + 1, second).split(',').filter(Boolean);
+    const cgroupPath = line.slice(second + 1) || '/';
+    if (id === '0' && controllers.length === 0) {
+      result.v2 ??= cgroupPath;
+      continue;
+    }
+    if (controllers.includes('cpu') || controllers.includes('cpuacct')) result.cpu ??= cgroupPath;
+    if (controllers.includes('memory')) result.memory ??= cgroupPath;
+  }
+  return result;
+}
+
+function resolveCgroupBase(mount, cgroupPath, fallbackMount) {
+  if (cgroupPath === null) return null;
+  const mountPoint = mount?.mountPoint || fallbackMount;
+  const mountRoot = (mount?.mountRoot || '/').replace(/\/+$/, '');
+  let relative = cgroupPath;
+  if (
+    mountRoot &&
+    mountRoot !== '/' &&
+    (relative === mountRoot || relative.startsWith(`${mountRoot}/`))
+  ) {
+    relative = relative.slice(mountRoot.length) || '/';
+  }
+  return path.join(mountPoint, relative);
 }
 
 function readText(file) {
@@ -244,42 +285,71 @@ function readText(file) {
   }
 }
 
+function readFirstIn(dirs, name) {
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const text = readText(path.join(dir, name));
+    if (text !== null) return text;
+  }
+  return null;
+}
+
+function readPairIn(dirs, firstName, secondName) {
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const first = readText(path.join(dir, firstName));
+    const second = readText(path.join(dir, secondName));
+    if (first !== null && second !== null) return { first, second };
+  }
+  return null;
+}
+
 function readCgroupLimits() {
-  const base = cgroupBase();
-  const out = { base };
-  // Per-process cgroup paths (some sandboxes) may not carry the limit
-  // files; fall back to the hierarchy root where the container limits live.
-  const readFirst = (name) =>
-    readText(path.join(base, name)) ?? readText(path.join('/sys/fs/cgroup', name));
-  const cpuMax = readFirst('cpu.max');
+  const mounts = parseCgroupMounts();
+  const controllers = readCgroupControllers();
+  const v2Base = resolveCgroupBase(mounts.v2, controllers.v2, '/sys/fs/cgroup');
+  const cpuBase = resolveCgroupBase(mounts.cpu, controllers.cpu, '/sys/fs/cgroup/cpu');
+  const memoryBase = resolveCgroupBase(mounts.memory, controllers.memory, '/sys/fs/cgroup/memory');
+  const v2Dirs = [v2Base, '/sys/fs/cgroup'];
+  const cpuDirs = [cpuBase, '/sys/fs/cgroup/cpu', '/sys/fs/cgroup/cpu,cpuacct'];
+  const memoryDirs = [memoryBase, '/sys/fs/cgroup/memory'];
+  const out = { base: v2Base ?? cpuBase ?? '/sys/fs/cgroup' };
+
+  const cpuMax = readFirstIn(v2Dirs, 'cpu.max');
   if (cpuMax) {
     const [quotaRaw, periodRaw] = cpuMax.split(/\s+/);
     const period = Number(periodRaw) || 100000;
     out.cpuQuotaPeriod = cpuMax;
     out.cpuEffectiveCpus = quotaRaw === 'max' ? null : Number(quotaRaw) / period;
   } else {
-    const quota = readText('/sys/fs/cgroup/cpu/cpu.cfs_quota_us');
-    const period = readText('/sys/fs/cgroup/cpu/cpu.cfs_period_us');
-    if (quota && period) {
-      out.cpuQuotaPeriod = `${quota} ${period}`;
-      const q = Number(quota);
-      out.cpuEffectiveCpus = q > 0 ? q / Number(period) : null;
+    const cpuV1 = readPairIn(cpuDirs, 'cpu.cfs_quota_us', 'cpu.cfs_period_us');
+    if (cpuV1) {
+      out.cpuQuotaPeriod = `${cpuV1.first} ${cpuV1.second}`;
+      const quota = Number(cpuV1.first);
+      const period = Number(cpuV1.second);
+      out.cpuEffectiveCpus = quota > 0 && period > 0 ? quota / period : null;
     }
   }
-  const memMax = readFirst('memory.max');
-  out.memoryMaxBytes = memMax === null || memMax === 'max' ? null : Number(memMax);
-  if (out.memoryMaxBytes === null) {
-    const v1 = readText('/sys/fs/cgroup/memory/memory.limit_in_bytes');
-    const v = v1 ? Number(v1) : NaN;
-    out.memoryMaxBytes = Number.isFinite(v) && v < 2 ** 62 ? v : null;
+
+  const memMax = readFirstIn(v2Dirs, 'memory.max');
+  if (memMax !== null) {
+    out.memoryMaxBytes = memMax === 'max' ? null : Number(memMax);
+  } else {
+    const v1 = readFirstIn(memoryDirs, 'memory.limit_in_bytes');
+    const value = v1 ? Number(v1) : NaN;
+    out.memoryMaxBytes = Number.isFinite(value) && value < 2 ** 62 ? value : null;
   }
-  const memCurrent = readFirst('memory.current');
+  const memCurrent =
+    readFirstIn(v2Dirs, 'memory.current') ?? readFirstIn(memoryDirs, 'memory.usage_in_bytes');
   out.memoryCurrentBytes = memCurrent ? Number(memCurrent) : null;
-  const statText = readFirst('cpu.stat');
+
+  const statText = readFirstIn([...v2Dirs, ...cpuDirs], 'cpu.stat');
   out.cpuThrottledMicroseconds = null;
   if (statText) {
-    const match = statText.match(/^throttled_usec\s+(\d+)$/m);
-    if (match) out.cpuThrottledMicroseconds = Number(match[1]);
+    const usec = statText.match(/^throttled_usec\s+(\d+)$/m);
+    const nsec = statText.match(/^throttled_time\s+(\d+)$/m);
+    if (usec) out.cpuThrottledMicroseconds = Number(usec[1]);
+    else if (nsec) out.cpuThrottledMicroseconds = Math.round(Number(nsec[1]) / 1000);
   }
   return out;
 }
@@ -367,7 +437,6 @@ function probeHttps(host) {
     const req = https.get(
       { host, port: 443, path: '/', timeout: 5000, headers: { 'user-agent': 'platform-probe' } },
       (res) => {
-        tlsMs = Date.now() - started;
         res.resume();
         res.on('end', () => done({ status: res.statusCode }));
         res.on('error', () => done({ status: res.statusCode }));

@@ -503,7 +503,9 @@ function renderFleetCards(components) {
     const health = component.health || {};
     const processInfo = component.process || {};
     const updater = component.updater || {};
-    const updaterText = updater.lastError ? "Failed" : (updater.fetchedAt ? "Active" : "—");
+    const snapshotRefreshing = Boolean(health.snapshot && health.snapshot.refreshing);
+    const updaterRefreshing = Boolean(updater.refreshing || snapshotRefreshing);
+    const updaterText = updaterRefreshing ? "Updating" : (updater.lastError ? "Failed" : (updater.fetchedAt ? "Active" : "—"));
     const snapshot = health.snapshot && health.snapshot.sha ? String(health.snapshot.sha).slice(0, 8) : "—";
     const fetchedAt = updater.fetchedAt || (health.snapshot && health.snapshot.fetchedAt) || null;
     const updatedText = fetchedAt ? new Date(fetchedAt).toLocaleString() : "—";
@@ -733,13 +735,48 @@ async function loadHealth() {
   try {
     const response = await fetch("/health", { cache: "no-store" });
     const health = await response.json();
-    if (seq !== healthSeq) return;
+    if (seq !== healthSeq) return null;
     renderMemory(health);
     renderHealth(health);
+    return health;
   } catch {
     renderMemory(null);
     renderHealth(null);
+    return null;
   }
+}
+
+let fleetUpdatePoll = null;
+function stopFleetUpdatePoll() {
+  if (fleetUpdatePoll !== null) {
+    clearInterval(fleetUpdatePoll);
+    fleetUpdatePoll = null;
+  }
+}
+function fleetUpdateActive(health) {
+  const updater = health && health.updater && typeof health.updater === "object" ? health.updater : {};
+  return ["sa7", "nuvio", "vega"].some((fleet) => Boolean(updater[fleet] && updater[fleet].refreshing));
+}
+function startFleetUpdatePoll() {
+  stopFleetUpdatePoll();
+  let idlePolls = 0;
+  let polls = 0;
+  fleetUpdatePoll = setInterval(async () => {
+    polls += 1;
+    const health = await loadHealth();
+    if (fleetUpdateActive(health)) {
+      idlePolls = 0;
+      return;
+    }
+    idlePolls += 1;
+    if (idlePolls < 2 && polls < 450) return;
+    stopFleetUpdatePoll();
+    const statusEl = document.getElementById("fleets-update-status");
+    if (!statusEl) return;
+    statusEl.textContent = polls >= 450 && idlePolls < 2
+      ? "Fleet update is still running — click Refresh to check progress."
+      : "Fleet update finished.";
+  }, 2000);
 }
 
 async function toggle(fleet, id, enabled) {
@@ -827,11 +864,13 @@ if (fleetsUpdateBtn) {
       if (response.status === 401) { window.location.href = "/admin"; return; }
       if (response.status === 409) {
         if (statusEl) statusEl.textContent = "Update already running.";
+        startFleetUpdatePoll();
         return;
       }
       if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
-      if (statusEl) statusEl.textContent = "Updating fleets in the background — fleet cards below refresh as each fleet finishes.";
+      if (statusEl) statusEl.textContent = "Updating fleets in the background — fleet cards refresh automatically while it runs.";
       await loadHealth();
+      startFleetUpdatePoll();
     } catch (error) {
       if (statusEl) statusEl.textContent = "Force update failed: " + (error && error.message ? error.message : String(error));
     } finally {
