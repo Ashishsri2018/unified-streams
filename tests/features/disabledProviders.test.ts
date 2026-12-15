@@ -150,23 +150,23 @@ describe('provider policy derivation', () => {
     const appEnv = loadAppEnv({ INSTANCE_PROFILE: 'beamup' });
     expect(Number(appEnv.BACKEND_TIMEOUT_MS)).toBe(12000);
     expect(Number(appEnv.GLOBAL_DEADLINE_MS)).toBe(13000);
-    expect(Number(appEnv.SEARCH_CONCURRENCY)).toBe(40);
-    expect(Number(appEnv.SCRAPER_CONCURRENCY)).toBe(40);
-    expect(Number(appEnv.SA7_CONCURRENCY)).toBe(40);
+    expect(Number(appEnv.SEARCH_CONCURRENCY)).toBe(50);
+    expect(Number(appEnv.SCRAPER_CONCURRENCY)).toBe(50);
+    expect(Number(appEnv.SA7_CONCURRENCY)).toBe(50);
 
     const sa7Env = deriveFleetEnv(appEnv, 'sa7', 7001);
     const nuvioEnv = deriveFleetEnv(appEnv, 'nuvio', 7002);
     const vegaEnv = deriveFleetEnv(appEnv, 'vega', 7003);
-    expect(Number(sa7Env.PROVIDER_CONCURRENCY)).toBe(40);
-    expect(nuvioEnv.SCRAPER_CONCURRENCY).toBe('40');
-    expect(vegaEnv.SEARCH_CONCURRENCY).toBe('40');
+    expect(Number(sa7Env.PROVIDER_CONCURRENCY)).toBe(50);
+    expect(nuvioEnv.SCRAPER_CONCURRENCY).toBe('50');
+    expect(vegaEnv.SEARCH_CONCURRENCY).toBe('50');
   });
 
   it('applies the Railway profile timeouts', () => {
     const appEnv = loadAppEnv({ INSTANCE_PROFILE: 'railway' });
     expect(Number(appEnv.BACKEND_TIMEOUT_MS)).toBe(45000);
     expect(Number(appEnv.GLOBAL_DEADLINE_MS)).toBe(50000);
-    expect(Number(appEnv.SEARCH_CONCURRENCY)).toBe(40);
+    expect(Number(appEnv.SEARCH_CONCURRENCY)).toBe(50);
     expect(Number(appEnv.SEARCH_TIMEOUT_MS)).toBe(30000);
     expect(Number(appEnv.HTTP_TIMEOUT_MS)).toBe(25000);
   });
