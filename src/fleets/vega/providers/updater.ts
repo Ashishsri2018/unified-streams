@@ -605,6 +605,7 @@ export class Updater {
 
     return this.retryPending(
       active,
+      entries,
       retryEntries,
       dropped,
       target,
@@ -615,6 +616,7 @@ export class Updater {
 
   private async retryPending(
     active: ProviderSnapshot,
+    manifestEntries: UpstreamProviderEntry[],
     entries: UpstreamProviderEntry[],
     dropped: string[],
     target: TargetSnapshot,
@@ -684,12 +686,18 @@ export class Updater {
     this.failureCount = 0;
 
     if (entries.length > 0) {
+      const snapshotEntries =
+        successes.length > 0
+          ? await this.reloadManifestEntries(active.rootDir, manifestEntries, {
+              sha: active.sha,
+            })
+          : manifestEntries;
       const snapshot: ProviderSnapshot = {
         sha: active.sha,
         rootDir: active.rootDir,
         urls: active.urls,
         bundles: newBundles,
-        entries,
+        entries: snapshotEntries,
         createdAt: Date.now(),
       };
       this.registry.activate(snapshot);
@@ -851,6 +859,9 @@ export class Updater {
         this.logger.warn("provider_fork_patches_failed", { error: errorMessage(error) });
       }
 
+      const entries = await this.reloadManifestEntries(finalDir, data.entries, {
+        sha: target.sha,
+      });
       unloadProviderModules(finalDir);
       const selection = {
         enabled: this.config.enabledProviders,
@@ -871,10 +882,10 @@ export class Updater {
         }
       }
 
-      const enabledValues = new Set(data.entries.map((entry) => entry.value));
+      const enabledValues = new Set(entries.map((entry) => entry.value));
       const previousBundles = previousActive?.bundles ?? new Map<string, ProviderBundle>();
       const bundles = new Map<string, ProviderBundle>();
-      for (const entry of data.entries) {
+      for (const entry of entries) {
         const fresh = loaded.get(entry.value);
         if (fresh) {
           bundles.set(entry.value, fresh);
@@ -915,7 +926,7 @@ export class Updater {
         const now = nowIso();
         const message = "no provider bundles could be loaded from the new snapshot";
         await this.stateStore.update((draft) => {
-          for (const entry of data.entries) {
+          for (const entry of entries) {
             const old = previousBundles.get(entry.value);
             const previous = draft.providers[entry.value];
             draft.providers[entry.value] = {
@@ -933,7 +944,7 @@ export class Updater {
           target.sha,
           [],
           [],
-          data.entries.map((entry) => entry.value),
+          entries.map((entry) => entry.value),
           retired,
           downloadedBytes,
           startedAt,
@@ -947,7 +958,7 @@ export class Updater {
         rootDir: finalDir,
         urls: mergedUrls,
         bundles,
-        entries: data.entries,
+        entries,
         createdAt: Date.now(),
       };
 
@@ -962,7 +973,7 @@ export class Updater {
 
       const now = nowIso();
       const providerState: Record<string, ProviderStateEntry> = {};
-      for (const entry of data.entries) {
+      for (const entry of entries) {
         // Upstream-disabled and policy-denied providers are intentionally not
         // loaded; do not report them as pending/failed in health state.
         if (!this.isActive(entry)) continue;
@@ -999,7 +1010,7 @@ export class Updater {
         draft.providers = providerState;
         draft.lastSuccess = now;
         draft.lastError = installFailureSummary(
-          data.entries.filter((entry) => !unavailable.has(entry.value)),
+          entries.filter((entry) => !unavailable.has(entry.value)),
           selection,
           loaded.size,
           this.config.runtimeOverrides,
@@ -1031,6 +1042,24 @@ export class Updater {
       if (stagingExists && (await fileExists(staging))) {
         await removeDir(staging).catch(() => undefined);
       }
+    }
+  }
+
+  private async reloadManifestEntries(
+    rootDir: string,
+    fallback: UpstreamProviderEntry[],
+    fields: Record<string, unknown>,
+  ): Promise<UpstreamProviderEntry[]> {
+    try {
+      return parseManifest(
+        await fs.readFile(path.join(rootDir, "manifest.json")),
+      );
+    } catch (error) {
+      this.logger.warn("provider_manifest_reload_failed", {
+        ...fields,
+        error: errorMessage(error),
+      });
+      return fallback;
     }
   }
 
@@ -1250,7 +1279,7 @@ export class Updater {
         fs.readFile(path.join(dir, "manifest.json")),
         fs.readFile(path.join(dir, "urls.json")),
       ]);
-      const entries = parseManifest(manifestBytes);
+      let entries = parseManifest(manifestBytes);
       const urls = parseUrls(urlsBytes);
       if (entries.length === 0) return null;
 
@@ -1263,6 +1292,7 @@ export class Updater {
       } catch (error) {
         this.logger.warn("provider_fork_patches_failed", { error: errorMessage(error) });
       }
+      entries = await this.reloadManifestEntries(dir, entries, { sha });
 
       const bundles = new Map<string, ProviderBundle>();
       const enabledEntries = entries.filter((entry) => this.isActive(entry));
@@ -1275,7 +1305,6 @@ export class Updater {
           bundles.set(entry.value, bundle);
         } catch (error) {
           const message = errorMessage(error);
-          if (!isMissingProviderError(message)) throw error;
           this.logger.warn("provider_snapshot_entry_unavailable", {
             provider: entry.value,
             error: message,

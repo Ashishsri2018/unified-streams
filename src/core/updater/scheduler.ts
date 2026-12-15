@@ -124,8 +124,7 @@ export class UpdaterScheduler {
     }
 
     const outcome = await this.runCheck(fleet);
-    if (outcome === 'skipped') return;
-    if (outcome === 'ok') {
+    if (outcome === 'skipped' || outcome === 'ok') {
       this.scheduleNext(fleet);
       return;
     }

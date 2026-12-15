@@ -31,6 +31,7 @@ function config(dataDir: string): AppConfig {
     runtimeOverrides: {},
     hardDisabledProviders: [],
     adoptUpstreamDisabled: [],
+    updateConcurrency: 2,
     updateIntervalMinHours: 20,
     updateIntervalMaxHours: 24,
   } as unknown as AppConfig;
@@ -174,6 +175,156 @@ describe("Vega updater state", () => {
 
     expect(stateStore.get().lastError).toBeNull();
     expect(stateStore.get().providers).toEqual({});
+  });
+
+  it("keeps non-pending manifest entries when retrying pending providers", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "vega-updater-"));
+    dirs.push(dataDir);
+
+    const testLogger = logger();
+    const providerRoot = path.join(dataDir, "providers", "owner");
+    const snapshotDir = path.join(providerRoot, "abc1234");
+    const entries = [entry("a"), entry("b")];
+    await mkdir(snapshotDir, { recursive: true });
+    await writeFile(
+      path.join(snapshotDir, "manifest.json"),
+      JSON.stringify(entries),
+    );
+
+    const stateStore = new StateStore({ providerRoot, logger: testLogger });
+    await stateStore.save({
+      ...emptyState(),
+      activeSha: "abc1234",
+      providers: {
+        b: {
+          sha: "abc1234",
+          version: "1",
+          installedAt: new Date().toISOString(),
+          status: "pending",
+          error: "download failed",
+        },
+      },
+    });
+
+    const registry = { activate: vi.fn() };
+    const updater = new Updater({
+      config: config(dataDir),
+      logger: testLogger,
+      registry: registry as never,
+      stateStore,
+      source: {} as never,
+    });
+    (
+      updater as unknown as {
+        retryProvider: () => Promise<{ bundle: unknown; bytes: number }>;
+      }
+    ).retryProvider = vi.fn(async () => ({ bundle: { entry: entries[1] }, bytes: 1 }));
+    const active: ProviderSnapshot = {
+      sha: "abc1234",
+      rootDir: snapshotDir,
+      urls: {},
+      bundles: new Map([["a", {} as never]]),
+      entries,
+      createdAt: Date.now(),
+    };
+
+    await (
+      updater as unknown as {
+        handleUnchanged(
+          active: ProviderSnapshot,
+          target: { sha: string },
+          reason: string,
+          startedAt: number,
+        ): Promise<unknown>;
+      }
+    ).handleUnchanged(active, { sha: "abc1234" }, "test", Date.now());
+
+    const activated = registry.activate.mock.calls[0]?.[0] as ProviderSnapshot;
+    expect(activated.entries.map((item) => item.value)).toEqual(["a", "b"]);
+    expect(Array.from(activated.bundles.keys())).toEqual(["a", "b"]);
+  });
+
+  it("isolates non-missing provider module errors while loading a snapshot from disk", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "vega-updater-"));
+    dirs.push(dataDir);
+
+    const testLogger = logger();
+    const providerRoot = path.join(dataDir, "providers", "owner");
+    const snapshotDir = path.join(providerRoot, "abc1234");
+    const entries = [entry("a"), entry("bad")];
+    await mkdir(snapshotDir, { recursive: true });
+    await writeFile(
+      path.join(snapshotDir, "manifest.json"),
+      JSON.stringify(entries),
+    );
+    await writeFile(path.join(snapshotDir, "urls.json"), "{}");
+    await writeProviderModules(snapshotDir, "a");
+    await writeProviderModules(snapshotDir, "bad");
+    await writeFile(
+      path.join(snapshotDir, "bad", "posts.js"),
+      "// @vega-provider bad\n// @vega-version 1\nexports.getSearchPosts = ;\n",
+    );
+
+    const updater = new Updater({
+      config: config(dataDir),
+      logger: testLogger,
+      registry: { activate: vi.fn() } as never,
+      stateStore: new StateStore({ providerRoot, logger: testLogger }),
+      source: {} as never,
+    });
+
+    const loaded = await (
+      updater as unknown as {
+        loadSnapshotFromDisk(sha: string): Promise<{
+          snapshot: ProviderSnapshot;
+        } | null>;
+      }
+    ).loadSnapshotFromDisk("abc1234");
+
+    expect(loaded).not.toBeNull();
+    expect(loaded?.snapshot.bundles.has("a")).toBe(true);
+    expect(loaded?.snapshot.bundles.has("bad")).toBe(false);
+    expect(testLogger.warn).toHaveBeenCalledWith(
+      "provider_snapshot_entry_unavailable",
+      expect.objectContaining({ provider: "bad" }),
+    );
+  });
+
+  it("reloads manifest entries after stripping dead settings flags", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "vega-updater-"));
+    dirs.push(dataDir);
+
+    const testLogger = logger();
+    const providerRoot = path.join(dataDir, "providers", "owner");
+    const snapshotDir = path.join(providerRoot, "abc1234");
+    const entries = [{ ...entry("animesalt"), hasSettings: true }];
+    await mkdir(snapshotDir, { recursive: true });
+    await writeFile(
+      path.join(snapshotDir, "manifest.json"),
+      JSON.stringify(entries),
+    );
+    await writeFile(path.join(snapshotDir, "urls.json"), "{}");
+    await writeProviderModules(snapshotDir, "animesalt");
+
+    const updater = new Updater({
+      config: config(dataDir),
+      logger: testLogger,
+      registry: { activate: vi.fn() } as never,
+      stateStore: new StateStore({ providerRoot, logger: testLogger }),
+      source: {} as never,
+    });
+
+    const loaded = await (
+      updater as unknown as {
+        loadSnapshotFromDisk(sha: string): Promise<{
+          snapshot: ProviderSnapshot;
+          entries: UpstreamProviderEntry[];
+        } | null>;
+      }
+    ).loadSnapshotFromDisk("abc1234");
+
+    expect(loaded?.entries[0]?.hasSettings).toBe(false);
+    expect(loaded?.snapshot.entries[0]?.hasSettings).toBe(false);
   });
 
   it("loads available providers when a manifest entry has no modules", async () => {

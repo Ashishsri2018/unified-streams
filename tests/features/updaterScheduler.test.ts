@@ -420,6 +420,38 @@ describe('updater scheduler fleet updates', () => {
     scheduler.stop();
   });
 
+  it('reschedules a scheduled check that was skipped by a concurrent refresh', async () => {
+    vi.useFakeTimers();
+    const { workers } = makeWorkers(true);
+    const scheduler = new UpdaterScheduler(workers, {
+      dataDir: tmpDir,
+      minHours: 20,
+      maxHours: 24,
+      nuvioSource: NUVIO_SOURCE,
+      sa7Source: SA7_SOURCE,
+      vegaSource: VEGA_SOURCE,
+      updateOnStart: false,
+    });
+    const internals = scheduler as unknown as {
+      refreshing: Set<string>;
+      timers: Map<string, NodeJS.Timeout>;
+      runScheduledCheck(fleet: 'vega', waitForReady: boolean): Promise<void>;
+    };
+    internals.refreshing.add('vega');
+
+    await internals.runScheduledCheck('vega', false);
+
+    expect(internals.timers.has('vega')).toBe(true);
+    const state = JSON.parse(
+      fs.readFileSync(path.join(tmpDir, 'vega-updater-state.json'), 'utf-8'),
+    ) as { nextRun: number | null; lastError: string | null };
+    expect(state.nextRun).not.toBeNull();
+    expect(state.lastError).toBeNull();
+    expect(fetchGitHubHead).not.toHaveBeenCalled();
+
+    scheduler.stop();
+  });
+
   it('waits for a ready worker before running the initial update', async () => {
     vi.useFakeTimers();
     vi.mocked(fetchGitHubHead).mockResolvedValue({ sha });

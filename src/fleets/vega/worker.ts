@@ -9,6 +9,7 @@ import { createLogger } from './logger.js';
 import { applyForwardedImdb, parseStreamId } from './addon/parseId.js';
 import { isProviderEnabledWithOverrides } from '../../core/policy.js';
 import { ProviderSelectionController } from './providers/selection.js';
+import type { SelectionResult } from './providers/selection.js';
 import { sendJson, type FleetInstance } from '../../core/internalServer.js';
 import type { StremioStream } from './types.js';
 
@@ -253,10 +254,6 @@ export async function createVegaHandlers(fleetEnv: NodeJS.ProcessEnv): Promise<F
     requestId: string,
     body: unknown,
   ): Promise<void> {
-    const snapshot = runtime?.registry?.getActiveSnapshot() ?? null;
-    if (!snapshot) {
-      return sendJson(res, 200, { ok: false, version: config.selectionVersion, error: 'snapshot unavailable' }, requestId);
-    }
     const record = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
     const rawOverrides =
       record.overrides && typeof record.overrides === 'object' && !Array.isArray(record.overrides)
@@ -268,8 +265,28 @@ export async function createVegaHandlers(fleetEnv: NodeJS.ProcessEnv): Promise<F
     }
     const version = typeof record.version === 'number' ? record.version : config.selectionVersion;
     try {
-      const result = await selectionController.apply(snapshot, overrides, version);
-      runtime?.registry?.activate(result.snapshot);
+      let result: SelectionResult | null = null;
+      for (;;) {
+        const registry = runtime?.registry;
+        const snapshot = registry?.getActiveSnapshot() ?? null;
+        if (!registry || !snapshot) {
+          result = null;
+          break;
+        }
+        const applied = await selectionController.apply(snapshot, overrides, version);
+        if (registry.getActiveSnapshot() !== snapshot) continue;
+        registry.activate(applied.snapshot);
+        result = applied;
+        break;
+      }
+      if (!result) {
+        return sendJson(
+          res,
+          200,
+          { ok: false, version: config.selectionVersion, error: 'snapshot unavailable' },
+          requestId,
+        );
+      }
       sendJson(
         res,
         200,

@@ -93,7 +93,7 @@ export class SnapshotManager {
   private lastError: string | null = null;
   private refreshing = false;
   private selectionVersion: number;
-  private selectionChain: Promise<void> = Promise.resolve();
+  private snapshotChain: Promise<void> = Promise.resolve();
   private readonly loadErrors = new Map<string, string>();
   private baselineVersions: ProviderVersion[] | null = null;
   private providerChanges: ProviderChangeMap = {};
@@ -229,16 +229,20 @@ export class SnapshotManager {
     };
   }
 
-  async applySelection(
-    overrides: Record<string, boolean>,
-    version: number,
-  ): Promise<ProviderCatalogResponse> {
-    const run = this.selectionChain.then(() => this.applySelectionInternal(overrides, version));
-    this.selectionChain = run.then(
+  private withSnapshotLock<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.snapshotChain.then(task);
+    this.snapshotChain = run.then(
       () => undefined,
       () => undefined,
     );
     return run;
+  }
+
+  async applySelection(
+    overrides: Record<string, boolean>,
+    version: number,
+  ): Promise<ProviderCatalogResponse> {
+    return this.withSnapshotLock(() => this.applySelectionInternal(overrides, version));
   }
 
   private async applySelectionInternal(
@@ -260,7 +264,10 @@ export class SnapshotManager {
 
     for (const entry of desired) {
       const key = entry.id.toLowerCase();
-      if (current.has(key)) continue;
+      if (current.has(key)) {
+        this.loadErrors.delete(key);
+        continue;
+      }
       this.loadErrors.delete(key);
       try {
         const code = await fs.readFile(path.join(snapshot.dir, entry.filename), "utf8");
@@ -348,23 +355,48 @@ export class SnapshotManager {
 
   private async runRefresh(force: boolean): Promise<NuvioSnapshot | null> {
     try {
-      if (!force) {
-        const fresh = await this.loadFromDisk(true);
-        if (fresh) return this.activate(fresh, "disk");
-        const bundled = await this.loadBundled(false);
-        if (bundled && this.matchesPin(bundled.sha)) {
-          const active = this.activate(bundled, "bundled");
-          if (!this.isFresh(bundled.fetchedAt)) this.scheduleRefresh();
-          return active;
-        }
-      }
+      const fast = force
+        ? null
+        : await this.withSnapshotLock(async () => {
+            const fresh = await this.loadFromDisk(true);
+            if (fresh) {
+              return {
+                snapshot: this.activate(fresh, "disk"),
+                scheduleRefresh: false,
+              };
+            }
+            const bundled = await this.loadBundled(false);
+            if (bundled && this.matchesPin(bundled.sha)) {
+              const active = this.activate(bundled, "bundled");
+              return {
+                snapshot: active,
+                scheduleRefresh: !this.isFresh(bundled.fetchedAt),
+              };
+            }
 
-      if (!force && this.config.updateOnStart === false) {
-        const disk = await this.loadFromDisk(false);
-        if (disk && this.matchesPin(disk.sha)) return this.activate(disk, "disk");
-        const bundled = await this.loadBundled(false);
-        if (bundled && this.matchesPin(bundled.sha)) return this.activate(bundled, "bundled");
-        return this.snapshot;
+            if (this.config.updateOnStart === false) {
+              const disk = await this.loadFromDisk(false);
+              if (disk && this.matchesPin(disk.sha)) {
+                return {
+                  snapshot: this.activate(disk, "disk"),
+                  scheduleRefresh: false,
+                };
+              }
+              const bundled = await this.loadBundled(false);
+              if (bundled && this.matchesPin(bundled.sha)) {
+                return {
+                  snapshot: this.activate(bundled, "bundled"),
+                  scheduleRefresh: false,
+                };
+              }
+              return { snapshot: this.snapshot, scheduleRefresh: false };
+            }
+
+            return null;
+          });
+      if (fast) {
+        if (fast.scheduleRefresh) this.scheduleRefresh();
+        return fast.snapshot;
       }
 
       const diskState = await this.readState();
@@ -390,70 +422,78 @@ export class SnapshotManager {
         }
       }
 
-      if (diskState?.sha === targetSha) {
-        const disk = await this.loadFromDisk(false, targetSha);
-        if (disk) {
-          const refreshed: NuvioSnapshot = { ...disk, fetchedAt: Date.now() };
-          await this.writeState(targetSha, refreshed.fetchedAt);
-          return this.activate(refreshed, "disk");
+      const reused = await this.withSnapshotLock(async () => {
+        if (diskState?.sha === targetSha) {
+          const disk = await this.loadFromDisk(false, targetSha);
+          if (disk) {
+            const refreshed: NuvioSnapshot = { ...disk, fetchedAt: Date.now() };
+            await this.writeState(targetSha, refreshed.fetchedAt);
+            return this.activate(refreshed, "disk");
+          }
         }
-      }
 
-      if (this.snapshot && this.snapshot.sha === targetSha) {
-        const reused: NuvioSnapshot = { ...this.snapshot, fetchedAt: Date.now() };
-        this.snapshot = reused;
-        this.lastError = null;
-        await this.writeState(targetSha, reused.fetchedAt);
-        this.logger.info("nuvio_snapshot_reused", {
+        if (this.snapshot && this.snapshot.sha === targetSha) {
+          const active: NuvioSnapshot = { ...this.snapshot, fetchedAt: Date.now() };
+          this.snapshot = active;
+          this.lastError = null;
+          await this.writeState(targetSha, active.fetchedAt);
+          this.logger.info("nuvio_snapshot_reused", {
+            sha: targetSha,
+            source: "active",
+          });
+          return active;
+        }
+        return null;
+      });
+      if (reused) return reused;
+
+      const snapshotData = data ?? (await this.downloadSnapshot(fetchSha));
+      return await this.withSnapshotLock(async () => {
+        const enabledCount = this.enabledEntries(snapshotData.manifest.scrapers).length;
+        const scrapers = await this.evaluateSnapshot(snapshotData);
+        if (enabledCount > 0 && scrapers.length === 0) {
+          throw new Error("no scrapers could be loaded from the new snapshot");
+        }
+
+        await this.persist(targetSha, snapshotData);
+        const snapshot: NuvioSnapshot = {
           sha: targetSha,
-          source: "active",
-        });
-        return reused;
-      }
-
-      if (!data) data = await this.downloadSnapshot(fetchSha);
-      const enabledCount = this.enabledEntries(data.manifest.scrapers).length;
-      const scrapers = await this.evaluateSnapshot(data);
-      if (enabledCount > 0 && scrapers.length === 0) {
-        throw new Error("no scrapers could be loaded from the new snapshot");
-      }
-
-      await this.persist(targetSha, data);
-      const snapshot: NuvioSnapshot = {
-        sha: targetSha,
-        fetchedAt: Date.now(),
-        scrapers,
-        entries: data.manifest.scrapers,
-        dir: this.snapshotDir(targetSha),
-        providerIds: data.manifest.scrapers.map((entry) => entry.id),
-      };
-      await this.writeState(targetSha, snapshot.fetchedAt);
-      this.activate(snapshot, "network");
-      await this.cleanupSnapshots(targetSha);
-      return snapshot;
+          fetchedAt: Date.now(),
+          scrapers,
+          entries: snapshotData.manifest.scrapers,
+          dir: this.snapshotDir(targetSha),
+          providerIds: snapshotData.manifest.scrapers.map((entry) => entry.id),
+        };
+        await this.writeState(targetSha, snapshot.fetchedAt);
+        this.activate(snapshot, "network");
+        await this.cleanupSnapshots(targetSha);
+        return snapshot;
+      });
     } catch (error) {
       const message = errorMessage(error);
-      if (this.snapshot) {
+      return this.withSnapshotLock(async () => {
+        if (this.snapshot) {
+          this.lastError = message;
+          this.logger.warn("nuvio_snapshot_refresh_failed_keeping_active", {
+            error: message,
+          });
+          return this.snapshot;
+        }
+        const bundled = await this.loadBundled(false);
+        if (bundled) {
+          this.logger.warn("nuvio_snapshot_refresh_failed_using_bundled", {
+            error: message,
+          });
+          const active = this.activate(bundled, "bundled");
+          this.lastError = message;
+          return active;
+        }
         this.lastError = message;
-        this.logger.warn("nuvio_snapshot_refresh_failed_keeping_active", {
-          error: message,
+        this.logger.error("nuvio_snapshot_refresh_failed", {
+          error: this.lastError,
         });
         return this.snapshot;
-      }
-      const bundled = await this.loadBundled(false);
-      if (bundled) {
-        this.logger.warn("nuvio_snapshot_refresh_failed_using_bundled", {
-          error: message,
-        });
-        const active = this.activate(bundled, "bundled");
-        this.lastError = message;
-        return active;
-      }
-      this.lastError = message;
-      this.logger.error("nuvio_snapshot_refresh_failed", {
-        error: this.lastError,
       });
-      return this.snapshot;
     }
   }
 
@@ -745,7 +785,6 @@ export class SnapshotManager {
   }
 
   private async evaluateSnapshot(data: SnapshotData): Promise<LoadedScraper[]> {
-    this.loadErrors.clear();
     const compileEntries = this.enabledEntries(data.manifest.scrapers);
     const results = await mapLimit<SnapshotData["entries"][number], LoadResult>(
       compileEntries,
@@ -773,16 +812,15 @@ export class SnapshotManager {
       },
     );
 
+    this.loadErrors.clear();
     const scrapers: LoadedScraper[] = [];
     for (const result of results) {
       if (result.scraper) {
         scrapers.push(result.scraper);
       } else {
-        logScraperFailure(
-          this.logger,
-          result.entry,
-          new Error(result.error ?? "provider load failed"),
-        );
+        const error = result.error ?? "provider load failed";
+        this.loadErrors.set(result.entry.id.toLowerCase(), error);
+        logScraperFailure(this.logger, result.entry, new Error(error));
       }
     }
 
@@ -911,7 +949,19 @@ export class SnapshotManager {
         await ensureDir(path.dirname(target));
         await writeFileAtomic(target, buffer);
       }
-      await writeFileAtomic(path.join(staging, "manifest.json"), data.manifestBytes);
+      const availableEntries = data.manifest.scrapers.filter((entry) =>
+        data.files.has(entry.filename),
+      );
+      const manifestBytes =
+        availableEntries.length === data.manifest.scrapers.length
+          ? data.manifestBytes
+          : Buffer.from(
+              JSON.stringify({
+                ...data.manifest,
+                scrapers: availableEntries,
+              }),
+            );
+      await writeFileAtomic(path.join(staging, "manifest.json"), manifestBytes);
       await fsyncDir(staging);
       if (await fileExists(destination)) {
         backup = `${destination}${TEMP_MARKER}old-${randomInt(0, 0x7fffffff).toString(36)}`;

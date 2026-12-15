@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import {
+  applyForkPatchRules,
   applySa7ForkPatches,
   applyVegaForkPatches,
   patchNuvioProviderCode,
@@ -88,6 +89,32 @@ describe('fork patch applier (fail-soft)', () => {
     expect(await fs.readFile(file, 'utf-8')).toBe(fixture);
     expect(summary.applied).toBe(0);
     expect(warnings.some((w) => w.includes('upstream pattern changed'))).toBe(true);
+  });
+
+  it('skips a rule atomically when an earlier step removes a later find', async () => {
+    const fixture = 'alpha beta gamma';
+    const file = await writeFixture('providers/overlap.js', fixture);
+    const { warnings, logger } = makeLogger();
+
+    const summary = await applyForkPatchRules(
+      tmpDir,
+      [
+        {
+          kind: 'replace',
+          id: 'overlap',
+          relativePath: 'providers/overlap.js',
+          steps: [
+            { find: 'alpha beta', replace: 'alpha' },
+            { find: 'beta', replace: 'gamma' },
+          ],
+        },
+      ],
+      logger,
+    );
+
+    expect(await fs.readFile(file, 'utf-8')).toBe(fixture);
+    expect(summary).toEqual({ applied: 0, alreadyApplied: 0, skipped: 1 });
+    expect(warnings.some((warning) => warning.includes('overlap'))).toBe(true);
   });
 
   it('never throws on a completely missing snapshot tree', async () => {

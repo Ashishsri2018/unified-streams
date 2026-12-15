@@ -138,12 +138,13 @@ export class ProviderSelectionController {
     const bundles = new Map<string, ProviderBundle>();
 
     for (const entry of desired) {
+      const key = entry.value.toLowerCase();
       const existing = snapshot.bundles.get(entry.value);
       if (existing) {
         bundles.set(entry.value, existing);
+        this.loadErrors.delete(key);
         continue;
       }
-      const key = entry.value.toLowerCase();
       try {
         const bundle = await loadProviderBundle(entry, path.join(snapshot.rootDir, entry.value));
         bundles.set(entry.value, bundle);

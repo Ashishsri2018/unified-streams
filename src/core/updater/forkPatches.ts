@@ -48,6 +48,33 @@ export interface ForkPatchSummary {
   skipped: number;
 }
 
+type ReplaceOutcome =
+  | { status: 'applied'; text: string }
+  | { status: 'alreadyApplied' | 'skipped'; missing: number };
+
+function applyReplaceSteps(
+  text: string,
+  steps: readonly ForkPatchStep[],
+): ReplaceOutcome {
+  const missingFinds = steps.filter((step) => !text.includes(step.find)).length;
+  if (missingFinds > 0) {
+    if (steps.every((step) => text.includes(step.replace))) {
+      return { status: 'alreadyApplied', missing: missingFinds };
+    }
+    return { status: 'skipped', missing: missingFinds };
+  }
+
+  let next = text;
+  for (const step of steps) {
+    const idx = next.indexOf(step.find);
+    if (idx === -1) {
+      return { status: 'skipped', missing: 1 };
+    }
+    next = next.slice(0, idx) + step.replace + next.slice(idx + step.find.length);
+  }
+  return { status: 'applied', text: next };
+}
+
 async function applyReplaceRule(
   rootDir: string,
   rule: ForkReplaceRule,
@@ -62,23 +89,16 @@ async function applyReplaceRule(
     return 'skipped';
   }
 
-  const missingFinds = rule.steps.filter((step) => !text.includes(step.find));
-  if (missingFinds.length > 0) {
-    const alreadyApplied = rule.steps.every((step) => text.includes(step.replace));
-    if (alreadyApplied) return 'alreadyApplied';
-    logger.warn(
-      `[fork-patches] ${rule.id}: upstream pattern changed (${missingFinds.length}/${rule.steps.length} steps missing), skipped`,
-    );
-    return 'skipped';
+  const result = applyReplaceSteps(text, rule.steps);
+  if (result.status === 'applied') {
+    await fs.writeFile(filePath, result.text, 'utf-8');
+    return 'applied';
   }
-
-  let next = text;
-  for (const step of rule.steps) {
-    const idx = next.indexOf(step.find);
-    next = next.slice(0, idx) + step.replace + next.slice(idx + step.find.length);
-  }
-  await fs.writeFile(filePath, next, 'utf-8');
-  return 'applied';
+  if (result.status === 'alreadyApplied') return 'alreadyApplied';
+  logger.warn(
+    `[fork-patches] ${rule.id}: upstream pattern changed (${result.missing}/${rule.steps.length} steps missing), skipped`,
+  );
+  return 'skipped';
 }
 
 async function applyDeleteRule(
@@ -525,22 +545,15 @@ export function patchNuvioProviderCode(code: string, providerId: string): NuvioP
   const key = providerId.toLowerCase();
   for (const rule of NUVIO_FORK_PATCH_RULES) {
     if (rule.providerId.toLowerCase() !== key) continue;
-    const missing = rule.steps.filter((step) => !result.code.includes(step.find));
-    if (missing.length > 0) {
-      if (rule.steps.every((step) => result.code.includes(step.replace))) {
-        result.alreadyApplied.push(rule.id);
-      } else {
-        result.skipped.push(rule.id);
-      }
-      continue;
+    const outcome = applyReplaceSteps(result.code, rule.steps);
+    if (outcome.status === 'applied') {
+      result.code = outcome.text;
+      result.applied.push(rule.id);
+    } else if (outcome.status === 'alreadyApplied') {
+      result.alreadyApplied.push(rule.id);
+    } else {
+      result.skipped.push(rule.id);
     }
-    let next = result.code;
-    for (const step of rule.steps) {
-      const idx = next.indexOf(step.find);
-      next = next.slice(0, idx) + step.replace + next.slice(idx + step.find.length);
-    }
-    result.code = next;
-    result.applied.push(rule.id);
   }
   return result;
 }
