@@ -763,6 +763,57 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
     },
   );
 
+  // Force-update runs the gateway scheduler's per-fleet check sequentially
+  // in the background (downloads can take minutes, longer than any proxy
+  // would hold a request open); the overview health refresh shows progress
+  // via each fleet's refreshing/sha state. In-process: no restart and no
+  // new worker route.
+  let fleetUpdateRunning = false;
+  router.post(
+    '/api/update-fleets',
+    express.json({ limit: '8kb' }),
+    async (req, res) => {
+      if (!sameOrigin(req)) {
+        logger.warn('admin.origin_rejected', {
+          origin: req.header('origin')?.slice(0, 200),
+          host: req.header('host'),
+          forwardedHost: req.header('x-forwarded-host'),
+          route: 'fleets_update',
+        });
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+      const scheduler = ctx.scheduler;
+      if (!scheduler) {
+        res.status(503).json({ error: 'fleet updates are not configured' });
+        return;
+      }
+      if (fleetUpdateRunning) {
+        res.status(409).json({ ok: false, error: 'fleet update already running' });
+        return;
+      }
+      fleetUpdateRunning = true;
+      const fleets = ['sa7', 'nuvio', 'vega'] as const;
+      void (async () => {
+        const results: Record<string, boolean> = {};
+        try {
+          for (const fleet of fleets) {
+            try {
+              results[fleet] = await scheduler.checkFleet(fleet);
+            } catch (error) {
+              results[fleet] = false;
+              logger.error('admin.fleets_update_fleet_failed', error, { fleet });
+            }
+          }
+          logger.info('admin.fleets_updated', { results });
+        } finally {
+          fleetUpdateRunning = false;
+        }
+      })();
+      res.status(202).json({ ok: true, started: true, fleets: [...fleets] });
+    },
+  );
+
   router.get('/api/manifest-proxy', (_req, res) => {
     const proxyStore = ctx.manifestProxy?.store;
     if (!proxyStore) {

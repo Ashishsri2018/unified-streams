@@ -810,6 +810,36 @@ if (circuitsResetBtn) {
   });
 }
 
+const fleetsUpdateBtn = document.getElementById("fleets-update");
+if (fleetsUpdateBtn) {
+  fleetsUpdateBtn.addEventListener("click", async () => {
+    if (!window.confirm("Force an immediate update check for all fleets (SA7, then Nuvio, then Vega)? Downloads run in the background and can take a few minutes; unchanged fleets finish quickly.")) return;
+    const statusEl = document.getElementById("fleets-update-status");
+    fleetsUpdateBtn.disabled = true;
+    if (statusEl) statusEl.textContent = "Updating fleets sequentially…";
+    try {
+      const response = await fetch("/admin/api/update-fleets", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}"
+      });
+      const data = await response.json();
+      if (response.status === 401) { window.location.href = "/admin"; return; }
+      if (response.status === 409) {
+        if (statusEl) statusEl.textContent = "Update already running.";
+        return;
+      }
+      if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
+      if (statusEl) statusEl.textContent = "Updating fleets in the background — fleet cards below refresh as each fleet finishes.";
+      await loadHealth();
+    } catch (error) {
+      if (statusEl) statusEl.textContent = "Force update failed: " + (error && error.message ? error.message : String(error));
+    } finally {
+      fleetsUpdateBtn.disabled = false;
+    }
+  });
+}
+
 let providerSortCol = -1;
 let providerSortDir = 1;
 function sortProviderRows(col) {
@@ -1244,6 +1274,8 @@ load();`;
   <div class="section-head">
     <h2>System status</h2>
     <span class="muted" id="health-checked">Checking health...</span>
+    <button type="button" id="fleets-update">Force update fleets</button>
+    <span class="status" id="fleets-update-status"></span>
   </div>
   <div class="settings">
     <div class="setting"><span>Overall</span><strong><span class="badge" id="health-overall"><span class="badge-dot"></span><span>Unknown</span></span></strong></div>

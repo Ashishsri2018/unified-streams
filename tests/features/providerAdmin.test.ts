@@ -152,6 +152,7 @@ describe('provider admin gateway', () => {
     credentialsStore?: ProviderCredentialsStore,
     runtimeConfigStore?: RuntimeConfigStore,
     resetAllCircuits?: () => Record<string, number>,
+    scheduler?: StreamHandlerContext['scheduler'],
   ) {
     const ctx: StreamHandlerContext = {
       cache: new GatewayStreamCache(),
@@ -205,6 +206,7 @@ describe('provider admin gateway', () => {
           }
         : {}),
       ...(resetAllCircuits ? { resetAllCircuits } : {}),
+      ...(scheduler ? { scheduler } : {}),
       adminSettings: {
         instanceProfile: 'generic',
         backendTimeoutMs: 12000,
@@ -752,6 +754,77 @@ describe('provider admin gateway', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, reset: 3, fleets: { sa7: 1, nuvio: 2, vega: 0 } });
     expect(resetAllCircuits).toHaveBeenCalledTimes(1);
+  });
+
+  it('force-updates fleets sequentially in the background via the admin endpoint', async () => {
+    const events: string[] = [];
+    const resolvers: Array<() => void> = [];
+    const checkFleet = vi.fn((fleet: 'sa7' | 'nuvio' | 'vega') => {
+      events.push(`start:${fleet}`);
+      return new Promise<boolean>((resolve) => {
+        resolvers.push(() => {
+          events.push(`end:${fleet}`);
+          resolve(true);
+        });
+      });
+    });
+    const scheduler = {
+      getStatus: vi.fn(),
+      checkFleet,
+    } as unknown as NonNullable<StreamHandlerContext['scheduler']>;
+    const app = makeApp('secret-token', undefined, undefined, undefined, undefined, scheduler);
+    const login = await request(app).post('/admin/login').type('form').send({ token: 'secret-token' });
+    const cookie = login.headers['set-cookie']?.[0] ?? '';
+    const page = await request(app).get('/admin').set('Cookie', cookie);
+    expect(page.text).toContain('id="fleets-update"');
+    expect(page.text).toContain('/admin/api/update-fleets');
+
+    const started = await request(app)
+      .post('/admin/api/update-fleets')
+      .set('Cookie', cookie)
+      .send({});
+    expect(started.status).toBe(202);
+    expect(started.body).toMatchObject({ ok: true, started: true, fleets: ['sa7', 'nuvio', 'vega'] });
+
+    // Only the first fleet is in flight; a second trigger is rejected.
+    await vi.waitFor(() => expect(events).toEqual(['start:sa7']));
+    const conflict = await request(app)
+      .post('/admin/api/update-fleets')
+      .set('Cookie', cookie)
+      .send({});
+    expect(conflict.status).toBe(409);
+
+    // Each next fleet starts only after the previous one resolves.
+    resolvers[0]();
+    await vi.waitFor(() => expect(events).toEqual(['start:sa7', 'end:sa7', 'start:nuvio']));
+    resolvers[1]();
+    await vi.waitFor(() => expect(events).toEqual(['start:sa7', 'end:sa7', 'start:nuvio', 'end:nuvio', 'start:vega']));
+    resolvers[2]();
+    await vi.waitFor(() =>
+      expect(events).toEqual(['start:sa7', 'end:sa7', 'start:nuvio', 'end:nuvio', 'start:vega', 'end:vega']),
+    );
+    expect(checkFleet.mock.calls.map(([fleet]) => fleet)).toEqual(['sa7', 'nuvio', 'vega']);
+
+    // Once finished, a new update can be started again.
+    const again = await request(app)
+      .post('/admin/api/update-fleets')
+      .set('Cookie', cookie)
+      .send({});
+    expect(again.status).toBe(202);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(4));
+    resolvers[3]();
+    await vi.waitFor(() => expect(events.filter((e) => e === 'start:sa7')).toHaveLength(2));
+  });
+
+  it('returns 503 from force update when no scheduler is configured', async () => {
+    const app = makeApp('secret-token');
+    const login = await request(app).post('/admin/login').type('form').send({ token: 'secret-token' });
+    const cookie = login.headers['set-cookie']?.[0] ?? '';
+    const res = await request(app)
+      .post('/admin/api/update-fleets')
+      .set('Cookie', cookie)
+      .send({});
+    expect(res.status).toBe(503);
   });
 
   it('persists timeout overrides, validates search < backend, and clearing restores env', async () => {

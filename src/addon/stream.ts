@@ -64,6 +64,7 @@ export interface StreamHandlerContext {
   metadataResolver?: MetadataResolver;
   scheduler?: {
     getStatus(fleet: 'sa7' | 'nuvio' | 'vega'): WorkerSnapshot;
+    checkFleet(fleet: 'sa7' | 'nuvio' | 'vega'): Promise<boolean>;
   };
   adminToken?: string;
   overridesStore?: ProviderOverridesStore;
