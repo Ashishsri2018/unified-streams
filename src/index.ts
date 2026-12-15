@@ -454,6 +454,7 @@ async function main(): Promise<void> {
       searchTimeoutMs: env.SEARCH_TIMEOUT_MS,
       scraperConcurrency: env.SCRAPER_CONCURRENCY,
       sa7Concurrency: env.SA7_CONCURRENCY,
+      searchConcurrency: env.SEARCH_CONCURRENCY,
       circuitFailureThreshold: env.CIRCUIT_FAILURE_THRESHOLD,
       circuitCooldownMs: env.CIRCUIT_COOLDOWN_MS,
     },

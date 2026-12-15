@@ -198,6 +198,7 @@ describe('provider admin gateway', () => {
                 SEARCH_TIMEOUT_MS: 10000,
                 SCRAPER_CONCURRENCY: 30,
                 SA7_CONCURRENCY: 30,
+                SEARCH_CONCURRENCY: 30,
                 CIRCUIT_FAILURE_THRESHOLD: 3,
                 CIRCUIT_COOLDOWN_MS: 300000,
               }).status,
@@ -211,6 +212,7 @@ describe('provider admin gateway', () => {
         searchTimeoutMs: 10000,
         scraperConcurrency: 30,
         sa7Concurrency: 30,
+        searchConcurrency: 30,
         circuitFailureThreshold: 3,
         circuitCooldownMs: 300000,
       },
@@ -765,6 +767,8 @@ describe('provider admin gateway', () => {
       expect(page.text).toContain('id="runtime-httpTimeoutMs"');
       expect(page.text).toContain('id="runtime-maxStreamsPerProvider"');
       expect(page.text).toContain('id="runtime-maxStreams"');
+      expect(page.text).toContain('id="runtime-searchConcurrency"');
+      expect(page.text).toContain('How many Vega providers are queried at the same time for one query');
       expect(page.text).toContain('Most streams a single provider can return for one query');
       expect(page.text).toContain('Per-request timeout for outbound provider HTTP calls');
       expect(page.text).toContain('Consecutive failures (errors/timeouts) after which a provider circuit breaker opens');
@@ -777,11 +781,12 @@ describe('provider admin gateway', () => {
       const saved = await request(app)
         .post('/admin/api/integrations')
         .set('Cookie', cookie)
-        .send({ backendTimeoutMs: 60000, scraperConcurrency: 50 });
+        .send({ backendTimeoutMs: 60000, scraperConcurrency: 50, searchConcurrency: 25 });
       expect(saved.status).toBe(200);
       expect(saved.body.restartRequired).toBe(true);
       expect(runtimeConfigStore.get().values.backendTimeoutMs).toBe(60000);
       expect(runtimeConfigStore.get().values.scraperConcurrency).toBe(50);
+      expect(runtimeConfigStore.get().values.searchConcurrency).toBe(25);
 
       const invalid = await request(app)
         .post('/admin/api/integrations')
@@ -837,11 +842,13 @@ describe('provider admin gateway', () => {
         SEARCH_TIMEOUT_MS: 30000,
         SCRAPER_CONCURRENCY: 40,
         SA7_CONCURRENCY: 40,
+        SEARCH_CONCURRENCY: 40,
         CIRCUIT_FAILURE_THRESHOLD: 3,
         CIRCUIT_COOLDOWN_MS: 300000,
       });
       expect(resolution.values.backendTimeoutMs).toBeUndefined();
       expect(resolution.values.scraperConcurrency).toBe(50);
+      expect(resolution.values.searchConcurrency).toBe(25);
       expect(resolution.status.fields.backendTimeoutMs).toMatchObject({
         configured: false,
         source: 'cleared',

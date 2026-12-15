@@ -143,6 +143,7 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       HTTP_TIMEOUT_MS: 20000,
       SCRAPER_CONCURRENCY: 30,
       SA7_CONCURRENCY: 30,
+      SEARCH_CONCURRENCY: 30,
       CIRCUIT_FAILURE_THRESHOLD: 3,
       CIRCUIT_COOLDOWN_MS: 300000,
       MAX_STREAMS_PER_PROVIDER: 100,

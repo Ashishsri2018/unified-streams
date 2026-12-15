@@ -42,6 +42,7 @@ export const RUNTIME_CONFIG_FIELDS = [
   'httpTimeoutMs',
   'scraperConcurrency',
   'sa7Concurrency',
+  'searchConcurrency',
   'circuitFailureThreshold',
   'circuitCooldownMs',
   'maxStreamsPerProvider',
@@ -73,6 +74,7 @@ export interface RuntimeConfigValues {
   httpTimeoutMs: number | undefined;
   scraperConcurrency: number | undefined;
   sa7Concurrency: number | undefined;
+  searchConcurrency: number | undefined;
   circuitFailureThreshold: number | undefined;
   circuitCooldownMs: number | undefined;
   maxStreamsPerProvider: number | undefined;
@@ -221,6 +223,7 @@ const NUMBER_FIELDS = new Set<RuntimeConfigField>([
   'httpTimeoutMs',
   'scraperConcurrency',
   'sa7Concurrency',
+  'searchConcurrency',
   'circuitFailureThreshold',
   'circuitCooldownMs',
   'maxStreamsPerProvider',
@@ -248,6 +251,7 @@ export const RuntimeConfigPatchSchema = z.object({
   httpTimeoutMs: HttpTimeoutMsSchema.optional(),
   scraperConcurrency: ConcurrencySchema.optional(),
   sa7Concurrency: ConcurrencySchema.optional(),
+  searchConcurrency: ConcurrencySchema.optional(),
   circuitFailureThreshold: CircuitFailureThresholdSchema.optional(),
   circuitCooldownMs: CircuitCooldownMsSchema.optional(),
   maxStreamsPerProvider: MaxStreamsPerProviderSchema.optional(),
@@ -280,6 +284,7 @@ const ENV_KEYS: Record<RuntimeConfigField, keyof AppEnv> = {
   httpTimeoutMs: 'HTTP_TIMEOUT_MS',
   scraperConcurrency: 'SCRAPER_CONCURRENCY',
   sa7Concurrency: 'SA7_CONCURRENCY',
+  searchConcurrency: 'SEARCH_CONCURRENCY',
   circuitFailureThreshold: 'CIRCUIT_FAILURE_THRESHOLD',
   circuitCooldownMs: 'CIRCUIT_COOLDOWN_MS',
   maxStreamsPerProvider: 'MAX_STREAMS_PER_PROVIDER',
@@ -364,6 +369,7 @@ function emptyStatus(): RuntimeConfigStatus {
       httpTimeoutMs: { configured: false, source: 'unset' },
       scraperConcurrency: { configured: false, source: 'unset' },
       sa7Concurrency: { configured: false, source: 'unset' },
+      searchConcurrency: { configured: false, source: 'unset' },
       circuitFailureThreshold: { configured: false, source: 'unset' },
       circuitCooldownMs: { configured: false, source: 'unset' },
       maxStreamsPerProvider: { configured: false, source: 'unset' },
@@ -416,6 +422,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       httpTimeoutMs: HttpTimeoutMsSchema,
       scraperConcurrency: ConcurrencySchema,
       sa7Concurrency: ConcurrencySchema,
+      searchConcurrency: ConcurrencySchema,
       circuitFailureThreshold: CircuitFailureThresholdSchema,
       circuitCooldownMs: CircuitCooldownMsSchema,
       maxStreamsPerProvider: MaxStreamsPerProviderSchema,
@@ -499,6 +506,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       | 'HTTP_TIMEOUT_MS'
       | 'SCRAPER_CONCURRENCY'
       | 'SA7_CONCURRENCY'
+      | 'SEARCH_CONCURRENCY'
       | 'CIRCUIT_FAILURE_THRESHOLD'
       | 'CIRCUIT_COOLDOWN_MS'
       | 'MAX_STREAMS_PER_PROVIDER'
@@ -526,6 +534,7 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       httpTimeoutMs: undefined,
       scraperConcurrency: undefined,
       sa7Concurrency: undefined,
+      searchConcurrency: undefined,
       circuitFailureThreshold: undefined,
       circuitCooldownMs: undefined,
       maxStreamsPerProvider: undefined,
@@ -718,6 +727,9 @@ export function applyRuntimeConfigToEnv(
   }
   if (managed.has('sa7Concurrency') && typeof values.sa7Concurrency === 'number') {
     env.SA7_CONCURRENCY = values.sa7Concurrency;
+  }
+  if (managed.has('searchConcurrency') && typeof values.searchConcurrency === 'number') {
+    env.SEARCH_CONCURRENCY = values.searchConcurrency;
   }
   if (managed.has('circuitFailureThreshold') && typeof values.circuitFailureThreshold === 'number') {
     env.CIRCUIT_FAILURE_THRESHOLD = values.circuitFailureThreshold;

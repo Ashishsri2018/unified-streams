@@ -43,6 +43,7 @@ export interface AdminRuntimeSettings {
   searchTimeoutMs: number;
   scraperConcurrency: number;
   sa7Concurrency: number;
+  searchConcurrency: number;
   circuitFailureThreshold: number;
   circuitCooldownMs: number;
 }
