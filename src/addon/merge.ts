@@ -51,6 +51,7 @@ const FILTER_REASON_ORDER: StreamFilterReasonCode[] = [
   'resolution-above-max',
   'resolution-below-min',
   'resolution-unknown',
+  'quality-excluded',
 ];
 
 interface MutableReasonSummary {

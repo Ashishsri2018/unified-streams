@@ -4,6 +4,7 @@ import { StreamPipeline } from '../../src/fleets/vega/pipeline/streamHandler.js'
 import type {
   CinemetaApi,
   LoggerLike,
+  Post,
   ProviderBundle,
   ProviderContextLike,
   ProviderRegistryApi,
@@ -314,6 +315,165 @@ describe('vega provider telemetry', () => {
     expect(afterSelection?.ok).toBe(1);
 
     pipeline.dispose();
+  }, 10000);
+
+  it('does not join pre-activation in-flight requests after registry activation', async () => {
+    const config = loadConfig({
+      PORT: '7003',
+      DATA_DIR: '/tmp/vega-telemetry-test',
+      UPDATE_ON_START: 'false',
+      GLOBAL_DEADLINE_MS: '5000',
+      SEARCH_TIMEOUT_MS: '10000',
+      SETTLE_MS: '0',
+      EMPTY_FENCE_MS: '0',
+      STREAM_CACHE_TTL_MS: '0',
+      PROVIDER_CACHE_TTL_MS: '1000',
+    });
+
+    let releaseOldSearch: ((posts: Post[]) => void) | undefined;
+    let markOldSearchStarted: (() => void) | undefined;
+    const oldSearchStarted = new Promise<void>((resolve) => {
+      markOldSearchStarted = resolve;
+    });
+    let oldSearches = 0;
+    let newSearches = 0;
+
+    const oldBundle: ProviderBundle = {
+      entry: {
+        display_name: 'Old Provider',
+        value: 'old-provider',
+        version: '1.0.0',
+        disabled: false,
+      },
+      dir: '/tmp/vega-telemetry-test/old-provider',
+      modules: {
+        posts: {
+          getSearchPosts: () => {
+            oldSearches += 1;
+            const pending = new Promise<Post[]>((resolve) => {
+              releaseOldSearch = resolve;
+            });
+            markOldSearchStarted?.();
+            return pending;
+          },
+        },
+        meta: {
+          getMeta: () => ({
+            imdbId: 'tt1234567',
+            type: 'movie',
+            title: 'Test Movie',
+            year: '2020',
+            linkList: [
+              {
+                directLinks: [{ link: 'https://cdn.test/old.mp4', type: 'movie' }],
+              },
+            ],
+          }),
+        },
+        stream: {
+          getStream: () => [{ link: 'https://cdn.test/old.mp4', quality: '1080p' }],
+        },
+      },
+    };
+
+    const newBundle: ProviderBundle = {
+      entry: {
+        display_name: 'New Provider',
+        value: 'new-provider',
+        version: '1.0.0',
+        disabled: false,
+      },
+      dir: '/tmp/vega-telemetry-test/new-provider',
+      modules: {
+        posts: {
+          getSearchPosts: () => {
+            newSearches += 1;
+            return [{ title: 'Test Movie', link: 'https://example.test/movie' }];
+          },
+        },
+        meta: {
+          getMeta: () => ({
+            imdbId: 'tt1234567',
+            type: 'movie',
+            title: 'Test Movie',
+            year: '2020',
+            linkList: [
+              {
+                directLinks: [{ link: 'https://cdn.test/new.mp4', type: 'movie' }],
+              },
+            ],
+          }),
+        },
+        stream: {
+          getStream: () => [{ link: 'https://cdn.test/new.mp4', quality: '1080p' }],
+        },
+      },
+    };
+
+    const oldSnapshot: ProviderSnapshot = {
+      sha: 'old',
+      rootDir: '/tmp/vega-telemetry-test',
+      urls: {},
+      bundles: new Map([['old-provider', oldBundle]]),
+      createdAt: Date.now(),
+    };
+    const newSnapshot: ProviderSnapshot = {
+      sha: 'new',
+      rootDir: '/tmp/vega-telemetry-test',
+      urls: {},
+      bundles: new Map([['new-provider', newBundle]]),
+      createdAt: Date.now(),
+    };
+
+    let activeSnapshot = oldSnapshot;
+    let activate: ((next: ProviderSnapshot) => void) | undefined;
+    const registry: ProviderRegistryApi = {
+      context: {} as ProviderContextLike,
+      listProviders: () => Array.from(activeSnapshot.bundles.values()),
+      getActiveSnapshot: () => activeSnapshot,
+      acquire: () => ({ snapshot: activeSnapshot, release: () => {} }),
+      onActivate: (listener) => {
+        activate = listener;
+        return () => {
+          if (activate === listener) activate = undefined;
+        };
+      },
+    };
+
+    const cinemeta: CinemetaApi = {
+      getMeta: async () => ({
+        id: 'tt1234567',
+        type: 'movie',
+        name: 'Test Movie',
+        year: '2020',
+      }),
+    };
+
+    const pipeline = new StreamPipeline({
+      config,
+      logger: logger(),
+      registry,
+      cinemeta,
+    });
+
+    try {
+      const first = pipeline.handle({ type: 'movie', imdbId: 'tt1234567' });
+      await oldSearchStarted;
+
+      activeSnapshot = newSnapshot;
+      activate?.(newSnapshot);
+
+      const second = await pipeline.handle({ type: 'movie', imdbId: 'tt1234567' });
+      expect(oldSearches).toBe(1);
+      expect(newSearches).toBe(1);
+      expect(second.map((stream) => stream.url)).toEqual(['https://cdn.test/new.mp4']);
+
+      releaseOldSearch?.([{ title: 'Test Movie', link: 'https://example.test/movie' }]);
+      const firstStreams = await first;
+      expect(firstStreams.map((stream) => stream.url)).toEqual(['https://cdn.test/old.mp4']);
+    } finally {
+      pipeline.dispose();
+    }
   }, 10000);
 
   it('classifies abort/cancel errors as timeouts, not provider errors', async () => {

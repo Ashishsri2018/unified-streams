@@ -372,6 +372,48 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(res.body.streams[0].externalUrl).toMatch(/\/#filters$/);
   });
 
+  it('GET /stream scopes filtered-out notices by request host for source-quality filters', async () => {
+    const filteredWorker = {
+      ...mockWorker,
+      fetchStream: vi.fn().mockResolvedValue({
+        streams: [{ title: 'Movie CAM 720p', url: 'https://cdn.test/cam.mp4' }],
+        outcome: 'ok',
+      }),
+    };
+    const filteredApp = createGatewayApp(
+      {
+        ...ctx,
+        cache: new GatewayStreamCache(),
+        workers: {
+          sa7: filteredWorker,
+          nuvio: filteredWorker,
+          vega: filteredWorker,
+        } as unknown as StreamHandlerContext['workers'],
+      },
+      Date.now(),
+    );
+    const encoded = encodeUserConfig({
+      excludeQualities: ['cam'],
+      backends: ['sa7'],
+    });
+
+    const first = await request(filteredApp)
+      .get(`/${encoded}/stream/movie/tt0111161.json`)
+      .set('X-Forwarded-Host', 'one.example')
+      .set('X-Forwarded-Proto', 'https');
+    expect(first.status).toBe(200);
+    expect(first.headers['x-cache']).toBe('miss');
+    expect(first.body.streams[0].externalUrl).toBe('https://one.example/#filters');
+
+    const second = await request(filteredApp)
+      .get(`/${encoded}/stream/movie/tt0111161.json`)
+      .set('X-Forwarded-Host', 'two.example')
+      .set('X-Forwarded-Proto', 'https');
+    expect(second.status).toBe(200);
+    expect(second.headers['x-cache']).toBe('miss');
+    expect(second.body.streams[0].externalUrl).toBe('https://two.example/#filters');
+  });
+
   it('GET /stream keeps genuinely empty results empty', async () => {
     const emptyWorker = {
       ...mockWorker,

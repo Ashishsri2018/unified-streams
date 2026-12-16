@@ -51,6 +51,7 @@ export interface CoalesceOptions {
 export class GatewayStreamCache<T extends { streams: unknown[] }> {
   private map = new Map<string, CacheEntry<T>>();
   private inFlight = new Map<string, InFlight<T>>();
+  private generation = 0;
   private stats: CacheStats;
   private readonly fullTtlMs: number;
   private readonly partialTtlMs: number;
@@ -151,6 +152,7 @@ export class GatewayStreamCache<T extends { streams: unknown[] }> {
     let entry = this.inFlight.get(key);
     if (!entry) {
       const controller = new AbortController();
+      const generation = this.generation;
       const created: InFlight<T> = {
         controller,
         waiters: 0,
@@ -160,7 +162,9 @@ export class GatewayStreamCache<T extends { streams: unknown[] }> {
       created.promise = (async () => {
         try {
           const result = await fn(controller.signal);
-          this.set(key, result.value, result.isPartial);
+          if (generation === this.generation) {
+            this.set(key, result.value, result.isPartial);
+          }
           return result;
         } finally {
           created.settled = true;
@@ -221,6 +225,7 @@ export class GatewayStreamCache<T extends { streams: unknown[] }> {
   }
 
   clear(): void {
+    this.generation += 1;
     this.map.clear();
     this.inFlight.clear();
     this.stats.size = 0;

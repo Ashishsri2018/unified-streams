@@ -416,6 +416,7 @@ export class StreamPipeline implements StreamHandlerApi {
 
     this.metrics.requests += 1;
     const cacheKey = this.streamCacheKey(parsed);
+    const generation = this.generation;
     const cached = this.streamCache.get(cacheKey);
     if (cached !== undefined) {
       this.metrics.cacheHits += 1;
@@ -423,7 +424,8 @@ export class StreamPipeline implements StreamHandlerApi {
     }
     this.metrics.cacheMisses += 1;
 
-    let entry = this.inFlight.get(cacheKey);
+    const inFlightKey = `${generation}:${cacheKey}`;
+    let entry = this.inFlight.get(inFlightKey);
     if (!entry) {
       const controller = new AbortController();
       const lease = this.registry.acquire();
@@ -432,13 +434,17 @@ export class StreamPipeline implements StreamHandlerApi {
         waiters: 0,
         promise: Promise.resolve({ streams: [], partial: false }),
       };
-      created.promise = this.execute(parsed, cacheKey, controller.signal, lease).finally(
-        () => {
-          if (this.inFlight.get(cacheKey) === created) this.inFlight.delete(cacheKey);
-          lease.release();
-        },
-      );
-      this.inFlight.set(cacheKey, created);
+      created.promise = this.execute(
+        parsed,
+        cacheKey,
+        generation,
+        controller.signal,
+        lease,
+      ).finally(() => {
+        if (this.inFlight.get(inFlightKey) === created) this.inFlight.delete(inFlightKey);
+        lease.release();
+      });
+      this.inFlight.set(inFlightKey, created);
       entry = created;
     }
 
@@ -501,6 +507,7 @@ export class StreamPipeline implements StreamHandlerApi {
   private async execute(
     parsed: StreamRequest,
     cacheKey: string,
+    generation: number,
     workSignal: AbortSignal,
     lease: ReturnType<PipelineDeps["registry"]["acquire"]>,
   ): Promise<StreamResult> {
@@ -529,7 +536,7 @@ export class StreamPipeline implements StreamHandlerApi {
         truncated: false,
         deadlineHit: false,
         lastProgressAt: startedAt,
-        generation: this.generation,
+        generation,
       };
 
       let resolveEarly: ((result: StreamResult) => void) | undefined;

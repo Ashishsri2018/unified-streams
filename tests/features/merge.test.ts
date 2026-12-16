@@ -737,4 +737,40 @@ describe('classifier and merger', () => {
       },
     ]);
   });
+
+  it('orders quality exclusions after configured resolution and size reasons', () => {
+    const filters: StreamFilterConfig = {
+      minRes: null,
+      maxRes: 1080,
+      includeUnknownRes: true,
+      maxSizeGB: null,
+      includeUnknownSize: true,
+      excludeQualities: ['cam'],
+      subtitleMode: 'all',
+      subtitleLangs: [],
+      includeUnknownSubtitleLang: true,
+    };
+    const result = mergeAndFilterStreamsWithReport(
+      [
+        {
+          fleet: 'sa7',
+          streams: [
+            {
+              title: 'Movie CAM 2160p',
+              quality: '2160p',
+              url: 'https://cdn.test/cam-2160.mp4',
+            },
+          ],
+        },
+      ],
+      filters,
+      100,
+    );
+
+    expect(result.streams).toEqual([]);
+    expect(result.filteredByFleet[0]?.reasons.map((reason) => reason.code)).toEqual([
+      'resolution-above-max',
+      'quality-excluded',
+    ]);
+  });
 });

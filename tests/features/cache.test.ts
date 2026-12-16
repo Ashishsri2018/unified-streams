@@ -152,4 +152,50 @@ describe('gateway stream cache', () => {
     expect(cached.hit).toBe(true);
     if (cached.hit) expect(cached.isPartial).toBe(true);
   });
+
+  it('does not let in-flight work repopulate a cleared cache', async () => {
+    const cache = new GatewayStreamCache<{ streams: unknown[] }>();
+    let release!: (value: { value: { streams: unknown[] }; isPartial: boolean }) => void;
+    const pending = cache.coalesce(
+      'clear-inflight',
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    await Promise.resolve();
+
+    cache.clear();
+    release({ value: { streams: [{ url: 'https://test/old.mp4' }] }, isPartial: false });
+    await pending;
+
+    expect(cache.get('clear-inflight').hit).toBe(false);
+  });
+
+  it('does not let pre-clear in-flight work overwrite a fresh entry', async () => {
+    const cache = new GatewayStreamCache<{ streams: unknown[] }>();
+    let release!: (value: { value: { streams: unknown[] }; isPartial: boolean }) => void;
+    const pending = cache.coalesce(
+      'clear-overwrite',
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    await Promise.resolve();
+
+    cache.clear();
+    await cache.coalesce('clear-overwrite', async () => ({
+      value: { streams: [{ url: 'https://test/fresh.mp4' }] },
+      isPartial: false,
+    }));
+    release({ value: { streams: [{ url: 'https://test/old.mp4' }] }, isPartial: false });
+    await pending;
+
+    const cached = cache.get('clear-overwrite');
+    expect(cached.hit).toBe(true);
+    if (cached.hit) {
+      expect(cached.value.streams).toEqual([{ url: 'https://test/fresh.mp4' }]);
+    }
+  });
 });

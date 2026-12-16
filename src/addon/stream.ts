@@ -207,7 +207,10 @@ export async function handleStreamRoute(
       : rawId;
   const policyVersion = ctx.getPolicyVersion?.() ?? ctx.policyVersion;
   const canShowFilterNotice =
-    filterConfig.minRes !== null || filterConfig.maxRes !== null || filterConfig.maxSizeGB !== null;
+    filterConfig.minRes !== null ||
+    filterConfig.maxRes !== null ||
+    filterConfig.maxSizeGB !== null ||
+    (filterConfig.excludeQualities?.length ?? 0) > 0;
   const requestBaseUrl =
     ctx.manifestProxy || ctx.gramCinemaRefresh || canShowFilterNotice
       ? getPublicBaseUrl(req, ctx.publicBaseUrl)
