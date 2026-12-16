@@ -329,7 +329,7 @@ function installPanel(): string {
 
 function providersPanel(): string {
   return `<section class="panel" id="panel-providers" data-panel="providers" aria-labelledby="providers-heading" hidden>
-    ${panelHead('providers-heading', 'Working providers', 'Providers that returned at least one stream since the addon started.')}
+    ${panelHead('providers-heading', 'Working providers', 'Providers that returned at least one stream in the recorded provider stats.')}
     <div class="panel-stack">
       <div class="card">
         <div class="card-head">

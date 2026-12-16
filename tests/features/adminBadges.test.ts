@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { renderAdminPage } from '../../src/addon/adminHtml.js';
 
+type Listener = (event: { target?: unknown }) => void;
+
 interface StubElement {
   innerHTML: string;
   textContent: string;
   value: string;
   style: Record<string, string>;
   disabled: boolean;
-  addEventListener: () => void;
+  listeners: Record<string, Listener[]>;
+  addEventListener: (type: string, listener: Listener) => void;
   querySelectorAll: () => StubElement[];
 }
 
@@ -18,7 +21,7 @@ function getElement(elements: Map<string, StubElement>, id: string): StubElement
 }
 
 async function flush(): Promise<void> {
-  for (let i = 0; i < 10; i += 1) {
+  for (let i = 0; i < 20; i += 1) {
     await Promise.resolve();
   }
 }
@@ -37,7 +40,9 @@ function adminScript(): string {
   return match[1];
 }
 
-async function runAdminScript(): Promise<Map<string, StubElement>> {
+async function runAdminScript(
+  overrideFetch?: (url: string) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> } | undefined>,
+): Promise<Map<string, StubElement>> {
   const elements = new Map<string, StubElement>();
   const document = {
     getElementById(id: string): StubElement {
@@ -49,12 +54,18 @@ async function runAdminScript(): Promise<Map<string, StubElement>> {
         value: '',
         style: {},
         disabled: false,
-        addEventListener: () => undefined,
+        listeners: {},
+        addEventListener(type, listener) {
+          (this.listeners[type] ??= []).push(listener);
+        },
         querySelectorAll: () => [],
       };
       elements.set(id, element);
       return element;
     },
+    addEventListener: () => undefined,
+    querySelector: () => null,
+    querySelectorAll: () => [],
   };
   const catalog = {
     version: 1,
@@ -97,6 +108,8 @@ async function runAdminScript(): Promise<Map<string, StubElement>> {
     ],
   };
   const fetchImpl = async (url: string) => {
+    const override = overrideFetch ? await overrideFetch(url) : undefined;
+    if (override) return override;
     if (url === '/admin/api/catalog') {
       return { ok: true, status: 200, json: async () => catalog };
     }
@@ -125,5 +138,27 @@ describe('admin provider badges', () => {
     expect(html).toContain('updated v1.0.0 \u2192 v2.0.0');
     expect(html).toContain('class="provider-version">v1.2.0</span>');
     expect(html).toContain('class="provider-version">v2.0.0</span>');
+  });
+
+  it('keeps the Cloudflare backup warning after a provider refresh', async () => {
+    const elements = await runAdminScript(async (url) => {
+      if (url === '/admin/api/providers/toggle') {
+        return { ok: true, status: 200, json: async () => ({ ok: true, remoteSaved: false }) };
+      }
+      return undefined;
+    });
+    const rows = getElement(elements, 'provider-rows');
+    const listener = rows.listeners.click?.[0];
+    expect(listener).toBeDefined();
+    const button = {
+      disabled: false,
+      dataset: { fleet: 'nuvio', id: 'alpha', enabled: 'false' },
+    };
+    listener?.({ target: { closest: () => button } });
+    await flush();
+
+    const status = getElement(elements, 'status');
+    expect(status.textContent).toContain('Updated alpha.');
+    expect(status.textContent).toContain('Cloudflare backup failed');
   });
 });

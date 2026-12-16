@@ -24,6 +24,8 @@ describe('shared UI assets', () => {
     expect(UI_JS).toContain('[data-action]');
     expect(UI_JS).toContain('SORT_OPTIONS');
     expect(UI_JS).toContain("sortBy");
+    expect(UI_JS).not.toContain('\n');
+    expect(UI_JS).toContain('[&<>\\x22\\x27]');
     expect(UI_JS_VERSION).toMatch(/^[0-9a-f]{8}$/);
     expect(UI_JS).not.toContain('import ');
   });

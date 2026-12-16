@@ -269,6 +269,15 @@ describe('provider admin gateway', () => {
     expect(authed.text).not.toContain('class="tab-bar"');
     expect(authed.text).toContain('#providers');
     expect(authed.text).toContain('.credential .clear input[type="checkbox"]');
+    expect(authed.text).toContain('body:not(.app) main:has(.app-layout)');
+    expect(authed.text).toContain('applyProviderSort()');
+    expect(authed.text).toContain('loadAdminGroup(group, false)');
+    expect(authed.text).toContain('input.placeholder = state.value');
+    expect(authed.text).toContain('void runProxyTest()');
+    expect(authed.text).toContain('Fleet update status unavailable');
+    const csp = authed.headers['content-security-policy'] ?? '';
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).toContain("form-action 'self'");
   });
 
   it('toggles a provider, persists it, and rejects locked providers', async () => {

@@ -24,7 +24,7 @@ function compactCss(source: string): string {
 }
 
 /** Collapses whitespace outside quoted strings. Regex literals are not tracked,
- * so keep client regexes free of internal whitespace and comment markers. */
+ * so keep client regexes free of quotes, internal whitespace, and comment markers. */
 function compactJs(source: string): string {
   let output = '';
   let quote: string | null = null;

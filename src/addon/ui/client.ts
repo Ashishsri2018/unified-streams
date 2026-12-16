@@ -33,7 +33,7 @@ export const UI_CLIENT_JS = `(function () {
     sources: ['Sources', 'Choose which provider fleets answer stream requests.'],
     filters: ['Filters', 'Filters remove streams. Defaults keep everything.'],
     install: ['Install', 'Your choices are encoded in this link.'],
-    providers: ['Working providers', 'Providers that returned at least one stream since the addon started.']
+    providers: ['Working providers', 'Providers that returned at least one stream in the recorded provider stats.']
   };
   var STORAGE_KEY = 'unified-streams.config.v2';
   var CATALOG_TTL = 15000;
@@ -247,13 +247,31 @@ export const UI_CLIENT_JS = `(function () {
     if (node) node.setAttribute('aria-checked', on ? 'true' : 'false');
   }
 
-  function fillSelect(id, value) {
+  function fillSelect(id, value, customSuffix) {
     var node = byId(id);
     if (!node) return;
     var desired = value === null || value === undefined ? '' : String(value);
     var found = false;
+    var custom = null;
     for (var i = 0; i < node.options.length; i += 1) {
-      if (node.options[i].value === desired) { found = true; break; }
+      var option = node.options[i];
+      if (option.value === desired) found = true;
+      if (option.getAttribute && option.getAttribute('data-custom-option') === 'true') {
+        if (custom === null) custom = option;
+        else if (typeof option.remove === 'function') option.remove();
+      }
+    }
+    if (!found && desired !== '') {
+      if (custom === null) {
+        custom = document.createElement('option');
+        custom.setAttribute('data-custom-option', 'true');
+        node.appendChild(custom);
+      }
+      custom.value = desired;
+      custom.textContent = desired + (customSuffix || '');
+      found = true;
+    } else if (custom !== null && custom.value !== desired && typeof custom.remove === 'function') {
+      custom.remove();
     }
     node.value = found ? desired : '';
   }
@@ -301,8 +319,8 @@ export const UI_CLIENT_JS = `(function () {
 
   function syncControls() {
     var config = state.config;
-    fillSelect('minRes', config.minRes);
-    fillSelect('maxRes', config.maxRes);
+    fillSelect('minRes', config.minRes, 'p');
+    fillSelect('maxRes', config.maxRes, 'p');
     if (byId('maxSizeGB')) byId('maxSizeGB').value = config.maxSizeGB === null ? '' : String(config.maxSizeGB);
     if (byId('sortBy')) byId('sortBy').value = config.sortBy;
     if (byId('subtitleLangs')) byId('subtitleLangs').value = '';
@@ -416,6 +434,10 @@ export const UI_CLIENT_JS = `(function () {
   function markEdited() {
     var banner = byId('config-source-banner');
     if (banner) banner.hidden = true;
+    if (state.configSource !== 'storage') {
+      state.configSource = 'storage';
+      setText('current-source', 'Saved in this browser');
+    }
     saveConfig();
   }
 
@@ -435,6 +457,14 @@ export const UI_CLIENT_JS = `(function () {
       wrap.classList.remove('is-open');
       var button = wrap.querySelector('.help');
       if (button) button.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function closeDrawer() {
+    var layout = document.querySelector('.app-layout');
+    if (layout) layout.removeAttribute('data-nav-open');
+    all('[data-action="open-drawer"]').forEach(function (button) {
+      button.setAttribute('aria-expanded', 'false');
     });
   }
 
@@ -622,11 +652,11 @@ export const UI_CLIENT_JS = `(function () {
     var providers = data && data.providers && typeof data.providers.total === 'number' ? data.providers.total : null;
     setText('kpi-providers', providers === null ? 'Unavailable' : String(providers));
     setText('kpi-providers-hint', providers === null ? 'Health data unavailable' : 'reporting');
-    renderProviders(data);
+    renderProviders(data, state.health.status === 'error');
   }
 
   function escHtml(value) {
-    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+    return String(value == null ? '' : value).replace(/[&<>\\x22\\x27]/g, function (ch) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
     });
   }
@@ -640,9 +670,15 @@ export const UI_CLIENT_JS = `(function () {
     return responded > 0;
   }
 
-  function renderProviders(data) {
+  function renderProviders(data, unavailable) {
     var list = byId('providers-list');
     if (!list) return;
+    if (unavailable) {
+      setText('providers-count', 'Unavailable');
+      list.innerHTML = '<p class="card-note">Live provider status unavailable. Your install link still works.</p>';
+      setText('providers-updated', 'Live status unavailable');
+      return;
+    }
     var stats = data && data.providers && Array.isArray(data.providers.stats) ? data.providers.stats : [];
     var seen = {};
     var names = [];
@@ -734,7 +770,7 @@ export const UI_CLIENT_JS = `(function () {
         var types = entry.types.map(function (type) { return type.toLowerCase(); });
         var group = types.indexOf('anime') !== -1 ? 'Anime'
           : types.indexOf('movie') !== -1 ? 'Movies'
-            : (types.indexOf('series') !== -1 || types.indexOf('tv') !== -1) ? 'Series' : 'Other';
+            : (types.indexOf('series') !== -1 || types.indexOf('tv') !== -1 || types.indexOf('show') !== -1) ? 'Series' : 'Other';
         groups[group].push(entry);
       });
       Object.keys(groups).forEach(function (name) {
@@ -813,7 +849,7 @@ export const UI_CLIENT_JS = `(function () {
       .then(function (data) {
         clearTimeout(catalogTimer);
         if (controller !== state.catalog.controller) return;
-        if (!data || !Array.isArray(data.fleets)) throw new Error('bad catalog');
+        if (!data || data.ok === false || !Array.isArray(data.fleets)) throw new Error('bad catalog');
         state.catalog.status = 'ready';
         state.catalog.fleets = data.fleets;
         state.catalog.error = data.error || null;
@@ -879,11 +915,19 @@ export const UI_CLIENT_JS = `(function () {
   }
 
   function resetAll() {
+    if (saveTimer !== null) {
+      window.clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    try { window.localStorage.removeItem(STORAGE_KEY); } catch (error) { /* storage is optional */ }
     state.config = normalize({});
+    state.configSource = 'default';
     if (byId('config-source-banner')) byId('config-source-banner').hidden = true;
+    setText('current-source', 'Defaults');
     syncControls();
-    updateDerivedOnly();
+    renderDerived();
     showStatus('install-status', 'All settings restored to defaults.');
+    showStatus('overview-install-status', 'All settings restored to defaults.');
   }
 
   function bindEvents() {
@@ -894,16 +938,17 @@ export const UI_CLIENT_JS = `(function () {
       if (action === 'nav') {
         event.preventDefault();
         var tab = trigger.getAttribute('data-tab');
-        var navLayout = document.querySelector('.app-layout');
-        if (navLayout) navLayout.removeAttribute('data-nav-open');
+        closeDrawer();
         setTab(tab, true);
       } else if (action === 'open-drawer') {
         var drawerLayout = document.querySelector('.app-layout');
         if (drawerLayout) {
           var isOpen = drawerLayout.getAttribute('data-nav-open') === 'true';
-          if (isOpen) drawerLayout.removeAttribute('data-nav-open');
-          else drawerLayout.setAttribute('data-nav-open', 'true');
-          trigger.setAttribute('aria-expanded', String(!isOpen));
+          if (isOpen) closeDrawer();
+          else {
+            drawerLayout.setAttribute('data-nav-open', 'true');
+            trigger.setAttribute('aria-expanded', 'true');
+          }
         }
       } else if (action === 'tip') {
         var wrap = trigger.closest ? trigger.closest('.help-wrap') : null;
@@ -1045,14 +1090,26 @@ export const UI_CLIENT_JS = `(function () {
       var target = event.target;
       if (target.closest && target.closest('.help-wrap')) return;
       closeTips();
+      var layout = document.querySelector('.app-layout');
+      if (layout && layout.getAttribute('data-nav-open') === 'true'
+        && !(target.closest && (target.closest('.sidebar') || target.closest('[data-action="open-drawer"]')))) {
+        closeDrawer();
+      }
     });
     document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape') closeTips();
+      if (event.key === 'Escape') {
+        closeTips();
+        closeDrawer();
+      }
     });
     window.addEventListener('hashchange', function () { setTab(tabFromLocation(), false); });
     window.addEventListener('popstate', function () { setTab(tabFromLocation(), false); });
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'hidden' && state.health.controller) state.health.controller.abort();
+      if (document.visibilityState === 'hidden') {
+        if (state.health.controller) state.health.controller.abort();
+        return;
+      }
+      if (state.tab === 'overview' || state.tab === 'sources' || state.tab === 'providers') fetchHealth(false);
     });
     window.addEventListener('beforeunload', function () {
       if (state.catalog.controller) state.catalog.controller.abort();

@@ -273,7 +273,7 @@ function baseCss(): string {
   return `${UI_CSS}
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .section-head h2 { margin: 0; }
-main:has(.app-layout) { max-width: none; margin: 0; padding: 0; }
+body:not(.app) main:has(.app-layout) { max-width: none; margin: 0; padding: 0; }
 .app-layout { grid-template-columns: 240px minmax(0, 1fr); }
 .side-main { padding: 20px clamp(16px, 3vw, 32px) 40px; min-width: 0; }
 button.nav-link { background: none; border: 0; font: inherit; width: 100%; cursor: pointer; text-align: left; }
@@ -695,6 +695,7 @@ function render(fleets, version, stats) {
     }
   }
   providerRows.innerHTML = rows.join("");
+  applyProviderSort();
   countLabel.textContent = total + (total === 1 ? " provider" : " providers");
   applySearch();
 }
@@ -702,7 +703,7 @@ function render(fleets, version, stats) {
 let loadSeq = 0;
 let healthSeq = 0;
 
-async function load() {
+async function load(doneMessage, doneIsError) {
   const seq = ++loadSeq;
   setStatus("Loading catalog...");
   const [catalogResponse, healthResponse] = await Promise.all([
@@ -729,7 +730,7 @@ async function load() {
     const stats = new Map();
     collectStats(health, stats);
     render(data.fleets, data.version, stats);
-    setStatus("Loaded.");
+    setStatus(doneMessage || "Loaded.", Boolean(doneIsError));
   } catch (error) {
     setStatus("Catalog request failed: " + (error && error.message ? error.message : String(error)));
   }
@@ -769,18 +770,26 @@ function startFleetUpdatePoll() {
   fleetUpdatePoll = setInterval(async () => {
     polls += 1;
     const health = await loadHealth();
+    if (health === null) {
+      if (polls < 450) return;
+      stopFleetUpdatePoll();
+      const statusEl = document.getElementById("fleets-update-status");
+      if (statusEl) statusEl.textContent = "Fleet update status unavailable — click Refresh to check progress.";
+      return;
+    }
     if (fleetUpdateActive(health)) {
       idlePolls = 0;
+      if (polls < 450) return;
+      stopFleetUpdatePoll();
+      const statusEl = document.getElementById("fleets-update-status");
+      if (statusEl) statusEl.textContent = "Fleet update is still running — click Refresh to check progress.";
       return;
     }
     idlePolls += 1;
     if (idlePolls < 2 && polls < 450) return;
     stopFleetUpdatePoll();
     const statusEl = document.getElementById("fleets-update-status");
-    if (!statusEl) return;
-    statusEl.textContent = polls >= 450 && idlePolls < 2
-      ? "Fleet update is still running — click Refresh to check progress."
-      : "Fleet update finished.";
+    if (statusEl) statusEl.textContent = "Fleet update finished.";
   }, 2000);
 }
 
@@ -796,8 +805,7 @@ async function toggle(fleet, id, enabled) {
     if (response.status === 401) { window.location.href = "/admin"; return; }
     if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
     const warning = remoteSavedWarning(data);
-    setStatus("Updated " + id + "." + (warning ? " " + warning : ""), Boolean(warning));
-    await load();
+    await load("Updated " + id + "." + (warning ? " " + warning : ""), Boolean(warning));
   } catch (error) {
     setStatus("Update failed: " + (error && error.message ? error.message : String(error)));
   }
@@ -824,8 +832,7 @@ if (resetAllBtn) {
       if (response.status === 401) { window.location.href = "/admin"; return; }
       if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
       const warning = remoteSavedWarning(data);
-      setStatus("Reset " + (data.cleared || 0) + " provider override(s)." + (warning ? " " + warning : ""), Boolean(warning));
-      await load();
+      await load("Reset " + (data.cleared || 0) + " provider override(s)." + (warning ? " " + warning : ""), Boolean(warning));
     } catch (error) {
       setStatus("Reset all failed: " + (error && error.message ? error.message : String(error)));
     }
@@ -888,9 +895,9 @@ if (fleetsUpdateBtn) {
 
 let providerSortCol = -1;
 let providerSortDir = 1;
-function sortProviderRows(col) {
-  if (providerSortCol === col) providerSortDir *= -1;
-  else { providerSortCol = col; providerSortDir = 1; }
+function applyProviderSort() {
+  if (providerSortCol < 0) return;
+  const col = providerSortCol;
   const numericCols = { 6: true, 7: true, 8: true, 9: true, 10: true, 11: true, 12: true, 13: true };
   const rows = Array.from(providerRows.querySelectorAll("tr[data-search]"));
   const keyOf = (row) => {
@@ -915,8 +922,15 @@ function sortProviderRows(col) {
       const label = th.getAttribute("data-label") || th.textContent.replace(/ [▲▼]$/, "");
       th.setAttribute("data-label", label);
       th.textContent = index === col ? label + (providerSortDir > 0 ? " ▲" : " ▼") : label;
+      if (index === col) th.setAttribute("aria-sort", providerSortDir > 0 ? "ascending" : "descending");
+      else th.removeAttribute("aria-sort");
     });
   }
+}
+function sortProviderRows(col) {
+  if (providerSortCol === col) providerSortDir *= -1;
+  else { providerSortCol = col; providerSortDir = 1; }
+  applyProviderSort();
 }
 if (document.querySelectorAll) {
   const providersTable = providerRows.closest ? providerRows.closest("table") : null;
@@ -935,7 +949,6 @@ if (searchClear) {
   });
 }
 updateSearchClear();
-document.getElementById("refresh").addEventListener("click", () => void load());
 document.getElementById("logout").addEventListener("click", async () => {
   await fetch("/admin/logout", { method: "POST" });
   window.location.href = "/admin";
@@ -949,6 +962,17 @@ const proxyUserAgent = document.getElementById("proxy-ua");
 const proxyMode = document.getElementById("proxy-mode");
 const proxyKind = document.getElementById("proxy-kind");
 const proxyStatusLine = document.getElementById("proxy-status");
+
+function syncProxyMode() {
+  if (!proxyKind || !proxyMode) return;
+  const suffix = proxyKind.value === "suffix";
+  proxyMode.disabled = suffix;
+  if (suffix) proxyMode.value = "manifest";
+}
+if (proxyKind && proxyMode) {
+  proxyKind.addEventListener("change", syncProxyMode);
+  syncProxyMode();
+}
 
 function setProxyStatus(message, isError) {
   if (!proxyStatusLine) return;
@@ -1083,6 +1107,12 @@ const adminGroups = ${JSON.stringify(
   })),
 )};
 
+document.getElementById("refresh").addEventListener("click", () => {
+  void load();
+  void loadProxy();
+  for (const group of adminGroups) void loadAdminGroup(group, false);
+});
+
 function renderAdminGroup(group, data) {
   if (!data) return;
   setText(group.id + "-version", data.version !== undefined ? (group.id === "credentials" ? "store" : "config") + " v" + data.version : "");
@@ -1100,10 +1130,18 @@ function renderAdminGroup(group, data) {
     }
     element.textContent = label;
     element.className = "pill " + (state.configured ? "on" : "off");
+    if (spec.type === "number") {
+      const input = document.getElementById(group.prefix + "-" + spec.field);
+      if (input) {
+        input.placeholder = state.value !== undefined
+          ? "Current: " + state.value
+          : "Leave blank to keep current value";
+      }
+    }
   }
 }
 
-async function loadAdminGroup(group) {
+async function loadAdminGroup(group, testProxy = true) {
   const section = document.getElementById(group.id + "-section");
   if (!section) return;
   try {
@@ -1114,7 +1152,7 @@ async function loadAdminGroup(group) {
     renderAdminGroup(group, data);
     if (group.id === "residential") {
       updateProxyHostsLabel(data);
-      await runProxyTest();
+      if (testProxy) await runProxyTest();
     }
   } catch (error) {
     setText(group.id + "-status", group.loadError + ": " + (error && error.message ? error.message : String(error)));
@@ -1151,10 +1189,7 @@ for (const group of adminGroups) {
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data && data.error ? data.error : "HTTP " + response.status);
       renderAdminGroup(group, { version: data.version, fields: data.fields });
-      if (group.id === "residential") {
-        updateProxyHostsLabel({ fields: data.fields });
-        await runProxyTest();
-      }
+      if (group.id === "residential") updateProxyHostsLabel({ fields: data.fields });
       for (const spec of group.fields) {
         const input = document.getElementById(group.prefix + "-" + spec.field);
         const clear = document.getElementById(group.prefix + "-" + spec.field + "-clear");
@@ -1166,6 +1201,7 @@ for (const group of adminGroups) {
         setText(group.id + "-status", warning
           ? warning + " Applies after the next restart."
           : "Saved and backed up to Cloudflare. Applies after the next restart.");
+        void runProxyTest();
       } else {
         setText(group.id + "-status", warning
           ? warning + " Restart the gateway to apply."
@@ -1209,6 +1245,8 @@ function applyProxyTestResult(data) {
   } else {
     stateEl.className = "pill off";
     stateEl.textContent = "failed";
+    if (ipEl) ipEl.textContent = "—";
+    if (latencyEl) latencyEl.textContent = "—";
     if (statusEl) { statusEl.textContent = "Not reachable: " + (data.error || data.message || "check failed") + "."; statusEl.style.color = "var(--bad)"; }
   }
 }
@@ -1225,9 +1263,13 @@ async function runProxyTestOnce() {
     applyProxyTestResult(await response.json());
   } catch (error) {
     const stateEl = document.getElementById("res-proxy-state");
+    const ipEl = document.getElementById("res-proxy-ip");
+    const latencyEl = document.getElementById("res-proxy-latency");
     const checkedEl = document.getElementById("res-proxy-checked");
     if (checkedEl) checkedEl.textContent = new Date().toLocaleTimeString();
     if (stateEl) { stateEl.className = "pill off"; stateEl.textContent = "failed"; }
+    if (ipEl) ipEl.textContent = "—";
+    if (latencyEl) latencyEl.textContent = "—";
     if (statusEl) { statusEl.textContent = "Test error: " + (error && error.message ? error.message : String(error)); statusEl.style.color = "var(--bad)"; }
   }
 }
@@ -1257,21 +1299,36 @@ if (resProxyTestBtn) {
 }
 
 const adminMenuBtn = document.getElementById("admin-menu-btn");
+function closeAdminNav() {
+  const layout = document.querySelector(".app-layout");
+  if (layout) layout.removeAttribute("data-nav-open");
+  if (adminMenuBtn) adminMenuBtn.setAttribute("aria-expanded", "false");
+}
 if (adminMenuBtn) {
   adminMenuBtn.addEventListener("click", () => {
     const layout = document.querySelector(".app-layout");
     if (!layout) return;
     const open = layout.getAttribute("data-nav-open") === "true";
-    if (open) layout.removeAttribute("data-nav-open");
-    else layout.setAttribute("data-nav-open", "true");
-    adminMenuBtn.setAttribute("aria-expanded", String(!open));
+    if (open) closeAdminNav();
+    else {
+      layout.setAttribute("data-nav-open", "true");
+      adminMenuBtn.setAttribute("aria-expanded", "true");
+    }
   });
 }
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeAdminNav();
+});
+document.addEventListener("click", (event) => {
+  const layout = document.querySelector(".app-layout");
+  if (!layout || layout.getAttribute("data-nav-open") !== "true") return;
+  const target = event.target;
+  if (target.closest && (target.closest(".sidebar") || target.closest("#admin-menu-btn"))) return;
+  closeAdminNav();
+});
 
 function activateTab(name) {
-  const layout = document.querySelector(".app-layout");
-  if (layout) layout.removeAttribute("data-nav-open");
-  if (adminMenuBtn) adminMenuBtn.setAttribute("aria-expanded", "false");
+  closeAdminNav();
   document.querySelectorAll("[data-tab]").forEach((panel) => {
     panel.hidden = panel.getAttribute("data-tab") !== name;
   });
@@ -1323,7 +1380,7 @@ load();`;
   <div class="brand">
     <div>
       <h1>Provider admin</h1>
-      <p class="subtitle">Runtime enable/disable across fleets. Changes persist and apply without a restart.</p>
+      <p class="subtitle">Provider toggles apply immediately; credential, proxy, and timeout changes apply after a restart.</p>
     </div>
   </div>
   <div class="actions">
@@ -1424,7 +1481,7 @@ ${timeoutsHtml}
     <div class="setting"><span>System available</span><strong id="mem-sys-available">—</strong></div>
   </div>
 </section>
-<p class="footer">Locked providers are hard-disabled by policy. Providers disabled upstream stay inactive unless listed in <code>adoptUpstreamDisabled</code>. Overrides are stored in DATA_DIR/provider-overrides.json and backed up to this instance's Cloudflare settings row automatically on every change (toggles, credentials, proxy and manifest-proxy settings alike); remote settings take precedence when present at startup, so they are restored after a deploy even on hosts without a persistent disk.</p>
+<p class="footer">Locked providers are hard-disabled by policy. Providers disabled upstream stay inactive unless listed in <code>adoptUpstreamDisabled</code>. Overrides are stored in DATA_DIR/provider-overrides.json and backed up to this instance's Cloudflare settings row automatically on every change (toggles, credentials, proxy and manifest-proxy settings alike). On startup, an existing disk file wins; when no file exists yet, the remote backup restores settings (including on hosts without a persistent disk), then environment defaults fill any remaining gaps.</p>
   </div>
 </div>`,
     scripts,
