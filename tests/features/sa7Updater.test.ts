@@ -151,26 +151,26 @@ describe('SA7 upstream provider updater', () => {
   });
 
   it('force reinstalls the same SHA and applies fork patches', async () => {
-    const unpatched = 'const sTag = `(S0${seasonNum}|Season ${seasonNum})`;';
+    const unpatched = 'const stag = `Season ${seasonNum}`;';
     const root = path.join(tmpDir, 'sa7', 'cb-providers');
     fs.mkdirSync(path.join(root, 'providers'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'manifest.json'), manifestFor(['providers/moviesmod.js']));
+    fs.writeFileSync(path.join(root, 'manifest.json'), manifestFor(['providers/moviesdrive.js']));
     fs.writeFileSync(path.join(root, 'UPSTREAM_COMMIT'), `${sha}\n`);
-    fs.writeFileSync(path.join(root, 'providers', 'moviesmod.js'), unpatched);
+    fs.writeFileSync(path.join(root, 'providers', 'moviesdrive.js'), unpatched);
 
     const fetchImpl = fetchFrom({
-      '/manifest.json': manifestFor(['providers/moviesmod.js']),
-      '/providers/moviesmod.js': unpatched,
+      '/manifest.json': manifestFor(['providers/moviesdrive.js']),
+      '/providers/moviesdrive.js': unpatched,
     });
 
     const skipped = await updateSa7Providers({ dataDir: tmpDir, sha, fetchImpl });
     expect(skipped.changed).toBe(false);
-    expect(fs.readFileSync(path.join(root, 'providers', 'moviesmod.js'), 'utf-8')).toBe(unpatched);
+    expect(fs.readFileSync(path.join(root, 'providers', 'moviesdrive.js'), 'utf-8')).toBe(unpatched);
 
     const forced = await updateSa7Providers({ dataDir: tmpDir, sha, fetchImpl, force: true });
     expect(forced.changed).toBe(true);
-    expect(fs.readFileSync(path.join(root, 'providers', 'moviesmod.js'), 'utf-8')).toContain(
-      '(S${String(seasonNum).padStart(2, "0")}|Season ${seasonNum})',
+    expect(fs.readFileSync(path.join(root, 'providers', 'moviesdrive.js'), 'utf-8')).toContain(
+      'const stag = `Season\\s*0*${seasonNum}(?!\\d)`;',
     );
   });
 

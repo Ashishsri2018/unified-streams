@@ -58,5 +58,8 @@ Session outcomes only. Current behavior: code + `architecture.md`; caveats: `kno
 ### Dec 15
 - **Beamup everything-on:** Beamup profile in `config/providers.json` is no longer duplicate-only/backup — `duplicateMode: "off"` with empty sa7/nuvio/vega deny lists (72 profile-deny + 12 duplicate-derived denials cleared), identical provider policy to Railway. Only the 11 global `locked` providers (and upstream-disabled providers not in `adoptUpstreamDisabled`) stay off; stored `/admin` overrides can still hold individual providers off per instance. `provider-bugs.md` 🔒 Beamup-only markers re-marked ❌ (mitigations that remain are 🛡️). Deployed via push to `main` (CI Beamup deploy).
 
+### Dec 16
+- **Seed refresh to latest upstream + provider-db rebuild (local only — not deployed):** provider-db audit rebuilt outside the repo (`provider-db/2026-12-16`, 154 rows; old `2026-12-10` folder deleted at user request) and bundled seeds refreshed to match: SA7 vendor `0d19649` (29 providers, +`animesky, flixtrz, gokuhd, play4u, rogmovies, tungtube, vegaplay`, −`einthusan, kurage, moviesmod, multimovies, playimdb, puretoons, redflix`), Nuvio snapshot `1dfb4be` (52/52 incl. `zevran`, TungTube), Vega baseline dir renamed to `522d64f` (70 IDs; `cncverse` 1.9, 5 `urls.json` domain changes). Stale `sa7:multimovies`/`sa7:netmirror` duplicate-group entries removed from `config/providers.json`; SA7 overlay rules for removed providers pruned (`forkPatchEpoch` 3→4, remaining 5 SA7 + 17 Vega + 3 Nuvio rules re-verified against new seeds). New providers unreviewed beyond syntax/pattern spot-checks (see `provider-bugs.md`).
+
 ## Attribution
 SA7 ANI / cb-providers (GPL-3.0), Nuvio Plugin / eclipsia (MIT), Vega Providers / Zenda-Cross (MIT) — licenses retained.

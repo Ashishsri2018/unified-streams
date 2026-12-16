@@ -91,17 +91,11 @@
       ],
       "vega": [
         "multi"
-      ],
-      "sa7": [
-        "multimovies"
       ]
     },
     "netmirror": {
       "nuvio": [
         "soryn"
-      ],
-      "sa7": [
-        "netmirror"
       ]
     },
     "moviebox": {

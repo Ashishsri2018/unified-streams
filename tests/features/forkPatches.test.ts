@@ -194,29 +194,19 @@ describe('fork patch applier (fail-soft)', () => {
   });
 
   it('patches real SA7 vendor files and keeps them syntactically valid', async () => {
-    for (const id of ['moviesdrive', 'moviesmod', 'hdhub4u', 'multimovies', 'kurage', 'castle', 'anizen']) {
+    for (const id of ['moviesdrive', 'hdhub4u', 'castle', 'anizen']) {
       await writeFixture(`providers/${id}.js`, await fs.readFile(vendorProvider(id), 'utf-8'));
     }
     const { logger } = makeLogger();
 
     const summary = await applySa7ForkPatches(tmpDir, logger);
-    expect(summary.applied).toBe(8);
+    expect(summary.applied).toBe(5);
 
     const moviesdrive = await fs.readFile(path.join(tmpDir, 'providers/moviesdrive.js'), 'utf-8');
     expect(moviesdrive).toContain('Season\\s*0*${seasonNum}(?!\\d)');
 
-    const moviesmod = await fs.readFile(path.join(tmpDir, 'providers/moviesmod.js'), 'utf-8');
-    expect(moviesmod).toContain('(S${String(seasonNum).padStart(2, "0")}|Season ${seasonNum})');
-
     const hdhub4u = await fs.readFile(path.join(tmpDir, 'providers/hdhub4u.js'), 'utf-8');
     expect(hdhub4u).toContain('} else {\n            domainCacheTimestamp = now;');
-
-    const multimovies = await fs.readFile(path.join(tmpDir, 'providers/multimovies.js'), 'utf-8');
-    expect(multimovies).toContain('const titleOk');
-    expect(multimovies).toContain('if (!titleOk || !yearOk) continue;');
-
-    const kurage = await fs.readFile(path.join(tmpDir, 'providers/kurage.js'), 'utf-8');
-    expect(kurage).toContain('if (!server || typeof server.url !== "string" || !server.url) return;');
 
     const castle = await fs.readFile(path.join(tmpDir, 'providers/castle.js'), 'utf-8');
     expect(castle).toContain('episodes[0] && episodes[0].id != null ? episodes[0].id.toString() : null');
@@ -229,7 +219,7 @@ describe('fork patch applier (fail-soft)', () => {
     expect(anizen).not.toContain('ul.ep-range a, a[data-ids]');
     expect(anizen).toContain("__none__");
 
-    for (const id of ['moviesdrive', 'moviesmod', 'hdhub4u', 'multimovies', 'kurage', 'castle', 'anizen']) {
+    for (const id of ['moviesdrive', 'hdhub4u', 'castle', 'anizen']) {
       const code = await fs.readFile(path.join(tmpDir, `providers/${id}.js`), 'utf-8');
       expect(() => new vm.Script(code), id).not.toThrow();
     }

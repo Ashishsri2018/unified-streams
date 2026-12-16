@@ -1,27 +1,16 @@
 function getStreams(tmdbId, mediaType, season, episode) {
     var BASE_URL = "https://vidnest.fun";
-    var API_BASE = BASE_URL.replace("://", "://new.");
+    var API_BASE = "https://promox.vidnest.fun";
     var REFERER = BASE_URL + "/";
     var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
     var IS_TV = typeof setTimeout === "undefined" && typeof TextEncoder === "undefined" && typeof crypto === "undefined";
-    var WORKERS = [
-        "https://long-night-d802.streamed-5.workers.dev",
-        "https://blue-bush-5977.streamed-7.workers.dev",
-        "https://rapid-heart-03c8.streamed-4.workers.dev",
-        "https://super-flower-9c85.streamed-2.workers.dev",
-        "https://flat-sky-cf20.streamed-850.workers.dev",
-        "https://vidrift-cf.streamed-8.workers.dev"
-    ];
     var SERVERS = [
-        { path: "onehd", displayName: "Alfa" },
         { path: "flixhq", displayName: "Beta" },
         { path: "yflix", displayName: "Catflix" },
-        { path: "allmovies", displayName: "Delta" },
         { path: "rogflix", displayName: "Filxer" },
         { path: "vidzee", displayName: "Gama" },
         { path: "ophim", displayName: "Lamda" },
-        { path: "rpmvid", displayName: "Prime" },
-        { path: "nextgencloudfabric", displayName: "Zeta" }
+        { path: "primesrc", displayName: "Prime" }
     ];
     var LANG_LABELS = {
         "original": "Original Audio",
@@ -310,9 +299,6 @@ function getStreams(tmdbId, mediaType, season, episode) {
                 if (payload && Number(payload.v) === 2 && typeof payload.d === "string") {
                     return JSON.parse(decryptResponse(payload.d, payload.n));
                 }
-                if (payload && payload.encrypted && typeof payload.data === "string") {
-                    return JSON.parse(decodeUtf8(decodeBase64(payload.data, "RB0fpH8ZEyVLkv7c2i6MAJ5u3IKFDxlS1NTsnGaqmXYdUrtzjwObCgQP94hoeW+/")));
-                }
                 return payload;
             }, function () {
                 return null;
@@ -334,20 +320,6 @@ function getStreams(tmdbId, mediaType, season, episode) {
                 headers: source.headers && typeof source.headers === "object" ? source.headers : sharedHeaders
             };
         });
-    }
-
-    function resolveRelayedPlaylist(relativePath, startIndex) {
-        function attempt(i) {
-            if (i >= 3) return Promise.resolve(null);
-            var playlistUrl = WORKERS[(startIndex + i) % WORKERS.length] + relativePath;
-            return fetchText(playlistUrl, { "User-Agent": USER_AGENT }).then(function (response) {
-                if (response && (response.status === 200 || response.status === 206) && /^\s*#EXTM3U/.test(response.text)) {
-                    return { url: playlistUrl, text: response.text };
-                }
-                return attempt(i + 1);
-            });
-        }
-        return attempt(0);
     }
 
     function detectQuality(text) {
@@ -477,13 +449,13 @@ function getStreams(tmdbId, mediaType, season, episode) {
         serverResults.forEach(function (result) {
             if (!result || !result.payload) return;
             (Array.isArray(result.payload.subtitles) ? result.payload.subtitles : []).forEach(function (subtitle) {
-                if (!subtitle || !subtitle.url) return;
+                if (!subtitle || !subtitle.url || !/^https?:/i.test(String(subtitle.url))) return;
                 var language = String(subtitle.lang || subtitle.label || "Subtitle").replace(/\s+\d+$/, "").trim();
                 if (seen[language]) return;
                 seen[language] = true;
                 var url = String(subtitle.url);
                 subtitles.push({
-                    url: /^https?:/i.test(url) ? url : WORKERS[0] + (url.charAt(0) === "/" ? "" : "/") + url,
+                    url: url,
                     language: language,
                     name: language
                 });
@@ -513,47 +485,23 @@ function getStreams(tmdbId, mediaType, season, episode) {
             headers: sanitizeHeaders(entry.headers),
             isOriginalAudio: !language || languageKey === "original",
             rank: rank,
-            isRelayed: false,
             isUnverified: false,
             playlistText: "",
             totalBytes: 0
         };
     }
 
-    function relay(candidate, startIndex) {
-        var relativePath = candidate.url.charAt(0) === "/" ? candidate.url : "/" + candidate.url;
-        return resolveRelayedPlaylist(relativePath, startIndex).then(function (playlist) {
-            if (!playlist) return null;
-            candidate.url = playlist.url;
-            candidate.playlistText = playlist.text;
-            candidate.headers = { "User-Agent": USER_AGENT };
-            candidate.isRelayed = true;
-            return candidate;
-        });
-    }
-
     function gather(serverResults) {
-        var direct = [];
-        var relays = [];
-        var nextRelayIndex = Math.floor(Math.random() * WORKERS.length);
+        var candidates = [];
         serverResults.forEach(function (result) {
             if (!result || !result.payload) return;
             extractStreamEntries(result.payload).slice(0, 6).forEach(function (entry) {
-                if (/\/embed[\/.]|embed\.php/i.test(entry.url)) return;
+                if (!/^https?:/i.test(entry.url) || /\/embed[\/.]|embed\.php/i.test(entry.url)) return;
                 var candidate = toCandidate(entry, result.server);
-                if (!candidate) return;
-                if (/^https?:/i.test(entry.url)) {
-                    direct.push(candidate);
-                    return;
-                }
-                relays.push({ candidate: candidate, index: nextRelayIndex++ });
+                if (candidate) candidates.push(candidate);
             });
         });
-        return runAll(relays, function (item) {
-            return relay(item.candidate, item.index);
-        }).then(function (relayed) {
-            return direct.concat(relayed.filter(Boolean));
-        });
+        return Promise.resolve(candidates);
     }
 
     function select(candidates, checks, runtimeMinutes) {
@@ -639,7 +587,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
             if (!candidates.length) return [];
             var subtitles = collectSubtitles(serverResults);
             return runAll(candidates, function (candidate) {
-                return candidate.isRelayed ? Promise.resolve({ verdict: "ok" }) : checkStreamAvailability(candidate);
+                return checkStreamAvailability(candidate);
             }).then(function (checks) {
                 return toStreams(select(candidates, checks, runtimeMinutes), subtitles);
             });

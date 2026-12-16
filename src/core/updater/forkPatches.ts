@@ -14,7 +14,7 @@ import path from 'node:path';
 // force-reinstalls the SA7 snapshot once when they differ, so installs made
 // before a patch existed still get patched even if the upstream SHA is
 // unchanged. Vega patches apply at snapshot load, so Vega needs no epoch.
-export const FORK_PATCH_EPOCH = 3;
+export const FORK_PATCH_EPOCH = 4;
 
 export interface ForkPatchLogger {
   warn(message: string): void;
@@ -366,19 +366,6 @@ export const SA7_FORK_PATCH_RULES: ForkPatchRule[] = [
   },
   {
     kind: 'replace',
-    id: 'sa7-moviesmod-season-format',
-    relativePath: 'providers/moviesmod.js',
-    steps: [
-      {
-        // `(S0${seasonNum}|...` renders S010 for season 10, which never
-        // matches S10-labelled entries and falls back positionally.
-        find: '(S0${seasonNum}|Season ${seasonNum})',
-        replace: '(S${String(seasonNum).padStart(2, "0")}|Season ${seasonNum})',
-      },
-    ],
-  },
-  {
-    kind: 'replace',
     id: 'sa7-hdhub4u-domain-cache-ts',
     relativePath: 'providers/hdhub4u.js',
     steps: [
@@ -388,41 +375,6 @@ export const SA7_FORK_PATCH_RULES: ForkPatchRule[] = [
         find: '            domainCacheTimestamp = now;\n          }\n        }',
         replace:
           '            domainCacheTimestamp = now;\n          } else {\n            domainCacheTimestamp = now;\n          }\n        }',
-      },
-    ],
-  },
-  {
-    kind: 'replace',
-    id: 'sa7-multimovies-title-year-gate',
-    relativePath: 'providers/multimovies.js',
-    steps: [
-      {
-        // First type-matching search result was accepted with no title/year
-        // check. Require a title match (when the candidate carries one) and
-        // reject year mismatches; with no candidate title, fall back to the
-        // previous first-result behavior.
-        find: '        if (data.type === targetType) {\n          if (!selected)\n            selected = data;',
-        replace:
-          '        if (data.type === targetType) {\n' +
-          '          const candTitle = String(data.title || data.name || "").toLowerCase().replace(/[^a-z0-9 ]/gi, " ").replace(/\\s+/g, " ").trim();\n' +
-          '          const wantTitle = String(meta.title || "").toLowerCase().replace(/[^a-z0-9 ]/gi, " ").replace(/\\s+/g, " ").trim();\n' +
-          '          const titleOk = !candTitle || !wantTitle || candTitle === wantTitle || candTitle.includes(wantTitle) || wantTitle.includes(candTitle);\n' +
-          '          const yearOk = !(data.year && meta.year && String(data.year) !== String(meta.year));\n' +
-          '          if (!titleOk || !yearOk) continue;\n' +
-          '          if (!selected)\n            selected = data;',
-      },
-    ],
-  },
-  {
-    kind: 'replace',
-    id: 'sa7-kurage-server-url-guard',
-    relativePath: 'providers/kurage.js',
-    steps: [
-      {
-        // `server.url.startsWith` threw on server entries without a URL,
-        // discarding the provider's whole result.
-        find: 'servers.forEach((server) => {',
-        replace: 'servers.forEach((server) => {\n          if (!server || typeof server.url !== "string" || !server.url) return;',
       },
     ],
   },

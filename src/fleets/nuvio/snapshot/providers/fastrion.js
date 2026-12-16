@@ -2,9 +2,13 @@ function getStreams(tmdbId, mediaType, season, episode) {
     var PROVIDER = "SweetFox";
     var VO_API = "https://api.eclipsia-nouveau.workers.dev";
     var PF_API = "https://punkflix.net";
-    var VQ_API = "https://q.vidgold.vip";
+    var VG_API = "https://q.vidgold.vip";
+    var BF_API = "https://media.bikiniflix.xyz";
     var PF_ORIGIN = "https://player.cinezo.live";
-    var VQ_ORIGIN = "https://player.vidqueen.st";
+    var VG_ORIGIN = "https://player.vidqueen.st";
+    var BF_ORIGIN = "https://bikiniflix.xyz";
+    var TMDB_API = "https://api.themoviedb.org/3";
+    var TMDB_KEY = (typeof TMDB_API_KEY !== "undefined" && TMDB_API_KEY) || "307b7b8ef035c6aa336900aef4e203bd";
     var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
     var IS_TV = typeof setTimeout === "undefined" && typeof TextEncoder === "undefined" && typeof crypto === "undefined";
     var SORT = { "2160p": 4, "1440p": 3, "1080p": 2, "720p": 1 };
@@ -58,6 +62,16 @@ function getStreams(tmdbId, mediaType, season, episode) {
             });
     }
 
+    function fetchText(url, headers) {
+        return fetch(url, { headers: headers })
+            .then(function (r) {
+                return r.ok ? r.text() : null;
+            })
+            .then(null, function () {
+                return null;
+            });
+    }
+
     function qualityOf(res) {
         var m = /^(\d+)x(\d+)$/.exec(res || "");
         if (!m) return "1080p";
@@ -84,8 +98,8 @@ function getStreams(tmdbId, mediaType, season, episode) {
         return out;
     }
 
-    function createStream(source, url, quality, headers, subtitles) {
-        var label = (IS_TV && mediaType === "tv" ? "" : sortTag(quality)) + PROVIDER + " \u2022 " + source;
+    function createStream(source, url, quality, headers, subtitles, provider) {
+        var label = (IS_TV && mediaType === "tv" ? "" : sortTag(quality)) + (provider || PROVIDER) + " \u2022 " + source;
         var stream = {
             name: label,
             title: label,
@@ -161,7 +175,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
             servers,
             function (server) {
                 return fetchJson(
-                    VQ_API + "/" + (isTv ? "tv?id=" + id + "&season=" + s + "&episode=" + e : "movie?id=" + id) + "&mode=json&sources=" + server.key,
+                    VG_API + "/" + (isTv ? "tv?id=" + id + "&season=" + s + "&episode=" + e : "movie?id=" + id) + "&mode=json&sources=" + server.key,
                     {
                         "User-Agent": USER_AGENT,
                         Accept: "*/*",
@@ -169,8 +183,8 @@ function getStreams(tmdbId, mediaType, season, episode) {
                         "Sec-Fetch-Site": "cross-site",
                         "Sec-Fetch-Mode": "cors",
                         "Sec-Fetch-Dest": "empty",
-                        Origin: VQ_ORIGIN,
-                        Referer: VQ_ORIGIN + "/"
+                        Origin: VG_ORIGIN,
+                        Referer: VG_ORIGIN + "/"
                     }
                 ).then(function (data) {
                     if (!data) return null;
@@ -179,8 +193,8 @@ function getStreams(tmdbId, mediaType, season, episode) {
                         ? [
                             createStream("VidQueen \u2022 " + (src.label || server.name), src.url, "1080p", {
                                 "User-Agent": USER_AGENT,
-                                Origin: VQ_ORIGIN,
-                                Referer: VQ_ORIGIN + "/"
+                                Origin: VG_ORIGIN,
+                                Referer: VG_ORIGIN + "/"
                             })
                         ]
                         : [];
@@ -191,6 +205,46 @@ function getStreams(tmdbId, mediaType, season, episode) {
                 return a.concat(b || []);
             }, []);
         });
+    }
+
+    function fetchBikiniflix(id, isTv, s, e) {
+        var headers = { "User-Agent": USER_AGENT, Origin: BF_ORIGIN, Referer: BF_ORIGIN + "/" };
+        return fetchJson(TMDB_API + "/" + (isTv ? "tv/" : "movie/") + id + "?api_key=" + TMDB_KEY)
+            .then(function (meta) {
+                var year = String((meta && (meta.release_date || meta.first_air_date)) || "").slice(0, 4);
+                return fetchJson(
+                    BF_API + "/source1/" + (isTv ? "tv/" + id + "/" + s + "/" + e : "movie/" + id) +
+                    "?format=png&title=" + encodeURIComponent((meta && (meta.title || meta.name)) || "Unknown") +
+                    (/^\d{4}$/.test(year) ? "&year=" + year : ""),
+                    headers
+                );
+            })
+            .then(function (answer) {
+                if (!answer || !/^\/asset\/bikini1\/[\w-]+(?:\.m3u8)?$/.test(answer.url)) return [];
+                if (answer.encoded != null && answer.encoded !== "none") return [];
+                var playlist = BF_API + answer.url;
+                return fetchText(playlist, headers).then(function (text) {
+                    if (!/^\s*#EXTM3U/.test(text || "")) return [];
+                    var re = /RESOLUTION=(\d+)x(\d+)/g;
+                    var top = "";
+                    var height = 0;
+                    var m;
+                    while ((m = re.exec(text)) !== null) {
+                        if (+m[2] > height) {
+                            height = +m[2];
+                            top = m[1] + "x" + m[2];
+                        }
+                    }
+                    var subtitles = [].concat(answer.captions || [])
+                        .filter(function (c) {
+                            return c && /^\/asset\/bikini1\/[\w-]+$/.test(c.url);
+                        })
+                        .map(function (c) {
+                            return { url: BF_API + c.url, language: String(c.language || c.label || "Unknown"), name: String(c.label || c.language || "Unknown"), headers: headers };
+                        });
+                    return [createStream("Server I", playlist, qualityOf(top), headers, subtitles, "BikiniFlix")];
+                });
+            });
     }
 
     function buildQuery() {
@@ -206,7 +260,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
     var query = buildQuery();
     if (!query) return Promise.resolve([]);
 
-    return runAll([fetchPunkflix, fetchVidout, fetchVidqueen], function (f) {
+    return runAll([fetchPunkflix, fetchVidout, fetchVidqueen, fetchBikiniflix], function (f) {
         return safe(function () {
             return f(query.id, query.isTv, query.s, query.e);
         });
