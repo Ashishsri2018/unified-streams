@@ -1320,6 +1320,68 @@ describe('manifest proxy admin endpoints', () => {
     }
   });
 
+  it('shows proxy feedback in the proxy tab and clears the add form only on success', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const app = makeApp(store, runtime(store, { fetchImpl: vi.fn() as unknown as typeof fetch }), 'admin');
+      const cookie = await login(app);
+      const page = await request(app).get('/admin').set('Cookie', cookie);
+      expect(page.status).toBe(200);
+      expect(page.text).toContain('id="proxy-status"');
+      expect(page.text).toContain('function setProxyStatus');
+      expect(page.text).toContain('const ok = await proxyAction');
+      expect(page.text).toContain('if (!ok) return;');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('maps manifest proxy validation, not-found, and persistence errors to distinct statuses', async () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const app = makeApp(store, runtime(store, { fetchImpl: vi.fn() as unknown as typeof fetch }), 'admin');
+      const cookie = await login(app);
+
+      const suffix = store.add({ match: 'https://example.com/', matchKind: 'suffix' });
+      const suffixFull = await request(app)
+        .post('/admin/api/manifest-proxy/mode')
+        .set('Cookie', cookie)
+        .send({ id: suffix.id, mode: 'full' });
+      expect(suffixFull.status).toBe(400);
+      expect(suffixFull.body.error).toContain('manifest mode');
+
+      const missingToggle = await request(app)
+        .post('/admin/api/manifest-proxy/toggle')
+        .set('Cookie', cookie)
+        .send({ id: 'missing-entry', enabled: false });
+      expect(missingToggle.status).toBe(404);
+
+      const addSpy = vi.spyOn(store, 'add').mockImplementationOnce(() => {
+        throw new Error('disk full');
+      });
+      const addFailed = await request(app)
+        .post('/admin/api/manifest-proxy/add')
+        .set('Cookie', cookie)
+        .send({ match: 'https://cdn.example.com/' });
+      expect(addFailed.status).toBe(500);
+      expect(addFailed.body.error).toBe('Failed to add manifest proxy entry');
+      addSpy.mockRestore();
+
+      const removeSpy = vi.spyOn(store, 'remove').mockImplementationOnce(() => {
+        throw new Error('disk full');
+      });
+      const removeFailed = await request(app)
+        .post('/admin/api/manifest-proxy/remove')
+        .set('Cookie', cookie)
+        .send({ id: suffix.id });
+      expect(removeFailed.status).toBe(500);
+      expect(removeFailed.body.error).toBe('Failed to remove manifest proxy entry');
+      removeSpy.mockRestore();
+    } finally {
+      cleanup();
+    }
+  });
+
   it('adds, toggles, removes, and backs up entries', async () => {
     const { dir, store, cleanup } = tempStore();
     try {

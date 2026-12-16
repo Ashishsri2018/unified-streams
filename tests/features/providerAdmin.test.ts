@@ -212,6 +212,7 @@ describe('provider admin gateway', () => {
         backendTimeoutMs: 12000,
         globalDeadlineMs: 13000,
         searchTimeoutMs: 10000,
+        httpTimeoutMs: 20000,
         scraperConcurrency: 30,
         sa7Concurrency: 30,
         searchConcurrency: 30,
@@ -877,6 +878,10 @@ describe('provider admin gateway', () => {
       expect(page.text).toContain('id="integrations-section" data-tab="proxy"');
       expect(page.text).toContain('Stream proxy via Cloudflare (segments &amp; manifests)');
       expect(page.text).toContain('Addon egress proxy (residential IP)');
+      expect(page.text).not.toContain('style="margin-bottom:14px"');
+      expect(page.text).toContain('class="search-bar residential-live" id="residential-live"');
+      expect(page.text).toMatch(/id="residential-residentialProxyTimeoutMs"[^>]*min="1000"/);
+      expect(page.text).toContain('remoteSavedWarning(data)');
 
       const saved = await request(app)
         .post('/admin/api/integrations')
@@ -917,6 +922,21 @@ describe('provider admin gateway', () => {
       expect(runtimeConfigStore.get().values.maxStreamsPerProvider).toBe(50);
       expect(runtimeConfigStore.get().values.maxStreams).toBe(500);
 
+      const blockedClear = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ backendTimeoutMs: null });
+      expect(blockedClear.status).toBe(400);
+      expect(blockedClear.body.error).toContain('httpTimeoutMs');
+      expect(runtimeConfigStore.get().values.backendTimeoutMs).toBe(60000);
+
+      const clearedHttp = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ httpTimeoutMs: null });
+      expect(clearedHttp.status).toBe(200);
+      expect(runtimeConfigStore.get().values.httpTimeoutMs).toBeNull();
+
       const cleared = await request(app)
         .post('/admin/api/integrations')
         .set('Cookie', cookie)
@@ -953,6 +973,57 @@ describe('provider admin gateway', () => {
         configured: false,
         source: 'cleared',
       });
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates cleared timeout overrides against env fallbacks', async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-timeout-fallbacks-'));
+    try {
+      const runtimeConfigStore = createRuntimeConfigStore({ dataDir: configDir });
+      runtimeConfigStore.load();
+      const app = makeApp('secret-token', undefined, undefined, runtimeConfigStore);
+      const login = await request(app)
+        .post('/admin/login')
+        .type('form')
+        .send({ token: 'secret-token' });
+      const cookie = login.headers['set-cookie']?.[0] ?? '';
+
+      runtimeConfigStore.update({ backendTimeoutMs: 90000, searchTimeoutMs: 40000 });
+      const blockedSearchFallback = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ backendTimeoutMs: null });
+      expect(blockedSearchFallback.status).toBe(400);
+      expect(blockedSearchFallback.body.error).toContain('searchTimeoutMs');
+      expect(runtimeConfigStore.get().values.backendTimeoutMs).toBe(90000);
+
+      runtimeConfigStore.update({ backendTimeoutMs: 9000, searchTimeoutMs: 5000 });
+      const blockedSearchEnvFallback = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ searchTimeoutMs: null });
+      expect(blockedSearchEnvFallback.status).toBe(400);
+      expect(blockedSearchEnvFallback.body.error).toContain('searchTimeoutMs');
+      expect(runtimeConfigStore.get().values.searchTimeoutMs).toBe(5000);
+
+      runtimeConfigStore.update({ backendTimeoutMs: 15000, httpTimeoutMs: 10000 });
+      const blockedHttpEnvFallback = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ httpTimeoutMs: null });
+      expect(blockedHttpEnvFallback.status).toBe(400);
+      expect(blockedHttpEnvFallback.body.error).toContain('httpTimeoutMs');
+      expect(runtimeConfigStore.get().values.httpTimeoutMs).toBe(10000);
+
+      runtimeConfigStore.update({ backendTimeoutMs: 90000, searchTimeoutMs: 8000 });
+      const allowedClear = await request(app)
+        .post('/admin/api/integrations')
+        .set('Cookie', cookie)
+        .send({ backendTimeoutMs: null });
+      expect(allowedClear.status).toBe(200);
+      expect(runtimeConfigStore.get().values.backendTimeoutMs).toBeNull();
     } finally {
       fs.rmSync(configDir, { recursive: true, force: true });
     }

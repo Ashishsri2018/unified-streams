@@ -134,6 +134,23 @@ async function startFleets(
 async function main(): Promise<void> {
   const env = loadAppEnv();
   const startedAt = Date.now();
+  const baseAdminSettings = {
+    instanceProfile: env.INSTANCE_PROFILE,
+    backendTimeoutMs: env.BACKEND_TIMEOUT_MS,
+    globalDeadlineMs: env.GLOBAL_DEADLINE_MS,
+    searchTimeoutMs: env.SEARCH_TIMEOUT_MS,
+    httpTimeoutMs: env.HTTP_TIMEOUT_MS,
+    scraperConcurrency: env.SCRAPER_CONCURRENCY,
+    sa7Concurrency: env.SA7_CONCURRENCY,
+    searchConcurrency: env.SEARCH_CONCURRENCY,
+    circuitFailureThreshold: env.CIRCUIT_FAILURE_THRESHOLD,
+    circuitCooldownMs: env.CIRCUIT_COOLDOWN_MS,
+  };
+  const timeoutFallbacks = {
+    backendTimeoutMs: baseAdminSettings.backendTimeoutMs,
+    searchTimeoutMs: baseAdminSettings.searchTimeoutMs,
+    httpTimeoutMs: baseAdminSettings.httpTimeoutMs,
+  };
   ensureFleetDirs(env);
 
   const credentialsStore = createProviderCredentialsStore({
@@ -298,7 +315,10 @@ async function main(): Promise<void> {
           shouldRestoreFromRemote({ fileExistedAtLoad: runtimeFileExistedAtLoad })
         ) {
           const remoteRuntimeConfigRecord = remoteRuntimeConfig as Record<string, unknown>;
-          const restored = runtimeConfigStore.replaceFromRemote(remoteRuntimeConfigRecord);
+          const restored = runtimeConfigStore.replaceFromRemote(
+            remoteRuntimeConfigRecord,
+            timeoutFallbacks,
+          );
           // The env was derived before this restore, so re-apply it here;
           // otherwise workers on a fresh container start without the restored
           // proxy/Cloudflare settings until the next restart.
@@ -449,17 +469,7 @@ async function main(): Promise<void> {
         }
       : {}),
     gramCinemaRefresh,
-    adminSettings: {
-      instanceProfile: env.INSTANCE_PROFILE,
-      backendTimeoutMs: env.BACKEND_TIMEOUT_MS,
-      globalDeadlineMs: env.GLOBAL_DEADLINE_MS,
-      searchTimeoutMs: env.SEARCH_TIMEOUT_MS,
-      scraperConcurrency: env.SCRAPER_CONCURRENCY,
-      sa7Concurrency: env.SA7_CONCURRENCY,
-      searchConcurrency: env.SEARCH_CONCURRENCY,
-      circuitFailureThreshold: env.CIRCUIT_FAILURE_THRESHOLD,
-      circuitCooldownMs: env.CIRCUIT_COOLDOWN_MS,
-    },
+    adminSettings: baseAdminSettings,
     gitCommit: env.GIT_COMMIT,
     publicBaseUrl: env.PUBLIC_BASE_URL,
     dataDir: env.DATA_DIR,

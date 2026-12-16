@@ -10,6 +10,8 @@ import { FLEETS, type FleetName } from '../core/providerOverrides.js';
 import {
   MANIFEST_PROXY_MATCH_KINDS,
   MANIFEST_PROXY_MODES,
+  ManifestProxyNotFoundError,
+  ManifestProxyValidationError,
 } from '../core/manifestProxyConfig.js';
 import {
   ProviderCredentialsPatchSchema,
@@ -20,7 +22,11 @@ import {
   DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS,
   DEFAULT_SEGMENT_PROXY_TOKEN_TTL_MS,
   RuntimeConfigPatchSchema,
+  effectiveTimeoutConfig,
+  timeoutConfigError,
   type RuntimeConfigStatus,
+  type TimeoutConfigField,
+  type TimeoutConfigValues,
 } from '../core/runtimeConfig.js';
 import type { ProviderCatalogResponse } from '../core/contract.js';
 import type { StreamHandlerContext } from './stream.js';
@@ -159,6 +165,24 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       () => undefined,
     );
     return run;
+  }
+
+  function handleManifestProxyError(
+    res: Response,
+    error: unknown,
+    route: string,
+    fallbackMessage: string,
+  ): void {
+    if (error instanceof ManifestProxyValidationError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    if (error instanceof ManifestProxyNotFoundError) {
+      res.status(404).json({ error: error.message });
+      return;
+    }
+    logger.error('admin.manifest_proxy_failed', error, { route });
+    res.status(500).json({ error: fallbackMessage });
   }
 
   function serializeRuntimeConfigForRemote(file: {
@@ -420,33 +444,36 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
       'searchTimeoutMs' in parsed.data ||
       'httpTimeoutMs' in parsed.data
     ) {
-      const current = ctx.getRuntimeConfigValues?.() ?? runtimeConfigStore.get().values;
-      const backendTimeoutMs =
-        typeof parsed.data.backendTimeoutMs === 'number'
-          ? parsed.data.backendTimeoutMs
-          : current.backendTimeoutMs;
-      const searchTimeoutMs =
-        typeof parsed.data.searchTimeoutMs === 'number'
-          ? parsed.data.searchTimeoutMs
-          : current.searchTimeoutMs;
-      if (
-        typeof backendTimeoutMs === 'number' &&
-        typeof searchTimeoutMs === 'number' &&
-        searchTimeoutMs >= backendTimeoutMs
-      ) {
-        res.status(400).json({ error: 'searchTimeoutMs must be less than backendTimeoutMs' });
-        return;
-      }
-      const httpTimeoutMs =
-        typeof parsed.data.httpTimeoutMs === 'number'
-          ? parsed.data.httpTimeoutMs
-          : current.httpTimeoutMs;
-      if (
-        typeof backendTimeoutMs === 'number' &&
-        typeof httpTimeoutMs === 'number' &&
-        httpTimeoutMs > backendTimeoutMs
-      ) {
-        res.status(400).json({ error: 'httpTimeoutMs must not exceed backendTimeoutMs' });
+      const stored = runtimeConfigStore.get().values;
+      const status = currentRuntimeConfigStatus();
+      const resolved = ctx.getRuntimeConfigValues?.();
+      const settings = ctx.adminSettings;
+      const fallbackFor = (field: TimeoutConfigField, configured: number | undefined): number | undefined => {
+        if (typeof configured === 'number') return configured;
+        const statusField = status?.fields[field];
+        if (typeof statusField?.fallbackValue === 'number') return statusField.fallbackValue;
+        if (statusField?.configured && statusField.source === 'env' && typeof statusField.value === 'number') {
+          return statusField.value;
+        }
+        if (typeof stored[field] !== 'number' && resolved && typeof resolved[field] === 'number') {
+          return resolved[field];
+        }
+        return undefined;
+      };
+      const fallbacks: TimeoutConfigValues = {};
+      const backendFallback = fallbackFor('backendTimeoutMs', settings?.backendTimeoutMs);
+      if (backendFallback !== undefined) fallbacks.backendTimeoutMs = backendFallback;
+      const searchFallback = fallbackFor('searchTimeoutMs', settings?.searchTimeoutMs);
+      if (searchFallback !== undefined) fallbacks.searchTimeoutMs = searchFallback;
+      const httpFallback = fallbackFor('httpTimeoutMs', settings?.httpTimeoutMs);
+      if (httpFallback !== undefined) fallbacks.httpTimeoutMs = httpFallback;
+      const { values: timeoutValues, overridden } = effectiveTimeoutConfig(
+        { ...stored, ...parsed.data },
+        fallbacks,
+      );
+      const timeoutError = timeoutConfigError(timeoutValues, overridden);
+      if (timeoutError) {
+        res.status(400).json({ error: timeoutError });
         return;
       }
     }
@@ -869,9 +896,7 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
             remoteSaved,
           });
         } catch (error) {
-          res.status(400).json({
-            error: error instanceof Error ? error.message : 'Failed to add manifest proxy entry',
-          });
+          handleManifestProxyError(res, error, 'manifest_proxy_add', 'Failed to add manifest proxy entry');
         }
       });
     },
@@ -921,9 +946,7 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
             remoteSaved,
           });
         } catch (error) {
-          res.status(404).json({
-            error: error instanceof Error ? error.message : 'Manifest proxy entry not found',
-          });
+          handleManifestProxyError(res, error, 'manifest_proxy_toggle', 'Failed to update manifest proxy entry');
         }
       });
     },
@@ -973,9 +996,7 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
             remoteSaved,
           });
         } catch (error) {
-          res.status(404).json({
-            error: error instanceof Error ? error.message : 'Manifest proxy entry not found',
-          });
+          handleManifestProxyError(res, error, 'manifest_proxy_mode', 'Failed to update manifest proxy entry');
         }
       });
     },
@@ -1006,27 +1027,31 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
         return;
       }
       await serialize(async () => {
-        const removed = proxyStore.remove(parsed.data.id);
-        if (!removed) {
-          res.status(404).json({ error: 'Manifest proxy entry not found' });
-          return;
+        try {
+          const removed = proxyStore.remove(parsed.data.id);
+          if (!removed) {
+            res.status(404).json({ error: 'Manifest proxy entry not found' });
+            return;
+          }
+          ctx.cache.clear();
+          logger.info('admin.manifest_proxy_removed', {
+            id: removed.id,
+            enabled: removed.enabled,
+            version: proxyStore.getVersion(),
+          });
+          const remoteSaved = await saveRemoteSnapshotBestEffort({
+            route: 'manifest_proxy_remove',
+            id: removed.id,
+          });
+          res.status(200).json({
+            ok: true,
+            version: proxyStore.getVersion(),
+            entries: proxyStore.getEntries(),
+            remoteSaved,
+          });
+        } catch (error) {
+          handleManifestProxyError(res, error, 'manifest_proxy_remove', 'Failed to remove manifest proxy entry');
         }
-        ctx.cache.clear();
-        logger.info('admin.manifest_proxy_removed', {
-          id: removed.id,
-          enabled: removed.enabled,
-          version: proxyStore.getVersion(),
-        });
-        const remoteSaved = await saveRemoteSnapshotBestEffort({
-          route: 'manifest_proxy_remove',
-          id: removed.id,
-        });
-        res.status(200).json({
-          ok: true,
-          version: proxyStore.getVersion(),
-          entries: proxyStore.getEntries(),
-          remoteSaved,
-        });
       });
     },
   );

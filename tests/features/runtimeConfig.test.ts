@@ -9,6 +9,7 @@ import {
   DEFAULT_LOG_SINK,
   DEFAULT_MANIFEST_PROXY_TOKEN_TTL_MS,
   RuntimeConfigPatchSchema,
+  timeoutConfigError,
 } from '../../src/core/runtimeConfig.js';
 
 function tempDir(): string {
@@ -364,5 +365,133 @@ describe('runtime config store', () => {
     expect(
       RuntimeConfigPatchSchema.parse({ residentialProxyTimeoutMs: '5000' }).residentialProxyTimeoutMs,
     ).toBe(5000);
+  });
+});
+
+describe('timeout ordering fallbacks', () => {
+  const fallbacks = {
+    backendTimeoutMs: 30000,
+    searchTimeoutMs: 10000,
+    httpTimeoutMs: 20000,
+  };
+
+  it('drops remote timeout overrides that conflict with env fallbacks', () => {
+    const dir = tempDir();
+    try {
+      const store = createRuntimeConfigStore({ dataDir: dir });
+      store.load();
+      const dropped = store.replaceFromRemote(
+        {
+          searchTimeoutMs: 40000,
+          httpTimeoutMs: 25000,
+          logSink: 'cloudflare',
+        },
+        fallbacks,
+      );
+      expect(dropped.values.searchTimeoutMs).toBeUndefined();
+      expect(dropped.values.httpTimeoutMs).toBeUndefined();
+      expect(dropped.values.backendTimeoutMs).toBeUndefined();
+      expect(dropped.values.logSink).toBe('cloudflare');
+
+      const droppedBackend = store.replaceFromRemote(
+        { backendTimeoutMs: 9000, httpTimeoutMs: 5000 },
+        fallbacks,
+      );
+      expect(droppedBackend.values.backendTimeoutMs).toBeUndefined();
+      expect(droppedBackend.values.httpTimeoutMs).toBeUndefined();
+
+      const kept = store.replaceFromRemote(
+        { backendTimeoutMs: 60000, searchTimeoutMs: 20000, httpTimeoutMs: 25000 },
+        fallbacks,
+      );
+      expect(kept.values.backendTimeoutMs).toBe(60000);
+      expect(kept.values.searchTimeoutMs).toBe(20000);
+      expect(kept.values.httpTimeoutMs).toBe(25000);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('drops conflicting remote timeout overrides without fallbacks', () => {
+    const dir = tempDir();
+    try {
+      const store = createRuntimeConfigStore({ dataDir: dir });
+      store.load();
+      const dropped = store.replaceFromRemote({
+        backendTimeoutMs: 5000,
+        searchTimeoutMs: 6000,
+        httpTimeoutMs: 4000,
+      });
+      expect(dropped.values.backendTimeoutMs).toBeUndefined();
+      expect(dropped.values.searchTimeoutMs).toBeUndefined();
+      expect(dropped.values.httpTimeoutMs).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('allows restoring the baseline env defaults even when they violate the http <= backend constraint', () => {
+    const dir = tempDir();
+    try {
+      const store = createRuntimeConfigStore({ dataDir: dir });
+      store.load();
+      store.replaceFromRemote(
+        { backendTimeoutMs: 9000 },
+        { backendTimeoutMs: 12000, searchTimeoutMs: 10000, httpTimeoutMs: 20000 },
+      );
+      expect(store.get().values.backendTimeoutMs).toBeUndefined();
+
+      store.update({ logSink: 'cloudflare' });
+      expect(
+        timeoutConfigError(
+          { backendTimeoutMs: 12000, searchTimeoutMs: 10000, httpTimeoutMs: 20000 },
+          {},
+        ),
+      ).toBeUndefined();
+      expect(
+        timeoutConfigError(
+          { backendTimeoutMs: 12000, searchTimeoutMs: 10000, httpTimeoutMs: 20000 },
+          { backendTimeoutMs: true },
+        ),
+      ).toContain('httpTimeoutMs');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('exposes env timeout fallbacks in runtime config status', () => {
+    const env = loadAppEnv({
+      APP_SECRET: 'test_app_secret_value_1234567890',
+      BACKEND_TIMEOUT_MS: '45000',
+      SEARCH_TIMEOUT_MS: '30000',
+      HTTP_TIMEOUT_MS: '25000',
+    });
+    const dir = tempDir();
+    try {
+      const store = createRuntimeConfigStore({ dataDir: dir });
+      store.load();
+      store.update({ backendTimeoutMs: 90000 });
+      const resolved = store.resolve(env);
+      expect(resolved.status.fields.backendTimeoutMs).toMatchObject({
+        configured: true,
+        source: 'file',
+        value: 90000,
+        fallbackValue: 45000,
+      });
+      expect(resolved.status.fields.searchTimeoutMs).toMatchObject({
+        configured: true,
+        source: 'env',
+        value: 30000,
+        fallbackValue: 30000,
+      });
+      expect(resolved.status.fields.httpTimeoutMs).toMatchObject({
+        configured: true,
+        source: 'env',
+        value: 25000,
+        fallbackValue: 25000,
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

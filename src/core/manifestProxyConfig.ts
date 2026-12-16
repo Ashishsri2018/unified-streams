@@ -10,6 +10,20 @@ export type ManifestProxyMode = (typeof MANIFEST_PROXY_MODES)[number];
 export const MANIFEST_PROXY_MATCH_KINDS = ['prefix', 'suffix'] as const;
 export type ManifestProxyMatchKind = (typeof MANIFEST_PROXY_MATCH_KINDS)[number];
 
+export class ManifestProxyValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ManifestProxyValidationError';
+  }
+}
+
+export class ManifestProxyNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ManifestProxyNotFoundError';
+  }
+}
+
 export interface ManifestProxyEntry {
   id: string;
   match: string;
@@ -135,21 +149,21 @@ export function isPrivateHostname(hostname: string): boolean {
 
 export function normalizeManifestProxyMatch(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed) throw new Error('URL is required');
-  if (trimmed.length > MAX_URL_LENGTH) throw new Error('URL is too long');
+  if (!trimmed) throw new ManifestProxyValidationError('URL is required');
+  if (trimmed.length > MAX_URL_LENGTH) throw new ManifestProxyValidationError('URL is too long');
   let url: URL;
   try {
     url = new URL(trimmed);
   } catch {
-    throw new Error('URL is invalid');
+    throw new ManifestProxyValidationError('URL is invalid');
   }
-  if (url.protocol !== 'https:') throw new Error('URL must use https');
-  if (url.username || url.password) throw new Error('URL must not contain credentials');
-  if (url.port && url.port !== '443') throw new Error('URL must use the standard https port');
-  if (url.search || url.hash) throw new Error('URL must not contain a query or fragment');
-  if (!canonicalizeUrlHostname(url)) throw new Error('URL host is invalid');
+  if (url.protocol !== 'https:') throw new ManifestProxyValidationError('URL must use https');
+  if (url.username || url.password) throw new ManifestProxyValidationError('URL must not contain credentials');
+  if (url.port && url.port !== '443') throw new ManifestProxyValidationError('URL must use the standard https port');
+  if (url.search || url.hash) throw new ManifestProxyValidationError('URL must not contain a query or fragment');
+  if (!canonicalizeUrlHostname(url)) throw new ManifestProxyValidationError('URL host is invalid');
   if (isPrivateHostname(url.hostname)) {
-    throw new Error('URL host must be public');
+    throw new ManifestProxyValidationError('URL host must be public');
   }
   const pathname = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
   return `${url.origin}${pathname}`;
@@ -215,23 +229,23 @@ function isIpLiteralHost(hostname: string): boolean {
  */
 export function deriveManifestProxySuffixDomain(rawHostname: string): string {
   const hostname = canonicalHostname(rawHostname);
-  if (!hostname) throw new Error('URL host is invalid');
+  if (!hostname) throw new ManifestProxyValidationError('URL host is invalid');
   if (isIpLiteralHost(hostname)) return hostname;
   if (!/^[a-z0-9.-]+$/.test(hostname) || hostname.includes('..')) {
-    throw new Error('URL host is invalid');
+    throw new ManifestProxyValidationError('URL host is invalid');
   }
   for (const platform of SHARED_PLATFORM_SUFFIXES) {
     if (hostname === platform) {
-      throw new Error('shared platform domains cannot be used as suffix entries');
+      throw new ManifestProxyValidationError('shared platform domains cannot be used as suffix entries');
     }
     if (hostname.endsWith(`.${platform}`)) return hostname;
   }
   const labels = hostname.split('.').filter(Boolean);
-  if (labels.length < 2) throw new Error('URL host is invalid');
+  if (labels.length < 2) throw new ManifestProxyValidationError('URL host is invalid');
   for (const suffix of TWO_LEVEL_PUBLIC_SUFFIXES) {
-    if (hostname === suffix) throw new Error('URL host is a public suffix');
+    if (hostname === suffix) throw new ManifestProxyValidationError('URL host is a public suffix');
     if (hostname.endsWith(`.${suffix}`)) {
-      if (labels.length < 3) throw new Error('URL host is a public suffix');
+      if (labels.length < 3) throw new ManifestProxyValidationError('URL host is a public suffix');
       return labels.slice(-3).join('.');
     }
   }
@@ -245,8 +259,8 @@ export function deriveManifestProxySuffixDomain(rawHostname: string): string {
  */
 export function normalizeManifestProxySuffixMatch(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed) throw new Error('URL is required');
-  if (trimmed.length > MAX_URL_LENGTH) throw new Error('URL is too long');
+  if (!trimmed) throw new ManifestProxyValidationError('URL is required');
+  if (trimmed.length > MAX_URL_LENGTH) throw new ManifestProxyValidationError('URL is too long');
   let candidate = trimmed;
   if (candidate.startsWith('*.')) candidate = `https://${candidate.slice(2)}`;
   else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) candidate = `https://${candidate}`;
@@ -254,40 +268,40 @@ export function normalizeManifestProxySuffixMatch(raw: string): string {
   try {
     url = new URL(candidate);
   } catch {
-    throw new Error('URL is invalid');
+    throw new ManifestProxyValidationError('URL is invalid');
   }
-  if (url.protocol !== 'https:') throw new Error('URL must use https');
-  if (url.username || url.password) throw new Error('URL must not contain credentials');
-  if (url.port && url.port !== '443') throw new Error('URL must use the standard https port');
-  if (!canonicalizeUrlHostname(url)) throw new Error('URL host is invalid');
-  if (isPrivateHostname(url.hostname)) throw new Error('URL host must be public');
+  if (url.protocol !== 'https:') throw new ManifestProxyValidationError('URL must use https');
+  if (url.username || url.password) throw new ManifestProxyValidationError('URL must not contain credentials');
+  if (url.port && url.port !== '443') throw new ManifestProxyValidationError('URL must use the standard https port');
+  if (!canonicalizeUrlHostname(url)) throw new ManifestProxyValidationError('URL host is invalid');
+  if (isPrivateHostname(url.hostname)) throw new ManifestProxyValidationError('URL host must be public');
   const domain = deriveManifestProxySuffixDomain(url.hostname);
-  if (isPrivateHostname(domain)) throw new Error('URL host must be public');
+  if (isPrivateHostname(domain)) throw new ManifestProxyValidationError('URL host must be public');
   return `https://${domain.includes(':') ? `[${domain}]` : domain}/`;
 }
 
 function validateHeaders(raw: unknown): Record<string, string> {
   if (raw === undefined || raw === null) return {};
   if (typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('headers must be an object');
+    throw new ManifestProxyValidationError('headers must be an object');
   }
   const entries = Object.entries(raw as Record<string, unknown>);
-  if (entries.length > MAX_HEADERS) throw new Error('too many headers');
+  if (entries.length > MAX_HEADERS) throw new ManifestProxyValidationError('too many headers');
   const result: Record<string, string> = {};
   const seen = new Set<string>();
   for (const [rawName, rawValue] of entries) {
     const name = rawName.trim();
-    if (!SAFE_HEADER_NAME.test(name)) throw new Error(`invalid header name '${name}'`);
+    if (!SAFE_HEADER_NAME.test(name)) throw new ManifestProxyValidationError(`invalid header name '${name}'`);
     const key = name.toLowerCase();
-    if (BLOCKED_HEADERS.has(key)) throw new Error(`header '${name}' is not allowed`);
-    if (seen.has(key)) throw new Error(`duplicate header '${name}'`);
+    if (BLOCKED_HEADERS.has(key)) throw new ManifestProxyValidationError(`header '${name}' is not allowed`);
+    if (seen.has(key)) throw new ManifestProxyValidationError(`duplicate header '${name}'`);
     seen.add(key);
-    if (typeof rawValue !== 'string') throw new Error(`header '${name}' must be a string`);
+    if (typeof rawValue !== 'string') throw new ManifestProxyValidationError(`header '${name}' must be a string`);
     const value = rawValue.trim();
     if (!value || value.length > MAX_HEADER_VALUE) {
-      throw new Error(`header '${name}' has an invalid length`);
+      throw new ManifestProxyValidationError(`header '${name}' has an invalid length`);
     }
-    if (/[\r\n\0]/.test(value)) throw new Error(`header '${name}' contains invalid characters`);
+    if (/[\r\n\0]/.test(value)) throw new ManifestProxyValidationError(`header '${name}' contains invalid characters`);
     result[name] = value;
   }
   return result;
@@ -364,7 +378,7 @@ function normalizeProxyEntry(entry: z.infer<typeof EntrySchema>): ManifestProxyE
   // Suffix entries match by registrable domain, so they cannot pin a segment
   // prefix: manifest mode only.
   if (entry.matchKind === 'suffix' && entry.mode === 'full') {
-    throw new Error('domain suffix entries must use manifest mode');
+    throw new ManifestProxyValidationError('domain suffix entries must use manifest mode');
   }
   return {
     id: entry.id,
@@ -552,21 +566,21 @@ export class ManifestProxyStore {
     const matchKind = z
       .enum(MANIFEST_PROXY_MATCH_KINDS)
       .safeParse(input.matchKind ?? 'prefix');
-    if (!matchKind.success) throw new Error('invalid proxy match kind');
+    if (!matchKind.success) throw new ManifestProxyValidationError('invalid proxy match kind');
     const match =
       matchKind.data === 'suffix'
         ? normalizeManifestProxySuffixMatch(input.match)
         : normalizeManifestProxyMatch(input.match);
     const headers = validateHeaders(input.headers);
     const mode = z.enum(MANIFEST_PROXY_MODES).safeParse(input.mode ?? 'manifest');
-    if (!mode.success) throw new Error('invalid proxy mode');
+    if (!mode.success) throw new ManifestProxyValidationError('invalid proxy mode');
     if (matchKind.data === 'suffix' && mode.data === 'full') {
-      throw new Error('domain suffix entries must use manifest mode');
+      throw new ManifestProxyValidationError('domain suffix entries must use manifest mode');
     }
     const entries = this.getEntries();
-    if (entries.length >= MAX_ENTRIES) throw new Error(`at most ${MAX_ENTRIES} entries are allowed`);
+    if (entries.length >= MAX_ENTRIES) throw new ManifestProxyValidationError(`at most ${MAX_ENTRIES} entries are allowed`);
     if (entries.some((entry) => entry.matchKind === matchKind.data && entry.match === match)) {
-      throw new Error('an entry for this URL prefix already exists');
+      throw new ManifestProxyValidationError('an entry for this URL prefix already exists');
     }
     const now = new Date().toISOString();
     const entry: ManifestProxyEntry = {
@@ -594,10 +608,10 @@ export class ManifestProxyStore {
 
   setMode(id: string, mode: ManifestProxyMode): ManifestProxyEntry {
     const parsed = z.enum(MANIFEST_PROXY_MODES).safeParse(mode);
-    if (!parsed.success) throw new Error('invalid proxy mode');
+    if (!parsed.success) throw new ManifestProxyValidationError('invalid proxy mode');
     const current = this.getEntries().find((entry) => entry.id === id);
     if (current?.matchKind === 'suffix' && parsed.data === 'full') {
-      throw new Error('domain suffix entries must use manifest mode');
+      throw new ManifestProxyValidationError('domain suffix entries must use manifest mode');
     }
     return this.update(id, { mode: parsed.data });
   }
@@ -607,7 +621,7 @@ export class ManifestProxyStore {
     changes: Partial<Pick<ManifestProxyEntry, 'enabled' | 'mode'>>,
   ): ManifestProxyEntry {
     const current = this.getEntries().find((entry) => entry.id === id);
-    if (!current) throw new Error('entry not found');
+    if (!current) throw new ManifestProxyNotFoundError('entry not found');
     const now = new Date().toISOString();
     const existing = this.state.entries.find((entry) => entry.id === id);
     const next: ManifestProxyEntry = {

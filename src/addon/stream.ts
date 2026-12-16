@@ -41,6 +41,7 @@ export interface AdminRuntimeSettings {
   backendTimeoutMs: number;
   globalDeadlineMs: number;
   searchTimeoutMs: number;
+  httpTimeoutMs?: number;
   scraperConcurrency: number;
   sa7Concurrency: number;
   searchConcurrency: number;

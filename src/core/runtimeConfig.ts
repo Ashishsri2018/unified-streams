@@ -53,6 +53,60 @@ export type RuntimeConfigField = (typeof RUNTIME_CONFIG_FIELDS)[number];
 export type RuntimeConfigManagedField = RuntimeConfigField;
 type RuntimeConfigFile = JsonConfigFile<RuntimeConfigField>;
 
+export const TIMEOUT_CONFIG_FIELDS = ['backendTimeoutMs', 'searchTimeoutMs', 'httpTimeoutMs'] as const;
+export type TimeoutConfigField = (typeof TIMEOUT_CONFIG_FIELDS)[number];
+export type TimeoutConfigValues = Partial<Record<TimeoutConfigField, number>>;
+export type TimeoutConfigOverrides = Partial<Record<TimeoutConfigField, boolean>>;
+
+const TIMEOUT_CONFIG_FIELD_SET = new Set<RuntimeConfigField>(TIMEOUT_CONFIG_FIELDS);
+
+export function effectiveTimeoutConfig(
+  values: Partial<Record<RuntimeConfigField, JsonConfigValue | undefined>>,
+  fallbacks?: TimeoutConfigValues,
+): { values: TimeoutConfigValues; overridden: TimeoutConfigOverrides } {
+  const effective: TimeoutConfigValues = {};
+  const overridden: TimeoutConfigOverrides = {};
+  for (const field of TIMEOUT_CONFIG_FIELDS) {
+    const stored = hasOwn(values, field) ? values[field] : undefined;
+    if (typeof stored === 'number') {
+      effective[field] = stored;
+      overridden[field] = true;
+    } else {
+      const fallback = fallbacks?.[field];
+      if (typeof fallback === 'number') effective[field] = fallback;
+    }
+  }
+  return { values: effective, overridden };
+}
+
+export function timeoutConfigError(
+  values: TimeoutConfigValues,
+  overridden?: TimeoutConfigOverrides,
+): string | undefined {
+  const isOverridden = (left: TimeoutConfigField, right: TimeoutConfigField) =>
+    !overridden || overridden[left] === true || overridden[right] === true;
+  const backend = values.backendTimeoutMs;
+  const search = values.searchTimeoutMs;
+  if (
+    typeof backend === 'number' &&
+    typeof search === 'number' &&
+    search >= backend &&
+    isOverridden('backendTimeoutMs', 'searchTimeoutMs')
+  ) {
+    return 'searchTimeoutMs must be less than backendTimeoutMs';
+  }
+  const http = values.httpTimeoutMs;
+  if (
+    typeof backend === 'number' &&
+    typeof http === 'number' &&
+    http > backend &&
+    isOverridden('backendTimeoutMs', 'httpTimeoutMs')
+  ) {
+    return 'httpTimeoutMs must not exceed backendTimeoutMs';
+  }
+  return undefined;
+}
+
 export interface RuntimeConfigValues {
   cloudflareWorkerUrl: string | undefined;
   cloudflareToken: string | undefined;
@@ -85,6 +139,7 @@ export interface RuntimeConfigFieldStatus {
   configured: boolean;
   source: 'file' | 'env' | 'cleared' | 'unset';
   value?: number | boolean;
+  fallbackValue?: number;
 }
 
 export interface RuntimeConfigStatus {
@@ -397,7 +452,10 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
 
   /** Replace local state from a remote (Cloudflare) blob during startup.
    * The version is bumped so seedFromEnv does not overwrite it afterwards. */
-  replaceFromRemote(remote: Record<string, unknown>): JsonConfigFile<RuntimeConfigField> {
+  replaceFromRemote(
+    remote: Record<string, unknown>,
+    timeoutFallbacks?: TimeoutConfigValues,
+  ): JsonConfigFile<RuntimeConfigField> {
     // Same validation as the admin path: D1-sourced values must pass the
     // field schemas (ranges, URL shape, enums) or they are dropped, never
     // stored verbatim into env.
@@ -434,6 +492,12 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       const parsed = fieldSchemas[field].safeParse(remote[field]);
       if (parsed.success) {
         values[field] = parsed.data;
+      }
+    }
+    const { values: effectiveTimeouts, overridden } = effectiveTimeoutConfig(values, timeoutFallbacks);
+    if (timeoutConfigError(effectiveTimeouts, overridden)) {
+      for (const field of TIMEOUT_CONFIG_FIELDS) {
+        delete values[field];
       }
     }
     const state: JsonConfigFile<RuntimeConfigField> = {
@@ -580,20 +644,30 @@ export class RuntimeConfigStore extends JsonConfigStore<RuntimeConfigField> {
       }
 
       if (NUMBER_FIELDS.has(field)) {
+        const envValue = env[ENV_KEYS[field] as keyof typeof env];
+        const envFallback = typeof envValue === 'number' ? envValue : undefined;
+        const fallbackValue =
+          TIMEOUT_CONFIG_FIELD_SET.has(field) && envFallback !== undefined
+            ? { fallbackValue: envFallback }
+            : {};
         if (hasOwn(file.values, field)) {
           const stored = file.values[field];
           if (typeof stored === 'number') {
             resolved[field] = stored;
-            status.fields[field] = { configured: true, source: 'file', value: stored };
+            status.fields[field] = { configured: true, source: 'file', value: stored, ...fallbackValue };
           } else {
             resolved[field] = undefined;
-            status.fields[field] = { configured: false, source: 'cleared' };
+            status.fields[field] = { configured: false, source: 'cleared', ...fallbackValue };
           }
         } else {
-          const envValue = env[ENV_KEYS[field] as keyof typeof env];
-          if (typeof envValue === 'number') {
-            resolved[field] = envValue;
-            status.fields[field] = { configured: true, source: 'env', value: envValue };
+          if (envFallback !== undefined) {
+            resolved[field] = envFallback;
+            status.fields[field] = {
+              configured: true,
+              source: 'env',
+              value: envFallback,
+              ...fallbackValue,
+            };
           } else {
             resolved[field] = undefined;
             status.fields[field] = { configured: false, source: 'unset' };
