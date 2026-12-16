@@ -194,13 +194,23 @@ describe('fork patch applier (fail-soft)', () => {
   });
 
   it('patches real SA7 vendor files and keeps them syntactically valid', async () => {
-    for (const id of ['moviesdrive', 'hdhub4u', 'castle', 'anizen']) {
+    for (const id of [
+      'moviesdrive',
+      'hdhub4u',
+      'castle',
+      'anizen',
+      'animesky',
+      'gokuhd',
+      'rogmovies',
+      'play4u',
+      'vegaplay',
+    ]) {
       await writeFixture(`providers/${id}.js`, await fs.readFile(vendorProvider(id), 'utf-8'));
     }
     const { logger } = makeLogger();
 
     const summary = await applySa7ForkPatches(tmpDir, logger);
-    expect(summary.applied).toBe(5);
+    expect(summary.applied).toBe(12);
 
     const moviesdrive = await fs.readFile(path.join(tmpDir, 'providers/moviesdrive.js'), 'utf-8');
     expect(moviesdrive).toContain('Season\\s*0*${seasonNum}(?!\\d)');
@@ -219,7 +229,35 @@ describe('fork patch applier (fail-soft)', () => {
     expect(anizen).not.toContain('ul.ep-range a, a[data-ids]');
     expect(anizen).toContain("__none__");
 
-    for (const id of ['moviesdrive', 'hdhub4u', 'castle', 'anizen']) {
+    const animesky = await fs.readFile(path.join(tmpDir, 'providers/animesky.js'), 'utf-8');
+    expect(animesky).toContain('if (matched.sim <= 0)');
+
+    for (const id of ['gokuhd', 'rogmovies']) {
+      const code = await fs.readFile(path.join(tmpDir, `providers/${id}.js`), 'utf-8');
+      expect(code).toContain('const eligibleBlocks = mediaType === "tv" ? uniqueBlocks.filter((b) => headingSeasonOk(b.heading)) : uniqueBlocks;');
+      expect(code).toContain('if (bestScore < 0.5) return [];');
+      expect(code).not.toContain('for (const block of uniqueBlocks.slice(0, 3)) {');
+      expect(code).not.toContain('const bestMatch = searchResults[0];');
+    }
+
+    for (const id of ['play4u', 'vegaplay']) {
+      const code = await fs.readFile(path.join(tmpDir, `providers/${id}.js`), 'utf-8');
+      expect(code).toContain('aria-label="([^"]*)"');
+      expect(code).toContain('while ((labelMatch = pattern.exec(searchHtml)) !== null)');
+      expect(code).not.toContain('const match = pattern.exec(searchHtml);');
+    }
+
+    for (const id of [
+      'moviesdrive',
+      'hdhub4u',
+      'castle',
+      'anizen',
+      'animesky',
+      'gokuhd',
+      'rogmovies',
+      'play4u',
+      'vegaplay',
+    ]) {
       const code = await fs.readFile(path.join(tmpDir, `providers/${id}.js`), 'utf-8');
       expect(() => new vm.Script(code), id).not.toThrow();
     }

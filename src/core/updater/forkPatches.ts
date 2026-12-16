@@ -14,7 +14,7 @@ import path from 'node:path';
 // force-reinstalls the SA7 snapshot once when they differ, so installs made
 // before a patch existed still get patched even if the upstream SHA is
 // unchanged. Vega patches apply at snapshot load, so Vega needs no epoch.
-export const FORK_PATCH_EPOCH = 4;
+export const FORK_PATCH_EPOCH = 5;
 
 export interface ForkPatchLogger {
   warn(message: string): void;
@@ -351,6 +351,91 @@ export async function applyVegaForkPatches(
   return summary;
 }
 
+// gokuhd/rogmovies take the first 3 download blocks of a post with no
+// season check, but post blocks are season-tagged batches ("Download X S03
+// ... 720p", "Season 15 {...} 480p" — verified live 2026-12-16), so a
+// requested S01 returns S03 batch links labeled S01. Skip blocks whose
+// heading explicitly contradicts the requested season/episode; headings
+// without a season marker stay eligible (fail-open).
+const SA7_SEASON_BLOCK_STEPS: ForkPatchStep[] = [
+  {
+    find: '      const streams = [];\n      for (const block of uniqueBlocks.slice(0, 3)) {',
+    replace:
+      '      const streams = [];\n' +
+      '      const reqSeason = parseInt(season, 10) || null;\n' +
+      '      const reqEpisode = parseInt(episode, 10) || null;\n' +
+      '      const headingSeasonOk = (heading) => {\n' +
+      '        if (!reqSeason) return true;\n' +
+      '        const t = String(heading || "");\n' +
+      '        const range = t.match(/Season\\s*(\\d{1,2})\\s*-\\s*(\\d{1,2})/i);\n' +
+      '        if (range) return reqSeason >= parseInt(range[1], 10) && reqSeason <= parseInt(range[2], 10);\n' +
+      '        const se = t.match(/\\bS(\\d{1,2})(?:E(\\d{1,3}))?\\b/i);\n' +
+      '        const sn = t.match(/\\bSeason\\s*(\\d{1,2})/i);\n' +
+      '        const hSeason = se ? parseInt(se[1], 10) : sn ? parseInt(sn[1], 10) : null;\n' +
+      '        if (hSeason !== null && hSeason !== reqSeason) return false;\n' +
+      '        if (se && se[2] && reqEpisode && parseInt(se[2], 10) !== reqEpisode) return false;\n' +
+      '        return true;\n' +
+      '      };\n' +
+      '      const eligibleBlocks = mediaType === "tv" ? uniqueBlocks.filter((b) => headingSeasonOk(b.heading)) : uniqueBlocks;\n' +
+      '      for (const block of eligibleBlocks.slice(0, 3)) {',
+  },
+];
+
+// gokuhd/rogmovies use searchResults[0] with no title check; site search
+// relevance is unreliable (verified live 2026-12-16: RogMovies "Grand Blue
+// Dreaming" → Khatron Ke Khiladi first). Pick the best title match by
+// word overlap instead, and fail closed when nothing overlaps.
+const SA7_BEST_MATCH_STEPS: ForkPatchStep[] = [
+  {
+    find: '      const bestMatch = searchResults[0];',
+    replace:
+      '      const normTitle = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\\s+/g, " ").trim();\n' +
+      '      const wantTitle = normTitle(mediaInfo.title);\n' +
+      '      let bestMatch = searchResults[0];\n' +
+      '      if (wantTitle) {\n' +
+      '        let bestScore = -1;\n' +
+      '        for (const cand of searchResults) {\n' +
+      '          const ct = normTitle(cand.title);\n' +
+      '          if (!ct) continue;\n' +
+      '          let score = 0;\n' +
+      '          if (ct === wantTitle || ct.includes(wantTitle) || wantTitle.includes(ct)) score = 3;\n' +
+      '          else {\n' +
+      '            const words = wantTitle.split(" ").filter((w) => w.length > 2);\n' +
+      '            score = words.length ? words.filter((w) => ct.includes(w)).length / words.length : 0;\n' +
+      '          }\n' +
+      '          if (score > bestScore) { bestScore = score; bestMatch = cand; }\n' +
+      '        }\n' +
+      '        if (bestScore < 0.5) return [];\n' +
+      '      }',
+  },
+];
+
+// play4u/vegaplay searchFallback takes the first /series/tt… href on the
+// search page, which is a trending carousel card (verified live
+// 2026-12-16: query "Breaking Bad" → first card Panchayat). Require the
+// card aria-label to match the requested title before using its link.
+const SA7_SEARCH_FALLBACK_STEPS: ForkPatchStep[] = [
+  {
+    find:
+      '  const pattern = isTv ? /href="(\\/series\\/tt\\d+)"/gi : /href="(\\/watch\\/tt\\d+)"/gi;\n' +
+      '  const match = pattern.exec(searchHtml);\n' +
+      '  if (!match)\n' +
+      '    return null;',
+    replace:
+      '  const pattern = isTv ? /href="(\\/series\\/(tt\\d+))"[^>]*aria-label="([^"]*)"/gi : /href="(\\/watch\\/(tt\\d+))"[^>]*aria-label="([^"]*)"/gi;\n' +
+      '  const normLabel = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\\s+/g, " ").trim();\n' +
+      '  const wantLabel = normLabel(title);\n' +
+      '  let match = null;\n' +
+      '  let labelMatch;\n' +
+      '  while ((labelMatch = pattern.exec(searchHtml)) !== null) {\n' +
+      '    const lab = normLabel(labelMatch[3]);\n' +
+      '    if (lab && wantLabel && (lab === wantLabel || lab.includes(wantLabel) || wantLabel.includes(lab))) { match = labelMatch; break; }\n' +
+      '  }\n' +
+      '  if (!match)\n' +
+      '    return null;',
+  },
+];
+
 export const SA7_FORK_PATCH_RULES: ForkPatchRule[] = [
   {
     kind: 'replace',
@@ -421,6 +506,55 @@ export const SA7_FORK_PATCH_RULES: ForkPatchRule[] = [
         replace: "targetEpEl = $ep(\"ul.ep-range a[data-num='__none__']\").first();",
       },
     ],
+  },
+  {
+    kind: 'replace',
+    id: 'sa7-animesky-candidate-sim-gate',
+    relativePath: 'providers/animesky.js',
+    steps: [
+      {
+        // Best-by-similarity candidate was accepted even at similarity 0
+        // (no shared word with the TMDB title), i.e. an unrelated post.
+        find: '      const matched = candidates[0];',
+        replace: '      const matched = candidates[0];\n      if (matched.sim <= 0)\n        return [];',
+      },
+    ],
+  },
+  {
+    kind: 'replace',
+    id: 'sa7-gokuhd-season-block-gate',
+    relativePath: 'providers/gokuhd.js',
+    steps: SA7_SEASON_BLOCK_STEPS,
+  },
+  {
+    kind: 'replace',
+    id: 'sa7-rogmovies-season-block-gate',
+    relativePath: 'providers/rogmovies.js',
+    steps: SA7_SEASON_BLOCK_STEPS,
+  },
+  {
+    kind: 'replace',
+    id: 'sa7-gokuhd-best-match',
+    relativePath: 'providers/gokuhd.js',
+    steps: SA7_BEST_MATCH_STEPS,
+  },
+  {
+    kind: 'replace',
+    id: 'sa7-rogmovies-best-match',
+    relativePath: 'providers/rogmovies.js',
+    steps: SA7_BEST_MATCH_STEPS,
+  },
+  {
+    kind: 'replace',
+    id: 'sa7-play4u-search-fallback-title-gate',
+    relativePath: 'providers/play4u.js',
+    steps: SA7_SEARCH_FALLBACK_STEPS,
+  },
+  {
+    kind: 'replace',
+    id: 'sa7-vegaplay-search-fallback-title-gate',
+    relativePath: 'providers/vegaplay.js',
+    steps: SA7_SEARCH_FALLBACK_STEPS,
   },
 ];
 
