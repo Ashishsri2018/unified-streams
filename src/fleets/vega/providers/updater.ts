@@ -168,6 +168,10 @@ export function parseManifest(bytes: Buffer): UpstreamProviderEntry[] {
       throw new Error("manifest.json contains a non-object entry");
     }
 
+    // Upstream added source metadata entries (`{ type: "source", name }`) to
+    // the manifest; they are not providers and have no value/version.
+    if (raw.type === "source" && !raw.value) continue;
+
     if (typeof raw.value !== "string" || !/^[A-Za-z0-9_.-]+$/.test(raw.value)) {
       throw new Error("manifest.json contains a provider with an invalid value");
     }

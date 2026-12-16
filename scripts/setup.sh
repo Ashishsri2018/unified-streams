@@ -124,10 +124,12 @@ SECRET_NAMES=(
   FEBBOX_UI_COOKIE
   GRAMCINEMA_TOKEN
   KARTOONS_TOKEN
+  UPDATER_GITHUB_TOKEN
 )
 SECRET_KINDS=(
   value
   file
+  value
   value
   value
   value
@@ -146,6 +148,7 @@ SECRET_DESCS=(
   "Febbox UI cookie from febbox.com (optional)"
   "GramCinema session token from bollywood.eu.org (optional)"
   "Kartoons device token (optional)"
+  "GitHub personal access token for updater rate limits (optional; exposed to the app as GITHUB_TOKEN)"
 )
 
 GENERATED_SECRETS=(APP_SECRET CLOUDFLARE_TOKEN MANIFEST_PROXY_SECRET)

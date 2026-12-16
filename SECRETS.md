@@ -13,7 +13,7 @@ Needs Node.js 22. In the project folder run `npm run setup` and answer the promp
 | `BEAMUP_SSH_PRIVATE_KEY` + `BEAMUP_REMOTE` | Deploy to Beamup | Beamup only | You create / Beamup app settings (below) |
 | `RAILWAY_TOKEN` (+ optional `RAILWAY_SERVICE`, default `unified-streams`) | Deploy to Railway | Railway only | Railway account settings |
 | `FEBBOX_UI_COOKIE`, `GRAMCINEMA_TOKEN`, `KARTOONS_TOKEN` | Optional provider logins | Optional | Provider sites/apps (below) |
-| `GITHUB_TOKEN` | Update-check rate limit | Optional | Server settings only (below) |
+| `UPDATER_GITHUB_TOKEN` | Update-check rate limit (pushed as `GITHUB_TOKEN`) | Optional | GitHub personal access token (below) |
 | Cloudflare values | Logging, settings backup, video helpers | Optional | Cloudflare (below) |
 | Residential proxy | Providers see your home IP | Optional | Small proxy at home (below) |
 
@@ -36,9 +36,9 @@ Free key from themoviedb.org → Settings → API → "API Key (v3 auth)". GitHu
 - **`GRAMCINEMA_TOKEN`** — sign in at bollywood.eu.org, copy its session cookie/token. `/admin` → GramCinema token.
 - **`KARTOONS_TOKEN`** — link the account in the Kartoons app; the token is stored for you. If already linked, find it in `DATA_DIR/vega/kv.json` under `kartoons_device_session`. `/admin` → Kartoons token.
 
-## `GITHUB_TOKEN` (optional)
+## `UPDATER_GITHUB_TOKEN` (optional)
 
-Personal access token (GitHub → Settings → Developer settings → Personal access tokens; no special permissions for public repos) that only raises update-check limits. Server settings **only** — not setup, not a GitHub secret, not `/admin` (deploy workflows don't copy it). Skipping it just means less frequent checks.
+Personal access token (GitHub → Settings → Developer settings → Personal access tokens; no special permissions for public repos) that only raises update-check limits. Save it as GitHub secret `UPDATER_GITHUB_TOKEN` (setup prompts for it) or set `GITHUB_TOKEN` directly in server settings; deploy workflows copy it to the app as `GITHUB_TOKEN`. GitHub reserves secret names starting with `GITHUB_`, so the repo secret uses the `UPDATER_` prefix. Not editable in `/admin`. Skipping it just means less frequent checks.
 
 ## Cloudflare extras (optional; blank = feature off)
 
@@ -70,7 +70,7 @@ No Docker? `node proxy.mjs` (`scripts/residential-proxy/proxy.mjs`, zero depende
 
 ## Changing values later
 
-Change most things on `/admin` (login code from the `APP_SECRET` step), then restart the app. Once saved on the server, a value **wins over GitHub on later deploys** — edit via `/admin` (or clear the saved copy). Editable in `/admin`: TMDB key, Febbox/GramCinema/Kartoons logins, Cloudflare Worker URL + token, segment proxy URL/TTL, manifest TTL + secret, log sink, residential proxy. **Not** editable there: `APP_SECRET`, `GITHUB_TOKEN`, deployment keys, `CLOUDFLARE_API_TOKEN`.
+Change most things on `/admin` (login code from the `APP_SECRET` step), then restart the app. Once saved on the server, a value **wins over GitHub on later deploys** — edit via `/admin` (or clear the saved copy). Editable in `/admin`: TMDB key, Febbox/GramCinema/Kartoons logins, Cloudflare Worker URL + token, segment proxy URL/TTL, manifest TTL + secret, log sink, residential proxy. **Not** editable there: `APP_SECRET`, `UPDATER_GITHUB_TOKEN` (runtime `GITHUB_TOKEN`), deployment keys, `CLOUDFLARE_API_TOKEN`.
 
 ## Good to know
 

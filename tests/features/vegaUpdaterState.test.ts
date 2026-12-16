@@ -7,7 +7,10 @@ import type {
   ProviderSnapshot,
   UpstreamProviderEntry,
 } from "../../src/fleets/vega/types.js";
-import { Updater } from "../../src/fleets/vega/providers/updater.js";
+import {
+  parseManifest,
+  Updater,
+} from "../../src/fleets/vega/providers/updater.js";
 import {
   emptyState,
   StateStore,
@@ -65,6 +68,19 @@ describe("Vega updater state", () => {
     await Promise.all(
       dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
     );
+  });
+
+  it("ignores manifest source metadata entries when parsing providers", () => {
+    const entries = parseManifest(
+      Buffer.from(
+        JSON.stringify([
+          { type: "source", name: "Zenda-Cross", disabled: true },
+          { display_name: "Alpha", value: "alpha", version: "1.0.0" },
+        ]),
+      ),
+    );
+
+    expect(entries.map((entry) => entry.value)).toEqual(["alpha"]);
   });
 
   it("clears a stale install summary when a valid snapshot is activated", async () => {
