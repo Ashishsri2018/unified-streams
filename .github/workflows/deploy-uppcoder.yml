@@ -1,10 +1,11 @@
 name: Deploy Uppcoder
 
+# Uppcoder CI/CD disabled (SSH access currently broken). Re-enable the workflow_run trigger when fixed.
 on:
-  workflow_run:
-    workflows: ["CI / Release Pipeline"]
-    types: [completed]
-    branches: [main]
+  # workflow_run:
+  #   workflows: ["CI / Release Pipeline"]
+  #   types: [completed]
+  #   branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -14,7 +15,8 @@ concurrency:
 jobs:
   deploy-uppcoder:
     name: Deploy to Uppcoder Spark
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Disabled until Uppcoder SSH access is restored.
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Validate secrets
