@@ -205,7 +205,9 @@ export function createWebViewOpener(
         });
         throw wafUnavailable();
       }
-      if (!response) throw wafUnavailable();
+      if (!response) {
+        warn('webview_no_response', { host: target.host });
+      }
 
       const finalUrl = validateUrl(page.url());
       if (options.waitForCookie) {

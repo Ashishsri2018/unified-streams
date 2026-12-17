@@ -708,7 +708,7 @@ async function load(doneMessage, doneIsError) {
   setStatus("Loading catalog...");
   const [catalogResponse, healthResponse] = await Promise.all([
     fetch("/admin/api/catalog", { cache: "no-store" }).catch(() => null),
-    fetch("/health", { cache: "no-store" }).catch(() => null)
+    fetch("api/healthz", { cache: "no-store" }).catch(() => null)
   ]);
   if (seq !== loadSeq) return;
   let health = null;
@@ -739,7 +739,7 @@ async function load(doneMessage, doneIsError) {
 async function loadHealth() {
   const seq = ++healthSeq;
   try {
-    const response = await fetch("/health", { cache: "no-store" });
+    const response = await fetch("api/healthz", { cache: "no-store" });
     const health = await response.json();
     if (seq !== healthSeq) return null;
     renderMemory(health);

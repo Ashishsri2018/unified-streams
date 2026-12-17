@@ -560,7 +560,7 @@ export const UI_CLIENT_JS = `(function () {
     state.health.controller = controller;
     state.health.status = 'loading';
     var healthTimer = setTimeout(function () { controller.abort(); }, 10000);
-    fetch('/health', { cache: 'no-store', signal: controller.signal })
+    fetch('api/healthz', { cache: 'no-store', signal: controller.signal })
       .then(function (response) { return response.json(); })
       .then(function (data) {
         clearTimeout(healthTimer);

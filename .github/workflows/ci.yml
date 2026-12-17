@@ -291,84 +291,85 @@ jobs:
             fi
           fi
 
-  deploy-railway:
-    name: Deploy to Railway
-    needs: [verify, docker]
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+  # deploy-railway disabled: Railway trial expired. Re-enable when Railway is available again.
+#   deploy-railway:
+#     name: Deploy to Railway
+#     needs: [verify, docker]
+#     runs-on: ubuntu-latest
+#     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+#     steps:
+#       - name: Checkout repository
+#         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
+#       - name: Setup Node.js 22
+#         uses: actions/setup-node@v4
+#         with:
+#           node-version: 22
 
-      - name: Install Railway CLI
-        run: npm install -g @railway/cli@5.79.0
+#       - name: Install Railway CLI
+#         run: npm install -g @railway/cli@5.79.0
 
-      - name: Sync Railway Environment
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          RAILWAY_SERVICE: ${{ secrets.RAILWAY_SERVICE || 'unified-streams' }}
-          APP_SECRET: ${{ secrets.APP_SECRET }}
-          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-          FEBBOX_UI_COOKIE: ${{ secrets.FEBBOX_UI_COOKIE }}
-          GRAMCINEMA_TOKEN: ${{ secrets.GRAMCINEMA_TOKEN }}
-          KARTOONS_TOKEN: ${{ secrets.KARTOONS_TOKEN }}
-          CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
-          CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
-          SEGMENT_PROXY_BASE_URL: ${{ secrets.SEGMENT_PROXY_BASE_URL }}
-          MANIFEST_PROXY_SECRET: ${{ secrets.MANIFEST_PROXY_SECRET }}
-          UPDATER_GITHUB_TOKEN: ${{ secrets.UPDATER_GITHUB_TOKEN }}
-        run: |
-          set -e
-          if [ -z "$RAILWAY_TOKEN" ]; then
-            echo "::error::RAILWAY_TOKEN secret is not set in GitHub repository secrets."
-            exit 1
-          fi
+#       - name: Sync Railway Environment
+#         env:
+#           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+#           RAILWAY_SERVICE: ${{ secrets.RAILWAY_SERVICE || 'unified-streams' }}
+#           APP_SECRET: ${{ secrets.APP_SECRET }}
+#           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+#           FEBBOX_UI_COOKIE: ${{ secrets.FEBBOX_UI_COOKIE }}
+#           GRAMCINEMA_TOKEN: ${{ secrets.GRAMCINEMA_TOKEN }}
+#           KARTOONS_TOKEN: ${{ secrets.KARTOONS_TOKEN }}
+#           CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
+#           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
+#           SEGMENT_PROXY_BASE_URL: ${{ secrets.SEGMENT_PROXY_BASE_URL }}
+#           MANIFEST_PROXY_SECRET: ${{ secrets.MANIFEST_PROXY_SECRET }}
+#           UPDATER_GITHUB_TOKEN: ${{ secrets.UPDATER_GITHUB_TOKEN }}
+#         run: |
+#           set -e
+#           if [ -z "$RAILWAY_TOKEN" ]; then
+#             echo "::error::RAILWAY_TOKEN secret is not set in GitHub repository secrets."
+#             exit 1
+#           fi
 
-          # The app validates these as https origins at startup. Fail before
-          # touching Railway so a malformed secret cannot crash the deployment.
-          for name in CLOUDFLARE_WORKER_URL SEGMENT_PROXY_BASE_URL; do
-            value="${!name:-}"
-            value="$(printf '%s' "$value" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-            [ -n "$value" ] || continue
-            if ! printf '%s' "$value" | grep -Eq "^https://[A-Za-z0-9.-]+/?$"; then
-              echo "::error::$name must be an https origin without control characters, path, query, or fragment. Re-run 'npm run setup -- --force'."
-              exit 1
-            fi
-          done
+#           # The app validates these as https origins at startup. Fail before
+#           # touching Railway so a malformed secret cannot crash the deployment.
+#           for name in CLOUDFLARE_WORKER_URL SEGMENT_PROXY_BASE_URL; do
+#             value="${!name:-}"
+#             value="$(printf '%s' "$value" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+#             [ -n "$value" ] || continue
+#             if ! printf '%s' "$value" | grep -Eq "^https://[A-Za-z0-9.-]+/?$"; then
+#               echo "::error::$name must be an https origin without control characters, path, query, or fragment. Re-run 'npm run setup -- --force'."
+#               exit 1
+#             fi
+#           done
 
-          # Selects config/instances/railway.env. Secrets set in GitHub are
-          # pushed here so a fresh deployment is configured from one place.
-          # These values seed the stores only when DATA_DIR has no store file;
-          # after that, rotate through /admin (stored values win).
-          railway variable set "INSTANCE_PROFILE=railway" --service "$RAILWAY_SERVICE" --skip-deploys
+#           # Selects config/instances/railway.env. Secrets set in GitHub are
+#           # pushed here so a fresh deployment is configured from one place.
+#           # These values seed the stores only when DATA_DIR has no store file;
+#           # after that, rotate through /admin (stored values win).
+#           railway variable set "INSTANCE_PROFILE=railway" --service "$RAILWAY_SERVICE" --skip-deploys
 
-          if [ -n "$APP_SECRET" ]; then
-            railway variable set "APP_SECRET=$APP_SECRET" --service "$RAILWAY_SERVICE" --skip-deploys
-          fi
+#           if [ -n "$APP_SECRET" ]; then
+#             railway variable set "APP_SECRET=$APP_SECRET" --service "$RAILWAY_SERVICE" --skip-deploys
+#           fi
 
-          SEED_VARS=(TMDB_API_KEY FEBBOX_UI_COOKIE GRAMCINEMA_TOKEN KARTOONS_TOKEN CLOUDFLARE_WORKER_URL CLOUDFLARE_TOKEN SEGMENT_PROXY_BASE_URL MANIFEST_PROXY_SECRET)
-          for name in "${SEED_VARS[@]}"; do
-            value="${!name:-}"
-            if [ -n "$value" ]; then
-              railway variable set "$name=$value" --service "$RAILWAY_SERVICE" --skip-deploys
-            fi
-          done
-          if [ -n "${UPDATER_GITHUB_TOKEN:-}" ]; then
-            railway variable set "GITHUB_TOKEN=$UPDATER_GITHUB_TOKEN" --service "$RAILWAY_SERVICE" --skip-deploys
-          fi
-          if [ -n "${CLOUDFLARE_WORKER_URL:-}" ] && [ -n "${CLOUDFLARE_TOKEN:-}" ]; then
-            railway variable set "LOG_SINK=cloudflare" --service "$RAILWAY_SERVICE" --skip-deploys
-          fi
+#           SEED_VARS=(TMDB_API_KEY FEBBOX_UI_COOKIE GRAMCINEMA_TOKEN KARTOONS_TOKEN CLOUDFLARE_WORKER_URL CLOUDFLARE_TOKEN SEGMENT_PROXY_BASE_URL MANIFEST_PROXY_SECRET)
+#           for name in "${SEED_VARS[@]}"; do
+#             value="${!name:-}"
+#             if [ -n "$value" ]; then
+#               railway variable set "$name=$value" --service "$RAILWAY_SERVICE" --skip-deploys
+#             fi
+#           done
+#           if [ -n "${UPDATER_GITHUB_TOKEN:-}" ]; then
+#             railway variable set "GITHUB_TOKEN=$UPDATER_GITHUB_TOKEN" --service "$RAILWAY_SERVICE" --skip-deploys
+#           fi
+#           if [ -n "${CLOUDFLARE_WORKER_URL:-}" ] && [ -n "${CLOUDFLARE_TOKEN:-}" ]; then
+#             railway variable set "LOG_SINK=cloudflare" --service "$RAILWAY_SERVICE" --skip-deploys
+#           fi
 
-      - name: Deploy to Railway
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          RAILWAY_SERVICE: ${{ secrets.RAILWAY_SERVICE || 'unified-streams' }}
-        run: |
-          railway up --service "$RAILWAY_SERVICE" --detach
+#       - name: Deploy to Railway
+#         env:
+#           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+#           RAILWAY_SERVICE: ${{ secrets.RAILWAY_SERVICE || 'unified-streams' }}
+#         run: |
+#           railway up --service "$RAILWAY_SERVICE" --detach
 

@@ -1,0 +1,118 @@
+name: Deploy Uppcoder
+
+on:
+  workflow_run:
+    workflows: ["CI / Release Pipeline"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-uppcoder
+  cancel-in-progress: false
+
+jobs:
+  deploy-uppcoder:
+    name: Deploy to Uppcoder Spark
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate secrets
+        env:
+          UPPCODER_HOST: ${{ secrets.UPPCODER_HOST }}
+          UPPCODER_SSH_KEY: ${{ secrets.UPPCODER_SSH_KEY }}
+        run: |
+          test -n "$UPPCODER_HOST" || { echo "::error::UPPCODER_HOST is not set"; exit 1; }
+          test -n "$UPPCODER_SSH_KEY" || { echo "::error::UPPCODER_SSH_KEY is not set"; exit 1; }
+
+      - name: Checkout deploy commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build on runner (keeps Uppcoder CPU free)
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Configure SSH
+        env:
+          UPPCODER_HOST: ${{ secrets.UPPCODER_HOST }}
+          UPPCODER_PORT: ${{ secrets.UPPCODER_PORT }}
+          UPPCODER_USER: ${{ secrets.UPPCODER_USER }}
+          UPPCODER_SSH_KEY: ${{ secrets.UPPCODER_SSH_KEY }}
+          UPPCODER_KNOWN_HOSTS: ${{ secrets.UPPCODER_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$UPPCODER_SSH_KEY" > ~/.ssh/uppcoder_ed25519
+          chmod 600 ~/.ssh/uppcoder_ed25519
+          PORT="${UPPCODER_PORT:-2222}"
+          if [ -n "$UPPCODER_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$UPPCODER_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$PORT" -H "$UPPCODER_HOST" > ~/.ssh/known_hosts
+          fi
+          chmod 600 ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host uppcoder
+            HostName $UPPCODER_HOST
+            Port $PORT
+            User ${UPPCODER_USER:-uppcoder}
+            IdentityFile ~/.ssh/uppcoder_ed25519
+            IdentitiesOnly yes
+            ServerAliveInterval 30
+          EOF
+          chmod 600 ~/.ssh/config
+
+      - name: Upload build artifact
+        run: |
+          tar -C dist -czf dist.tgz .
+          scp -P "${UPPCODER_PORT:-2222}" dist.tgz uppcoder:~/app/dist.tgz.tmp
+        env:
+          UPPCODER_PORT: ${{ secrets.UPPCODER_PORT }}
+
+      - name: Sync source and restart Uppcoder
+        run: |
+          ssh uppcoder 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          set -a
+          . "$HOME/.config/unified-streams.env"
+          set +a
+          cd "$HOME/app"
+          OLD_LOCK="$(sha256sum package-lock.json 2>/dev/null || true)"
+          git fetch origin main
+          git reset --hard origin/main
+          NEW_LOCK="$(sha256sum package-lock.json 2>/dev/null || true)"
+          if [ "$OLD_LOCK" != "$NEW_LOCK" ]; then
+            npm ci --no-audit --no-fund
+          fi
+          rm -rf dist.new
+          mkdir -p dist.new
+          tar -C dist.new -xzf dist.tgz.tmp
+          rm -f dist.tgz.tmp
+          rm -rf dist
+          mv dist.new dist
+          /opt/pixi/.pixi/envs/default/bin/supervisorctl -c "$HOME/.config/supervisord.conf" restart unified-streams
+          REMOTE
+
+      - name: Wait for health
+        env:
+          UPPCODER_HOST: ${{ secrets.UPPCODER_HOST }}
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsk -m 5 "https://$UPPCODER_HOST/api/healthz" -o /tmp/uppcoder-health.json; then
+              head -c 200 /tmp/uppcoder-health.json
+              echo
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Uppcoder health check failed after deploy"
+          exit 1

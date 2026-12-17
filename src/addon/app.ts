@@ -119,6 +119,8 @@ export function createGatewayApp(ctx: StreamHandlerContext, startedAt: number): 
   const healthRoute = asyncRoute((req, res) => handleHealth(req, res, ctx, startedAt));
   app.get('/health', healthRoute);
   app.head('/health', healthRoute);
+  app.get('/api/healthz', healthRoute);
+  app.head('/api/healthz', healthRoute);
 
   const statsRoute = asyncRoute((req, res) => handleStats(req, res, ctx, startedAt));
   app.get('/stats', statsRoute);

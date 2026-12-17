@@ -339,7 +339,7 @@ function providersPanel(): string {
         </div>
         <div class="chip-row" id="providers-list"></div>
       </div>
-      <p class="card-note">JSON: <a href="/health">/health</a> · This panel refreshes every 15 seconds while open.</p>
+      <p class="card-note">JSON: <a href="api/healthz">/health</a> · This panel refreshes every 15 seconds while open.</p>
     </div>
   </section>`;
 }
