@@ -108,6 +108,7 @@ export const UI_COMPONENTS_CSS = `.btn, .button, button {
 .chip-button { cursor: pointer; min-height: 32px; padding: 4px var(--space-3); }
 .chip button { min-height: 0; width: 16px; height: 16px; padding: 0; font-size: var(--text-sm); }
 .chip-button:hover { border-color: var(--accent); color: var(--text); }
+.chip-button[aria-pressed="true"], .chip-button[aria-pressed="true"]:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .chip-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 .switch-row {

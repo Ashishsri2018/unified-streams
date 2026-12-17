@@ -17,6 +17,7 @@ describe('shared UI assets', () => {
     expect(UI_CSS).toMatch(/\.switch\{[^}]*min-height:0/);
     expect(UI_CSS).toMatch(/\.help\{[^}]*min-height:0/);
     expect(UI_CSS).toMatch(/\.chip button\{min-height:0/);
+    expect(UI_CSS).toMatch(/\.chip-button\[aria-pressed="true"\]/);
     expect(UI_CSS).toMatch(/@media \(pointer:coarse\)\{input,select,textarea\{min-height:44px;font-size:16px\}/);
     expect(UI_CSS).toMatch(/@media \(pointer:coarse\)\{\.url-field input\{font-size:16px\}\}/);
     expect(UI_CSS).not.toMatch(/\.grid\{/);
