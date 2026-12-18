@@ -43,4 +43,10 @@ It can also deploy the optional Cloudflare pieces and redeploy; see [SECRETS.md]
 
 ## Legal
 
-An automated search indexer: no hosting, uploading, storing, caching, encoding, or re-transmitting media; you are responsible for local law and upstream terms. Components keep their licenses: SA7 ANI / cb-providers (GPL-3.0), Nuvio Plugin / eclipsia (MIT), Vega Providers / Zenda-Cross (MIT).
+Licensed under the GNU General Public License v3.0 — see [LICENSE](LICENSE).
+
+This repository operates like a standard web browser: it retrieves links from publicly accessible third-party websites, search engines, and APIs, and does not host, upload, store, cache, encode, or re-transmit any video files or media content. It does not, by itself, contravene the Digital Millennium Copyright Act (17 U.S.C. §§ 1201–1205, 17 U.S.C. § 512) or other applicable law. Any content accessed through this add-on is provided by third-party websites or file hosts and is not hosted, controlled, or maintained on this repository. Users are solely responsible for ensuring compliance with applicable copyright and local laws.
+
+Pursuant to the DMCA, copyright owners seeking removal of infringing material should follow the notice-and-takedown procedures set forth in 17 U.S.C. §§ 1201–1205, 17 U.S.C. § 512, directing complaints to the hosting websites or file hosts rather than to this repository. Full notice: [DISCLAIMER.md](DISCLAIMER.md).
+
+Components keep their licenses: SA7 ANI / cb-providers (GPL-3.0), Nuvio Plugin / eclipsia (MIT), Vega Providers / Zenda-Cross (MIT).
