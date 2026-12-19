@@ -3,6 +3,7 @@ dist/
 coverage/
 .env
 *.env.local
+.vercel/
 *.log
 .DS_Store
 /data/
@@ -31,3 +32,10 @@ playwright-report/
 test-results/
 blob-report/
 playwright/.cache/
+
+# Unrelated local files
+/Complete
+/Fetch
+/Use
+/ai.py
+/vercel-sandbox-cli/
