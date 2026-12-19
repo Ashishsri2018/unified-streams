@@ -65,5 +65,8 @@ Session outcomes only. Current behavior: code + `architecture.md`; caveats: `kno
 ### Dec 17
 - **Configure filter chip selection styling:** source-quality and resolution-preset chip buttons set `aria-pressed` but had no pressed style, so multi-selected quality tags looked like a single moving focus state. Added `.chip-button[aria-pressed="true"]` accent styling and a CSS regression assertion.
 
+### Dec 19
+- Upstream-disabled providers stay inactive by default but can be enabled per fleet from `/admin` through an explicit per-ID runtime override; `adoptUpstreamDisabled` remains the deploy-time opt-in, wildcard overrides never adopt them, and `locked` still wins. Removed the admin 409/button dimming and updated footer/docs/tests.
+
 ## Attribution
 SA7 ANI / cb-providers (GPL-3.0), Nuvio Plugin / eclipsia (MIT), Vega Providers / Zenda-Cross (MIT) — licenses retained.

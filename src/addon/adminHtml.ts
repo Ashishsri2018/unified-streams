@@ -658,8 +658,7 @@ function render(fleets, version, stats) {
       const locked = provider.locked ? ' <span class="pill locked" title="Hard-disabled by policy">&#128274;</span>' : "";
       const missing = provider.missing ? " " + pill("locked", "missing") : "";
       const error = provider.lastError ? '<div class="warn">' + esc(provider.lastError) + '</div>' : '';
-      const enableBlocked = provider.upstreamEnabled === false && !provider.adopted;
-      const actionDisabled = provider.locked || (!provider.enabled && enableBlocked) ? " disabled" : "";
+      const actionDisabled = provider.locked ? " disabled" : "";
       const resetDisabled = provider.locked ? " disabled" : "";
       const nameMatchesId = String(provider.name || "").toLowerCase() === String(provider.id || "").toLowerCase();
       const badges = providerBadges(provider);
@@ -820,7 +819,7 @@ providerRows.addEventListener("click", (event) => {
 const resetAllBtn = document.getElementById("providers-reset-all");
 if (resetAllBtn) {
   resetAllBtn.addEventListener("click", async () => {
-    if (!window.confirm("Reset ALL provider overrides to policy defaults? Every manual enable/disable and upstream-disabled adoption will be cleared for all fleets.")) return;
+    if (!window.confirm("Reset ALL provider overrides to policy defaults? Every manual enable/disable override will be cleared for all fleets.")) return;
     setStatus("Resetting all providers...");
     try {
       const response = await fetch("/admin/api/providers/reset-all", {
@@ -1481,7 +1480,7 @@ ${timeoutsHtml}
     <div class="setting"><span>System available</span><strong id="mem-sys-available">—</strong></div>
   </div>
 </section>
-<p class="footer">Locked providers are hard-disabled by policy. Providers disabled upstream stay inactive unless listed in <code>adoptUpstreamDisabled</code>. Overrides are stored in DATA_DIR/provider-overrides.json and backed up to this instance's Cloudflare settings row automatically on every change (toggles, credentials, proxy and manifest-proxy settings alike). On startup, an existing disk file wins; when no file exists yet, the remote backup restores settings (including on hosts without a persistent disk), then environment defaults fill any remaining gaps.</p>
+<p class="footer">Locked providers are hard-disabled by policy. Providers disabled upstream stay inactive by default and can be enabled here; list them in <code>adoptUpstreamDisabled</code> to enable by default. Overrides are stored in DATA_DIR/provider-overrides.json and backed up to this instance's Cloudflare settings row automatically on every change (toggles, credentials, proxy and manifest-proxy settings alike). On startup, an existing disk file wins; when no file exists yet, the remote backup restores settings (including on hosts without a persistent disk), then environment defaults fill any remaining gaps.</p>
   </div>
 </div>`,
     scripts,

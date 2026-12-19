@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
   isProviderEnabledWithOverrides,
+  isUpstreamDisabledProviderEnabled,
   normalizeProviderOverrides,
 } from "../../../core/policy.js";
 import { isAdoptedUpstreamDisabled } from "../../../core/providerPolicy.js";
@@ -63,7 +64,12 @@ export class ProviderSelectionController {
   }
 
   private isActive(entry: UpstreamProviderEntry): boolean {
-    return (!entry.disabled || this.isAdopted(entry.value)) && this.isEnabled(entry.value);
+    return (
+      isUpstreamDisabledProviderEnabled(entry.value, !entry.disabled, {
+        adoptUpstreamDisabled: this.config.adoptUpstreamDisabled,
+        overrides: this.config.runtimeOverrides,
+      }) && this.isEnabled(entry.value)
+    );
   }
 
   getCatalog(snapshot: ProviderSnapshot | null): ProviderCatalogResponse {

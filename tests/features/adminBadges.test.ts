@@ -103,6 +103,22 @@ async function runAdminScript(
             updated: true,
             previousVersion: '1.0.0',
           },
+          {
+            id: 'adoptme',
+            name: 'Adopt Me',
+            types: ['movie'],
+            enabled: false,
+            upstreamEnabled: false,
+            adopted: false,
+            loaded: false,
+            locked: false,
+            missing: false,
+            lastError: null,
+            version: '1.0.0',
+            isNew: false,
+            updated: false,
+            previousVersion: null,
+          },
         ],
       },
     ],
@@ -160,5 +176,15 @@ describe('admin provider badges', () => {
     const status = getElement(elements, 'status');
     expect(status.textContent).toContain('Updated alpha.');
     expect(status.textContent).toContain('Cloudflare backup failed');
+  });
+
+  it('leaves upstream-disabled providers enableable from the admin panel', async () => {
+    const elements = await runAdminScript();
+    const html = getElement(elements, 'provider-rows').innerHTML;
+
+    expect(html).toContain('class="pill locked">upstream disabled</span>');
+    expect(html).toContain(
+      'data-fleet="nuvio" data-id="adoptme" data-enabled="true">Enable</button>',
+    );
   });
 });

@@ -92,6 +92,29 @@ function isAdoptedUpstreamDisabled(id) {
   );
 }
 
+function explicitOverrideFor(id) {
+  const key = String(id).trim().toLowerCase();
+  for (const [rawId, value] of Object.entries(config.runtimeOverrides || {})) {
+    const overrideId = String(rawId).trim().toLowerCase();
+    if (overrideId && overrideId !== '*' && overrideId === key) return value;
+  }
+  return undefined;
+}
+
+function upstreamAllowed(id, upstreamEnabled) {
+  if (upstreamEnabled !== false) return true;
+  if (
+    corePolicy &&
+    typeof corePolicy.isUpstreamDisabledProviderEnabled === 'function'
+  ) {
+    return corePolicy.isUpstreamDisabledProviderEnabled(id, upstreamEnabled, {
+      adoptUpstreamDisabled: config.adoptUpstreamDisabled,
+      overrides: config.runtimeOverrides,
+    });
+  }
+  return isAdoptedUpstreamDisabled(id) || explicitOverrideFor(id) === true;
+}
+
 function normalizeOverrideMap(input) {
   const result = {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return result;
@@ -237,7 +260,7 @@ function buildRegistry() {
   previousProviderStates = states;
 
   const entries = providers.filter((p) => {
-    if (p.enabled === false && !isAdoptedUpstreamDisabled(p.id)) return false;
+    if (!upstreamAllowed(p.id, p.enabled !== false)) return false;
     return effectiveEnabled(p.id);
   });
 
@@ -295,7 +318,7 @@ function getCatalog() {
       id,
       name: entry.name || id,
       types: Array.isArray(entry.supportedTypes) ? entry.supportedTypes : ['movie', 'tv'],
-      enabled: (available || isAdoptedUpstreamDisabled(id)) && effectiveEnabled(id),
+      enabled: upstreamAllowed(id, available) && effectiveEnabled(id),
       upstreamEnabled: available,
       adopted: isAdoptedUpstreamDisabled(id),
       loaded: loaded.has(key),

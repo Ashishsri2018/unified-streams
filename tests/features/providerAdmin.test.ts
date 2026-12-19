@@ -23,6 +23,7 @@ import {
 import {
   isProviderEnabledWithOverrides,
   isProviderLocked,
+  isUpstreamDisabledProviderEnabled,
 } from '../../src/core/policy.js';
 
 const HARD = ['torrentio'];
@@ -98,6 +99,35 @@ describe('provider overrides and policy', () => {
     expect(isProviderEnabledWithOverrides('open', selection, { '*': false, open: true }, HARD)).toBe(true);
     expect(isProviderLocked('TORRENTIO', HARD)).toBe(true);
     expect(isProviderLocked('open', HARD)).toBe(false);
+  });
+
+  it('keeps upstream-disabled providers opt-in per id, never via wildcard', () => {
+    expect(isUpstreamDisabledProviderEnabled('on', true)).toBe(true);
+    expect(isUpstreamDisabledProviderEnabled('off', false)).toBe(false);
+    expect(
+      isUpstreamDisabledProviderEnabled('off', false, {
+        adoptUpstreamDisabled: ['OFF'],
+      }),
+    ).toBe(true);
+    expect(
+      isUpstreamDisabledProviderEnabled('off', false, {
+        overrides: { '*': true },
+      }),
+    ).toBe(false);
+    expect(
+      isUpstreamDisabledProviderEnabled('off', false, {
+        overrides: { OFF: true },
+      }),
+    ).toBe(true);
+    expect(
+      isUpstreamDisabledProviderEnabled('off', false, {
+        overrides: { off: false },
+        adoptUpstreamDisabled: ['off'],
+      }),
+    ).toBe(true);
+    expect(
+      isProviderEnabledWithOverrides('off', { enabled: [], disabled: [] }, { off: false }),
+    ).toBe(false);
   });
 
   it('persists overrides atomically and increments the version', () => {
@@ -294,12 +324,22 @@ describe('provider admin gateway', () => {
     expect(workers.sa7.setProviderSelection).not.toHaveBeenCalled();
 
     workers.nuvio.setProviderSelection.mockClear();
-    const blocked = await request(app)
+    const enabledUpstream = await request(app)
       .post('/admin/api/providers/toggle')
       .set('Cookie', cookie)
       .send({ fleet: 'nuvio', id: 'adoptme', enabled: true });
-    expect(blocked.status).toBe(409);
-    expect(workers.nuvio.setProviderSelection).not.toHaveBeenCalled();
+    expect(enabledUpstream.status).toBe(200);
+    expect(enabledUpstream.body.ok).toBe(true);
+    expect(workers.nuvio.setProviderSelection).toHaveBeenCalledWith({ adoptme: true }, 1);
+    expect(store.getFleet('nuvio')).toEqual({ adoptme: true });
+
+    const clearedUpstream = await request(app)
+      .post('/admin/api/providers/toggle')
+      .set('Cookie', cookie)
+      .send({ fleet: 'nuvio', id: 'adoptme', enabled: null });
+    expect(clearedUpstream.status).toBe(200);
+    expect(store.getFleet('nuvio')).toEqual({});
+    expect(store.getVersion()).toBe(2);
 
     const unknown = await request(app)
       .post('/admin/api/providers/toggle')
@@ -313,11 +353,11 @@ describe('provider admin gateway', () => {
       .send({ fleet: 'sa7', id: 'alpha', enabled: false });
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(workers.sa7.setProviderSelection).toHaveBeenCalledWith({ alpha: false }, 1);
+    expect(workers.sa7.setProviderSelection).toHaveBeenCalledWith({ alpha: false }, 3);
     expect(store.getFleet('sa7')).toEqual({ alpha: false });
 
     const persisted = JSON.parse(fs.readFileSync(path.join(dir, 'provider-overrides.json'), 'utf8'));
-    expect(persisted.version).toBe(1);
+    expect(persisted.version).toBe(3);
     expect(persisted.fleets.sa7).toEqual({ alpha: false });
 
     const reset = await request(app)
@@ -326,7 +366,7 @@ describe('provider admin gateway', () => {
       .send({ fleet: 'sa7', id: 'alpha', enabled: null });
     expect(reset.status).toBe(200);
     expect(store.getFleet('sa7')).toEqual({});
-    expect(store.getVersion()).toBe(2);
+    expect(store.getVersion()).toBe(4);
   });
 
   it('reset-all clears every provider override in one version bump', async () => {

@@ -52,6 +52,34 @@ export function isProviderEnabledWithOverrides(
   return isProviderEnabled(id, selection);
 }
 
+export interface UpstreamProviderGateOptions {
+  adoptUpstreamDisabled?: readonly string[];
+  overrides?: ProviderOverrides | null;
+}
+
+/**
+ * Upstream-disabled providers stay inactive by default. Deploy-time adoption
+ * or an explicit per-ID runtime override can opt them in; wildcard overrides
+ * only affect the baseline selection and never mass-enable upstream-disabled
+ * providers. Callers still apply locked/selection checks separately.
+ */
+export function isUpstreamDisabledProviderEnabled(
+  id: string,
+  upstreamEnabled: boolean,
+  options: UpstreamProviderGateOptions = {},
+): boolean {
+  if (upstreamEnabled) return true;
+  const key = normalizeId(id);
+  if (
+    (options.adoptUpstreamDisabled ?? []).some(
+      (value) => normalizeId(value) === key,
+    )
+  ) {
+    return true;
+  }
+  return providerOverrideFor(id, options.overrides) === true;
+}
+
 function overrideValue(
   id: string,
   overrides: ProviderOverrides | null | undefined,

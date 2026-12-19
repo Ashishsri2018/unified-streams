@@ -23,13 +23,29 @@ describe('vega install failure summary', () => {
     ).toBe('1/2 provider(s) failed to install');
   });
 
-  it('ignores upstream-disabled providers unless adopted', () => {
+  it('ignores upstream-disabled providers unless adopted or explicitly enabled', () => {
     const entries = [entry('a'), entry('broken', true)];
 
     expect(installFailureSummary(entries, { enabled: [], disabled: [] }, 1)).toBeNull();
     expect(
+      installFailureSummary(entries, { enabled: [], disabled: [] }, 1, { '*': true }),
+    ).toBeNull();
+    expect(
+      installFailureSummary(entries, { enabled: [], disabled: [] }, 1, { broken: true }),
+    ).toBe('1/2 provider(s) failed to install');
+    expect(
       installFailureSummary(entries, { enabled: [], disabled: [] }, 1, {}, [], ['broken']),
     ).toBe('1/2 provider(s) failed to install');
+    expect(
+      installFailureSummary(
+        entries,
+        { enabled: [], disabled: [] },
+        1,
+        { broken: false },
+        [],
+        ['broken'],
+      ),
+    ).toBeNull();
   });
 
   it('ignores hard-disabled providers even when a runtime override enables them', () => {

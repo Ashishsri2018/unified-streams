@@ -98,4 +98,56 @@ describe('Vega provider change badges', () => {
 
     await registry.dispose();
   });
-});
+
+  it('keeps upstream-disabled providers inactive unless adopted or explicitly enabled', async () => {
+    const cfg = controllerConfig();
+    const controller = new ProviderSelectionController(cfg, logger);
+    const snap = snapshot('c', [
+      entry('on', '1.0.0'),
+      { ...entry('off', '1.0.0'), disabled: true },
+    ]);
+
+    let byId = Object.fromEntries(
+      controller.getCatalog(snap).providers.map((provider) => [provider.id, provider]),
+    );
+    expect(byId.off).toMatchObject({
+      enabled: false,
+      upstreamEnabled: false,
+      adopted: false,
+    });
+
+    cfg.runtimeOverrides = { '*': true };
+    byId = Object.fromEntries(
+      controller.getCatalog(snap).providers.map((provider) => [provider.id, provider]),
+    );
+    expect(byId.on.enabled).toBe(true);
+    expect(byId.off.enabled).toBe(false);
+
+    cfg.runtimeOverrides = { OFF: true };
+    byId = Object.fromEntries(
+      controller.getCatalog(snap).providers.map((provider) => [provider.id, provider]),
+    );
+    expect(byId.off).toMatchObject({
+      enabled: true,
+      upstreamEnabled: false,
+      adopted: false,
+    });
+
+    cfg.adoptUpstreamDisabled = ['off'];
+    cfg.runtimeOverrides = { off: false };
+    byId = Object.fromEntries(
+      controller.getCatalog(snap).providers.map((provider) => [provider.id, provider]),
+    );
+    expect(byId.off).toMatchObject({
+      enabled: false,
+      upstreamEnabled: false,
+      adopted: true,
+    });
+
+    cfg.runtimeOverrides = { off: true };
+    byId = Object.fromEntries(
+      controller.getCatalog(snap).providers.map((provider) => [provider.id, provider]),
+    );
+    expect(byId.off.enabled).toBe(true);
+  });
+})

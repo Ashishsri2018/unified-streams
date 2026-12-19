@@ -4,10 +4,10 @@ import type { AppConfig } from "../config.js";
 import {
   findDepartedProviderIds,
   isProviderEnabledWithOverrides,
+  isUpstreamDisabledProviderEnabled,
   type ProviderOverrides,
   type ProviderSelection,
 } from "../../../core/policy.js";
-import { isAdoptedUpstreamDisabled } from "../../../core/providerPolicy.js";
 import { readTarGz } from "../../../core/tarball.js";
 import { applyVegaForkPatches } from "../../../core/updater/forkPatches.js";
 import type {
@@ -117,10 +117,11 @@ export function installFailureSummary(
   hardDisabled: readonly string[] = [],
   adoptUpstreamDisabled: readonly string[] = [],
 ): string | null {
-  const activeEntries = entries.filter(
-    (entry) =>
-      !entry.disabled ||
-      isAdoptedUpstreamDisabled(entry.value, { adoptUpstreamDisabled }),
+  const activeEntries = entries.filter((entry) =>
+    isUpstreamDisabledProviderEnabled(entry.value, !entry.disabled, {
+      adoptUpstreamDisabled,
+      overrides,
+    }),
   );
   const enabledCount = activeEntries.filter((entry) =>
     isProviderEnabledWithOverrides(entry.value, selection, overrides, hardDisabled),
@@ -281,14 +282,13 @@ export class Updater {
     this.lockPath = path.join(this.providerRoot, "update.lock");
   }
 
-  private isAdopted(id: string): boolean {
-    return isAdoptedUpstreamDisabled(id, {
-      adoptUpstreamDisabled: this.config.adoptUpstreamDisabled,
-    });
-  }
-
   private isActive(entry: UpstreamProviderEntry): boolean {
-    return (!entry.disabled || this.isAdopted(entry.value)) && this.isEnabled(entry.value);
+    return (
+      isUpstreamDisabledProviderEnabled(entry.value, !entry.disabled, {
+        adoptUpstreamDisabled: this.config.adoptUpstreamDisabled,
+        overrides: this.config.runtimeOverrides,
+      }) && this.isEnabled(entry.value)
+    );
   }
 
   private isEnabled(id: string): boolean {

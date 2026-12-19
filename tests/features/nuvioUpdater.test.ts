@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SnapshotManager } from "../../src/fleets/nuvio/nuvio/snapshot.js";
 import { CodebergClient } from "../../src/fleets/nuvio/source/codeberg.js";
 import { BRANCH_FALLBACK_TTL_MS } from "../../src/core/updater/sources.js";
-import type { AppConfig, NuvioSnapshot } from "../../src/fleets/nuvio/types.js";
+import type {
+  AppConfig,
+  NuvioScraperEntry,
+  NuvioSnapshot,
+} from "../../src/fleets/nuvio/types.js";
 
 function logger() {
   return {
@@ -238,5 +242,100 @@ describe("Nuvio snapshot refresh coordination", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("Nuvio upstream-disabled provider selection", () => {
+  function scraper(id: string, enabled = true): NuvioScraperEntry {
+    return {
+      id,
+      name: id,
+      description: null,
+      version: "1.0.0",
+      author: null,
+      supportedTypes: ["movie", "tv"],
+      filename: `providers/${id}.js`,
+      enabled,
+      formats: [],
+      contentLanguage: [],
+      hasSettings: false,
+      disabledPlatforms: [],
+    };
+  }
+
+  function selectionConfig(): AppConfig {
+    return {
+      ...config(),
+      enabledScrapers: [],
+      disabledScrapers: [],
+      runtimeOverrides: {},
+      hardDisabledProviders: [],
+      adoptUpstreamDisabled: [],
+      selectionVersion: 0,
+      scraperSettings: {},
+      tmdbApiKey: undefined,
+      residentialProxyEnabled: false,
+    } as unknown as AppConfig;
+  }
+
+  it("stays inactive by default and honors only per-id opt-in", () => {
+    const cfg = selectionConfig();
+    const manager = new SnapshotManager(cfg, logger(), {} as CodebergClient);
+    const entries = [scraper("on"), scraper("off", false)];
+    (
+      manager as unknown as {
+        snapshot: NuvioSnapshot;
+      }
+    ).snapshot = {
+      sha: "a".repeat(40),
+      fetchedAt: Date.now(),
+      scrapers: [],
+      entries,
+      dir: "/tmp/nuvio-test",
+      providerIds: entries.map((entry) => entry.id),
+    };
+    const activeIds = () =>
+      (
+        manager as unknown as {
+          enabledEntries(items: NuvioScraperEntry[]): NuvioScraperEntry[];
+        }
+      )
+        .enabledEntries(entries)
+        .map((entry) => entry.id);
+    const catalogById = () =>
+      Object.fromEntries(
+        manager.getCatalog().providers.map((provider) => [provider.id, provider]),
+      );
+
+    expect(activeIds()).toEqual(["on"]);
+    expect(catalogById().off).toMatchObject({
+      enabled: false,
+      upstreamEnabled: false,
+      adopted: false,
+    });
+
+    cfg.runtimeOverrides = { "*": true };
+    expect(activeIds()).toEqual(["on"]);
+    expect(catalogById().off.enabled).toBe(false);
+
+    cfg.runtimeOverrides = { OFF: true };
+    expect(activeIds()).toEqual(["on", "off"]);
+    expect(catalogById().off).toMatchObject({
+      enabled: true,
+      upstreamEnabled: false,
+      adopted: false,
+    });
+
+    cfg.adoptUpstreamDisabled = ["off"];
+    cfg.runtimeOverrides = { off: false };
+    expect(activeIds()).toEqual(["on"]);
+    expect(catalogById().off).toMatchObject({
+      enabled: false,
+      upstreamEnabled: false,
+      adopted: true,
+    });
+
+    cfg.runtimeOverrides = { off: true };
+    expect(activeIds()).toEqual(["on", "off"]);
   });
 });

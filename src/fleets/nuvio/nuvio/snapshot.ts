@@ -12,6 +12,7 @@ import type {
 import {
   findDepartedProviderIds,
   isProviderEnabledWithOverrides,
+  isUpstreamDisabledProviderEnabled,
   normalizeProviderOverrides,
 } from "../../../core/policy.js";
 import { isAdoptedUpstreamDisabled } from "../../../core/providerPolicy.js";
@@ -156,9 +157,16 @@ export class SnapshotManager {
     });
   }
 
+  private isUpstreamAllowed(entry: NuvioScraperEntry): boolean {
+    return isUpstreamDisabledProviderEnabled(entry.id, entry.enabled, {
+      adoptUpstreamDisabled: this.config.adoptUpstreamDisabled,
+      overrides: this.config.runtimeOverrides,
+    });
+  }
+
   private enabledEntries(entries: NuvioScraperEntry[]): NuvioScraperEntry[] {
     return entries.filter(
-      (entry) => (entry.enabled || this.isAdopted(entry.id)) && this.isEnabled(entry.id),
+      (entry) => this.isUpstreamAllowed(entry) && this.isEnabled(entry.id),
     );
   }
 
@@ -183,7 +191,7 @@ export class SnapshotManager {
         id: entry.id,
         name: entry.name || entry.id,
         types: entry.supportedTypes,
-        enabled: (entry.enabled || this.isAdopted(entry.id)) && this.isEnabled(entry.id),
+        enabled: this.isUpstreamAllowed(entry) && this.isEnabled(entry.id),
         upstreamEnabled: entry.enabled,
         adopted: this.isAdopted(entry.id),
         // Manifest hasSettings mismatches are common; prefer the derived

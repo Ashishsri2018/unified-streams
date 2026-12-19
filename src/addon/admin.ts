@@ -2,10 +2,7 @@ import crypto from 'node:crypto';
 import express, { Request, Response, Router } from 'express';
 import { z } from 'zod';
 import { isProviderLocked } from '../core/policy.js';
-import {
-  isAdoptedUpstreamDisabled,
-  loadProviderPolicy,
-} from '../core/providerPolicy.js';
+import { loadProviderPolicy } from '../core/providerPolicy.js';
 import { FLEETS, type FleetName } from '../core/providerOverrides.js';
 import {
   MANIFEST_PROXY_MATCH_KINDS,
@@ -590,18 +587,6 @@ export function createAdminRouter(ctx: StreamHandlerContext): Router {
             res.status(404).json({ error: `${id} is not present in the ${fleet} catalog` });
             return;
           }
-          if (
-            enabled === true &&
-            catalogEntry &&
-            catalogEntry.upstreamEnabled === false &&
-            !isAdoptedUpstreamDisabled(id, policy)
-          ) {
-            res.status(409).json({
-              error: `${id} is disabled upstream; add it to adoptUpstreamDisabled and redeploy`,
-            });
-            return;
-          }
-
           const previousOverrides = overrides.getFleet(fleet);
           const nextOverrides: Record<string, boolean> = { ...previousOverrides };
           if (enabled === null) {

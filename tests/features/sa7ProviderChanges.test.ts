@@ -10,7 +10,9 @@ const providers = require('../../src/fleets/sa7/providers.js');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sa7-changes-'));
 
-function writeSnapshot(entries: Array<{ id: string; version: string }>): void {
+function writeSnapshot(
+  entries: Array<{ id: string; version: string; enabled?: boolean }>,
+): void {
   const providersDir = path.join(root, 'providers');
   fs.mkdirSync(providersDir, { recursive: true });
   fs.writeFileSync(
@@ -21,6 +23,7 @@ function writeSnapshot(entries: Array<{ id: string; version: string }>): void {
         id: entry.id,
         version: entry.version,
         filename: `providers/${entry.id}.js`,
+        ...(entry.enabled === undefined ? {} : { enabled: entry.enabled }),
       })),
     }),
   );
@@ -77,4 +80,62 @@ describe('SA7 provider change badges', () => {
       previousVersion: null,
     });
   });
-});
+
+  it('keeps upstream-disabled providers inactive unless adopted or explicitly enabled', () => {
+    writeSnapshot([
+      { id: 'on', version: '1.0.0' },
+      { id: 'off', version: '1.0.0', enabled: false },
+      { id: 'adopt', version: '1.0.0', enabled: false },
+    ]);
+    config.apply({
+      PROVIDER_MANIFEST: path.join(root, 'manifest.json'),
+      PROVIDER_DIR: path.join(root, 'providers'),
+      PROVIDER_POLICY_JSON: JSON.stringify({
+        version: 0,
+        adoptUpstreamDisabled: ['adopt'],
+      }),
+    });
+
+    const loadedIds = () =>
+      providers.getRegistry().map((provider: { id: string }) => provider.id);
+    const catalogById = () =>
+      Object.fromEntries(
+        providers
+          .getCatalog()
+          .providers.map((provider: { id: string }) => [provider.id, provider]),
+      );
+
+    providers.reloadProviders();
+    expect(loadedIds()).toEqual(['on', 'adopt']);
+    expect(catalogById().off).toMatchObject({
+      enabled: false,
+      upstreamEnabled: false,
+      adopted: false,
+    });
+    expect(catalogById().adopt).toMatchObject({
+      enabled: true,
+      upstreamEnabled: false,
+      adopted: true,
+    });
+
+    providers.applyRuntimeSelection({ '*': true }, 1);
+    expect(loadedIds()).toEqual(['on', 'adopt']);
+    expect(catalogById().off.enabled).toBe(false);
+
+    providers.applyRuntimeSelection({ OFF: true }, 2);
+    expect(loadedIds()).toEqual(['on', 'off', 'adopt']);
+    expect(catalogById().off).toMatchObject({
+      enabled: true,
+      upstreamEnabled: false,
+      adopted: false,
+    });
+
+    providers.applyRuntimeSelection({ off: false, '*': true }, 3);
+    expect(loadedIds()).toEqual(['on', 'adopt']);
+    expect(catalogById().off.enabled).toBe(false);
+    expect(catalogById().adopt.enabled).toBe(true);
+
+    providers.applyRuntimeSelection({ off: true, '*': true }, 4);
+    expect(loadedIds()).toEqual(['on', 'off', 'adopt']);
+  });
+})
