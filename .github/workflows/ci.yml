@@ -284,11 +284,8 @@ jobs:
           set -e
           printf '%s\n' "$output"
           if [ "$status" -ne 0 ]; then
-            if printf '%s' "$output" | grep -q "Application deployed" || printf '%s' "$output" | grep -q "Deploying web"; then
-              echo "::warning::Beamup deployed the app successfully; cluster sync hook completed with non-fatal status."
-            else
-              exit "$status"
-            fi
+            echo "::error::Beamup rejected the deploy (exit $status); see the push output above."
+            exit "$status"
           fi
 
   # deploy-railway disabled: Railway trial expired. Re-enable when Railway is available again.
