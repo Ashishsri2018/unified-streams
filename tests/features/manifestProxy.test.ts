@@ -179,6 +179,129 @@ describe('manifest proxy tokens and rewrite', () => {
     }
   });
 
+  it('embeds compact look-ahead hints for upcoming media segments in segment tokens', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const now = 1_700_000_000_000;
+      const source = [
+        '#EXTM3U',
+        '#EXT-X-MAP:URI="init/init.mp4"',
+        '#EXTINF:6,',
+        'seg/1.ts',
+        '#EXTINF:6,',
+        'seg/2.ts',
+        '#EXTINF:6,',
+        'seg/3.ts',
+        '#EXTINF:6,',
+        'seg/4.ts',
+        '#EXT-X-ENDLIST',
+        '',
+      ].join('\n');
+      const output = rewriteManifest(
+        source,
+        'https://sun2.warmsquare.top/r6/master.m3u8',
+        BASE,
+        SECRET,
+        TTL,
+        now,
+        {
+          entry: sun2Entry(store),
+          baseUrl: 'https://segments.example',
+          secret: SECRET,
+          ttlMs: TTL,
+          now,
+        },
+      );
+      const lines = output.split('\n');
+      const segmentPayload = (index: number): { u: string; n?: Array<{ o: number; s: string }> } => {
+        const token = new URL(lines[index] ?? '').searchParams.get('t') ?? '';
+        return JSON.parse(
+          Buffer.from(token.split('.')[0] ?? '', 'base64url').toString('utf-8'),
+        ) as { u: string; n?: Array<{ o: number; s: string }> };
+      };
+      const hintUrls = (payload: { u: string; n?: Array<{ o: number; s: string }> }): string[] =>
+        (payload.n ?? []).map((hint) => payload.u.slice(0, hint.o) + hint.s);
+
+      const first = segmentPayload(3);
+      expect(first.u).toBe('https://sun2.warmsquare.top/r6/seg/1.ts');
+      expect(first.n?.[0]).toEqual({ o: 'https://sun2.warmsquare.top/r6/seg/'.length, s: '2.ts' });
+      expect(hintUrls(first)).toEqual([
+        'https://sun2.warmsquare.top/r6/seg/2.ts',
+        'https://sun2.warmsquare.top/r6/seg/3.ts',
+      ]);
+      expect(hintUrls(segmentPayload(5))).toEqual(['https://sun2.warmsquare.top/r6/seg/4.ts']);
+      expect(hintUrls(segmentPayload(7))).toEqual([]);
+      expect(segmentPayload(9).n).toBeUndefined();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('skips invalid segment prefetch targets and drops oversized hints', () => {
+    const { store, cleanup } = tempStore();
+    try {
+      const entry = sun2Entry(store);
+      const current = 'https://sun2.warmsquare.top/r6/seg/1.ts';
+      const url = signSegmentProxyToken(
+        current,
+        entry,
+        BASE,
+        SECRET,
+        TTL,
+        Date.now(),
+        entry.headers,
+        [
+          current,
+          'http://sun2.warmsquare.top/r6/seg/2.ts',
+          'https://user:pass@sun2.warmsquare.top/r6/seg/3.ts',
+          'https://sun2.warmsquare.top:8443/r6/seg/4.ts',
+          'https://sun2.warmsquare.top/r6/seg/5.ts',
+          'https://sun2.warmsquare.top/r6/seg/6.ts',
+          'https://sun2.warmsquare.top/r6/seg/7.ts',
+        ],
+      );
+      const payload = decodeToken(url);
+      expect(payload.u).toBe(current);
+      expect(
+        (payload.n as Array<{ o: number; s: string }>).map(
+          (hint) => current.slice(0, hint.o) + hint.s,
+        ),
+      ).toEqual([
+        'https://sun2.warmsquare.top/r6/seg/5.ts',
+        'https://sun2.warmsquare.top/r6/seg/6.ts',
+      ]);
+
+      const paddedHeaders = { Referer: 'https://www.vidy.st/', 'X-Pad': 'x'.repeat(1600) };
+      const longCurrent = `https://sun2.warmsquare.top/r6/${'a'.repeat(4000)}.ts`;
+      const longNext = `https://sun2.warmsquare.top/zz/${'b'.repeat(4000)}.ts`;
+      const now = 1_700_000_000_000;
+      const unhinted = signSegmentProxyToken(
+        longCurrent,
+        entry,
+        BASE,
+        SECRET,
+        TTL,
+        now,
+        paddedHeaders,
+      );
+      expect(decodeToken(unhinted).u).toBe(longCurrent);
+      const hinted = signSegmentProxyToken(
+        longCurrent,
+        entry,
+        BASE,
+        SECRET,
+        TTL,
+        now,
+        paddedHeaders,
+        [longNext],
+      );
+      expect(decodeToken(hinted).n).toBeUndefined();
+      expect(hinted).toBe(unhinted);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('rewrites master and media playlists, keeping segments direct', () => {
     const source = [
       '#EXTM3U',

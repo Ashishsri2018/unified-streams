@@ -4,8 +4,12 @@ import segmentProxyWorker from '../../cloudflare/segment-proxy/src/index.js';
 import { signManifestProxyToken, signSegmentProxyToken } from '../../src/addon/manifestProxy.js';
 import type { ManifestProxyEntry } from '../../src/core/manifestProxyConfig.js';
 
+interface WorkerContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
 interface WorkerLike {
-  fetch(req: Request, env: Record<string, string>): Promise<Response>;
+  fetch(req: Request, env: Record<string, string>, ctx?: WorkerContext): Promise<Response>;
 }
 
 const worker = segmentProxyWorker as WorkerLike;
@@ -38,6 +42,30 @@ function signedToken(u = `${MATCH}seg/1.ts`, headers = ENTRY.headers): string {
   return new URL(url).searchParams.get('t') ?? '';
 }
 
+function hintedToken(
+  u: string,
+  nextUrls: string[],
+  headers = ENTRY.headers,
+): string {
+  const url = signSegmentProxyToken(
+    u,
+    { ...ENTRY, headers },
+    ORIGIN,
+    SECRET,
+    TTL,
+    Date.now(),
+    headers,
+    nextUrls,
+  );
+  return new URL(url).searchParams.get('t') ?? '';
+}
+
+function hintFor(current: string, next: string): { o: number; s: string } {
+  let o = 0;
+  while (o < current.length && o < next.length && current[o] === next[o]) o += 1;
+  return { o, s: next.slice(o) };
+}
+
 function rawToken(payload: Record<string, unknown>, secret = SECRET): string {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto.createHmac('sha256', secret).update(body).digest('base64url');
@@ -55,9 +83,14 @@ function validPayload(overrides: Record<string, unknown> = {}): Record<string, u
   };
 }
 
-function invoke(token: string | null, init?: RequestInit, env: Record<string, string> = ENV): Promise<Response> {
+function invoke(
+  token: string | null,
+  init?: RequestInit,
+  env: Record<string, string> = ENV,
+  ctx?: WorkerContext,
+): Promise<Response> {
   const url = token === null ? `${ORIGIN}/proxy/segment` : tokenUrl(token);
-  return worker.fetch(new Request(url, init), env);
+  return worker.fetch(new Request(url, init), env, ctx);
 }
 
 afterEach(() => {
@@ -144,6 +177,164 @@ describe('segment proxy Worker', () => {
     expect((await invoke(rawToken(validPayload({ u: `${MATCH}${'a'.repeat(5000)}` })))).status).toBe(403);
     expect((await invoke('a'.repeat(9000))).status).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('prefetches hinted upcoming segments on GET with the same signed headers', async () => {
+    const tasks: Promise<unknown>[] = [];
+    const ctx: WorkerContext = {
+      waitUntil(promise) {
+        tasks.push(promise);
+      },
+    };
+    let pulled = 0;
+    const current = `${MATCH}seg/1.ts`;
+    const nextA = `${MATCH}seg/2.ts`;
+    const nextB = `${MATCH}seg/3.ts`;
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input === nextA) {
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulled += 1;
+            if (pulled === 1) controller.enqueue(new TextEncoder().encode('prefetched'));
+            else controller.close();
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }
+      return new Response('current', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await invoke(hintedToken(current, [nextA, nextB]), undefined, ENV, ctx);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('current');
+    expect(tasks.length).toBeGreaterThanOrEqual(1);
+    await Promise.all(tasks);
+
+    const byUrl = new Map(fetchMock.mock.calls.map((call) => [call[0] as string, call[1] as RequestInit]));
+    expect([...byUrl.keys()].sort()).toEqual([current, nextA, nextB].sort());
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1]).toMatchObject({
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          Referer: 'https://www.vidy.st/',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+        },
+      });
+    }
+    expect(pulled).toBeGreaterThanOrEqual(2);
+  });
+
+  it('does not prefetch for HEAD requests or when no waitUntil context is provided', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const token = hintedToken(`${MATCH}seg/1.ts`, [`${MATCH}seg/2.ts`]);
+    const tasks: Promise<unknown>[] = [];
+    const response = await invoke(token, { method: 'HEAD' }, ENV, {
+      waitUntil(promise) {
+        tasks.push(promise);
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(tasks).toHaveLength(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const noContext = await invoke(token);
+    expect(noContext.status).toBe(200);
+    expect(await noContext.text()).toBe('');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores malformed hints and prefetches at most two upcoming segments', async () => {
+    const tasks: Promise<unknown>[] = [];
+    const current = `${MATCH}seg/1.ts`;
+    const nextA = `${MATCH}seg/2.ts`;
+    const nextB = `${MATCH}seg/3.ts`;
+    const nextC = `${MATCH}seg/4.ts`;
+    const fetchMock = vi.fn(async () => new Response('ok', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const token = rawToken(
+      validPayload({
+        u: current,
+        n: [
+          null,
+          'bad',
+          { o: -1, s: 'x' },
+          { o: 1.5, s: 'x' },
+          { o: 9999, s: 'x' },
+          { o: 0, s: '' },
+          { o: 0, s: 'http://sun2.warmsquare.top/seg.ts' },
+          hintFor(current, current),
+          { o: 0, s: 'https://user:pass@sun2.warmsquare.top/seg.ts' },
+          { o: 0, s: `https://sun2.warmsquare.top/${'x'.repeat(4100)}` },
+          hintFor(current, nextA),
+          hintFor(current, nextB),
+          hintFor(current, nextC),
+        ],
+      }),
+    );
+    const response = await invoke(token, undefined, ENV, {
+      waitUntil(promise) {
+        tasks.push(promise);
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('ok');
+    await Promise.all(tasks);
+    const urls = fetchMock.mock.calls.map((call) => call[0] as string).sort();
+    expect(urls).toEqual([current, nextA, nextB].sort());
+  });
+
+  it('ignores non-200 prefetches and only follows same-origin redirects', async () => {
+    const tasks: Promise<unknown>[] = [];
+    const current = `${MATCH}seg/1.ts`;
+    const nextA = `${MATCH}seg/2.ts`;
+    const nextB = `${MATCH}seg/3.ts`;
+    const warm = 'https://sun2.warmsquare.top/warm.ts';
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input === nextA) return new Response('missing', { status: 404 });
+      if (input === nextB) {
+        return new Response(null, { status: 302, headers: { location: '/warm.ts' } });
+      }
+      if (input === warm) return new Response('warm', { status: 200 });
+      return new Response('current', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await invoke(hintedToken(current, [nextA, nextB]), undefined, ENV, {
+      waitUntil(promise) {
+        tasks.push(promise);
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('current');
+    await Promise.all(tasks);
+    const urls = fetchMock.mock.calls.map((call) => call[0] as string).sort();
+    expect(urls).toEqual([current, nextA, nextB, warm].sort());
+
+    const offOriginTasks: Promise<unknown>[] = [];
+    const offOriginFetch = vi.fn(async (input: string) => {
+      if (input === nextA) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://evil.example/seg.ts' },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    });
+    vi.stubGlobal('fetch', offOriginFetch);
+    const offOrigin = await invoke(hintedToken(current, [nextA]), undefined, ENV, {
+      waitUntil(promise) {
+        offOriginTasks.push(promise);
+      },
+    });
+    expect(offOrigin.status).toBe(200);
+    expect(await offOrigin.text()).toBe('ok');
+    await Promise.all(offOriginTasks);
+    expect(offOriginFetch.mock.calls.map((call) => call[0] as string).sort()).toEqual(
+      [current, nextA].sort(),
+    );
   });
 
   it('ignores invalid and multi-range client headers', async () => {

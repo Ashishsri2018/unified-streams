@@ -20,6 +20,7 @@ const MAX_UPSTREAM_URL_LENGTH = 4096;
 const MAX_MANIFEST_TOKEN_LENGTH = 8192;
 const MAX_SEGMENT_HEADERS_LENGTH = 4096;
 const MAX_SEGMENT_TOKEN_LENGTH = 8192;
+const MAX_SEGMENT_PREFETCH_HINTS = 2;
 const MIN_SEGMENT_TOKEN_TTL_MS = 60_000;
 const SEGMENT_TOKEN_KIND = 's';
 const MAX_AUTO_HEADERS = 20;
@@ -78,12 +79,18 @@ interface TokenPayload {
   k?: string;
 }
 
+interface SegmentPrefetchHint {
+  o: number;
+  s: string;
+}
+
 interface SegmentTokenPayload {
   u: string;
   e: number;
   m: string;
   h: Record<string, string>;
   k: 's';
+  n?: SegmentPrefetchHint[];
 }
 
 export interface VerifiedManifestToken {
@@ -210,10 +217,48 @@ export function signManifestProxyToken(
   return token;
 }
 
+function normalizeSegmentPrefetchUrl(raw: string): string | null {
+  try {
+    const { url, value } = parseUpstreamUrl(raw);
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      (url.port && url.port !== '443')
+    ) {
+      return null;
+    }
+    return value.length <= MAX_UPSTREAM_URL_LENGTH ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildSegmentPrefetchHints(
+  currentUrl: string,
+  nextUrls: readonly string[],
+): SegmentPrefetchHint[] {
+  const hints: SegmentPrefetchHint[] = [];
+  for (const raw of nextUrls) {
+    if (hints.length >= MAX_SEGMENT_PREFETCH_HINTS) break;
+    const next = normalizeSegmentPrefetchUrl(raw);
+    if (!next || next === currentUrl) continue;
+    let shared = 0;
+    const limit = Math.min(currentUrl.length, next.length);
+    while (shared < limit && currentUrl.charCodeAt(shared) === next.charCodeAt(shared)) {
+      shared += 1;
+    }
+    hints.push({ o: shared, s: next.slice(shared) });
+  }
+  return hints;
+}
+
 /**
  * Signed URL for the Cloudflare segment leg. The payload carries the entry's
  * match and headers so the Worker stays stateless, and `k` separates these
  * tokens from gateway manifest tokens that share the same HMAC secret.
+ * `nextUrls` adds compact look-ahead hints ({ o, s } shared-prefix offset +
+ * suffix) so the Worker can warm upcoming segments while this one streams.
  */
 export function signSegmentProxyToken(
   upstreamUrl: string,
@@ -223,6 +268,7 @@ export function signSegmentProxyToken(
   ttlMs: number,
   now = Date.now(),
   headers: Record<string, string> = entry.headers,
+  nextUrls: readonly string[] = [],
 ): string {
   if (!entry.enabled || entry.mode !== 'full') {
     throw new Error('segment proxying is not enabled for this entry');
@@ -266,9 +312,22 @@ export function signSegmentProxyToken(
     h: headers,
     k: SEGMENT_TOKEN_KIND,
   };
-  const body = base64url(JSON.stringify(payload));
-  const token = `${body}.${hmac(body, secret)}`;
-  if (token.length > MAX_SEGMENT_TOKEN_LENGTH) throw new Error('segment proxy token is too long');
+  const encodeToken = (value: SegmentTokenPayload): string => {
+    const body = base64url(JSON.stringify(value));
+    return `${body}.${hmac(body, secret)}`;
+  };
+  const hints = buildSegmentPrefetchHints(normalized, nextUrls);
+  let token: string | null = null;
+  if (hints.length > 0) {
+    const hinted = encodeToken({ ...payload, n: hints });
+    if (hinted.length <= MAX_SEGMENT_TOKEN_LENGTH) token = hinted;
+  }
+  if (!token) {
+    token = encodeToken(payload);
+    if (token.length > MAX_SEGMENT_TOKEN_LENGTH) {
+      throw new Error('segment proxy token is too long');
+    }
+  }
   return `${baseUrl.replace(/\/+$/, '')}/proxy/segment?t=${encodeURIComponent(token)}`;
 }
 
@@ -398,6 +457,7 @@ function rewriteSegmentUri(
   value: string,
   upstreamUrl: string,
   segmentProxy: SegmentRewriteOptions,
+  nextUrls: readonly string[] = [],
 ): string {
   const absolute = resolveUri(value, upstreamUrl);
   const sign = (entry: ManifestProxyEntry): string =>
@@ -409,6 +469,7 @@ function rewriteSegmentUri(
       segmentProxy.ttlMs,
       segmentProxy.now,
       segmentProxy.headers,
+      nextUrls,
     );
   try {
     return sign(segmentProxy.entry);
@@ -465,9 +526,42 @@ function rewriteInlineUris(
 }
 
 /**
+ * Ordered media segment URIs as the rewrite loop encounters them: bare
+ * non-comment lines not consumed by a preceding EXT-X-STREAM-INF or handled
+ * as nested playlists. Mirrors the loop conditions so indexes line up.
+ */
+function collectMediaSegmentUrls(
+  lines: readonly string[],
+  upstreamUrl: string,
+  segmentProxy: SegmentRewriteOptions | undefined,
+): string[] {
+  if (!segmentProxy) return [];
+  const urls: string[] = [];
+  let expectStreamUri = false;
+  for (const line of lines) {
+    if (line.startsWith('#')) {
+      if (line.startsWith('#EXT-X-STREAM-INF')) expectStreamUri = !line.includes('URI="');
+      continue;
+    }
+    if (!line.trim()) continue;
+    if (expectStreamUri) {
+      expectStreamUri = false;
+      continue;
+    }
+    // Bare .m3u8 lines are nested playlists even without EXT-X-STREAM-INF,
+    // so full mode must not send them to the segment Worker as media.
+    const absolute = resolveUri(line, upstreamUrl);
+    if (!isHlsPlaylistUrl(absolute)) urls.push(absolute);
+  }
+  return urls;
+}
+
+/**
  * Manifest mode proxies HLS playlist URIs only; full mode also sends media
  * URIs (including extensionless segments and init/part bytes) through the
  * segment Worker. Tags, comments, and line order are always preserved.
+ * Segment tokens carry look-ahead hints for token i+2 (token 0 hints 1 and 2)
+ * so the Worker can prefetch cold upstream segments in the background.
  */
 export function rewriteManifest(
   text: string,
@@ -482,6 +576,8 @@ export function rewriteManifest(
   const normalized = text.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
   const output: string[] = [];
+  const mediaSegmentUrls = collectMediaSegmentUrls(lines, upstreamUrl, segmentProxy);
+  let mediaSegmentIndex = -1;
   let expectStreamUri = false;
 
   for (const line of lines) {
@@ -518,11 +614,18 @@ export function rewriteManifest(
     // Bare .m3u8 lines are nested playlists even without EXT-X-STREAM-INF,
     // so full mode must not send them to the segment Worker as media.
     const absolute = resolveUri(line, upstreamUrl);
-    output.push(
-      segmentProxy && !isHlsPlaylistUrl(absolute)
-        ? rewriteSegmentUri(line, upstreamUrl, segmentProxy)
-        : rewritePlaylistUri(line, upstreamUrl, baseUrl, secret, ttlMs, now, Boolean(segmentProxy), headers),
-    );
+    if (segmentProxy && !isHlsPlaylistUrl(absolute)) {
+      mediaSegmentIndex += 1;
+      const nextUrls =
+        mediaSegmentIndex === 0
+          ? mediaSegmentUrls.slice(1, 1 + MAX_SEGMENT_PREFETCH_HINTS)
+          : mediaSegmentUrls.slice(mediaSegmentIndex + 2, mediaSegmentIndex + 3);
+      output.push(rewriteSegmentUri(line, upstreamUrl, segmentProxy, nextUrls));
+    } else {
+      output.push(
+        rewritePlaylistUri(line, upstreamUrl, baseUrl, secret, ttlMs, now, Boolean(segmentProxy), headers),
+      );
+    }
   }
 
   return output.join('\n');

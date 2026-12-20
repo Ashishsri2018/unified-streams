@@ -4,7 +4,9 @@ const MAX_HEADERS_JSON_LENGTH = 4096;
 const MAX_HEADERS = 20;
 const MAX_HEADER_VALUE = 1024;
 const MAX_REDIRECTS = 2;
+const MAX_PREFETCH_HINTS = 2;
 const UPSTREAM_TIMEOUT_MS = 20_000;
+const PREFETCH_TIMEOUT_MS = 25_000;
 const SEGMENT_TOKEN_KIND = 's';
 const SAFE_HEADER_NAME = /^[A-Za-z0-9-]+$/;
 const RANGE_PATTERN = /^bytes=(?:\d+-\d*|-\d+)$/;
@@ -130,6 +132,23 @@ function validateSignedHeaders(raw) {
   return headers;
 }
 
+function validatePrefetchHints(raw, currentUrl) {
+  if (!Array.isArray(raw)) return [];
+  const urls = [];
+  for (const hint of raw) {
+    if (urls.length >= MAX_PREFETCH_HINTS) break;
+    if (!hint || typeof hint !== 'object' || Array.isArray(hint)) continue;
+    const { o, s } = hint;
+    if (typeof o !== 'number' || !Number.isInteger(o) || o < 0 || o > currentUrl.length) continue;
+    if (typeof s !== 'string' || !s || s.length > MAX_UPSTREAM_URL_LENGTH) continue;
+    if (o + s.length > MAX_UPSTREAM_URL_LENGTH) continue;
+    const url = currentUrl.slice(0, o) + s;
+    if (url === currentUrl || !isSafeUpstreamUrl(url)) continue;
+    urls.push(url);
+  }
+  return urls;
+}
+
 async function verifySegmentToken(token, secret, now) {
   if (typeof token !== 'string' || !token || token.length > MAX_TOKEN_LENGTH) return null;
   const parts = token.split('.');
@@ -170,11 +189,77 @@ async function verifySegmentToken(token, secret, now) {
   }
   const headers = validateSignedHeaders(payload.h);
   if (!headers) return null;
-  return { url: payload.u, prefix: payload.m, headers, exp: payload.e };
+  // Hints are an optimisation only: malformed entries are ignored rather
+  // than rejecting an otherwise valid segment token.
+  const prefetchUrls = validatePrefetchHints(payload.n, payload.u);
+  return { url: payload.u, prefix: payload.m, headers, exp: payload.e, prefetchUrls };
 }
 
 function cancelBody(response) {
   return response.body?.cancel().catch(() => undefined);
+}
+
+async function readAndDiscard(response) {
+  if (!response.body) return;
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { done } = await reader.read();
+      if (done) return;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// Warm the upstream cache for the next cold segments. Eagerly draining the
+// response body makes the origin generate the segment once in the background
+// so the player's own request later hits the warm edge/origin path.
+async function prefetchSegment(url, headers) {
+  const origin = new URL(url).origin;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PREFETCH_TIMEOUT_MS);
+  try {
+    let currentUrl = url;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      const upstream = await fetch(currentUrl, {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      if (REDIRECT_STATUSES.has(upstream.status)) {
+        const location = upstream.headers.get('location');
+        await cancelBody(upstream);
+        if (!location || hop === MAX_REDIRECTS) return;
+        let nextUrl;
+        try {
+          nextUrl = new URL(location, currentUrl).href;
+        } catch {
+          return;
+        }
+        if (!isSafeUpstreamUrl(nextUrl) || new URL(nextUrl).origin !== origin) return;
+        currentUrl = nextUrl;
+        continue;
+      }
+      if (upstream.status !== 200 && upstream.status !== 206) {
+        await cancelBody(upstream);
+        return;
+      }
+      await readAndDiscard(upstream);
+      return;
+    }
+  } catch {
+    // Background warming is best-effort and never affects playback.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function schedulePrefetch(prefetchUrls, headers, ctx) {
+  if (prefetchUrls.length === 0) return;
+  if (!ctx || typeof ctx.waitUntil !== 'function') return;
+  ctx.waitUntil(Promise.all(prefetchUrls.map((url) => prefetchSegment(url, headers))));
 }
 
 function streamedResponse(upstream, method, deadlineAt, hooks) {
@@ -329,7 +414,7 @@ async function proxySegment(req, verified) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     if (req.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
@@ -352,6 +437,7 @@ export default {
 
     const verified = await verifySegmentToken(token, env.MANIFEST_PROXY_SECRET, Date.now());
     if (!verified) return errorResponse(403, 'invalid or expired token');
+    if (req.method === 'GET') schedulePrefetch(verified.prefetchUrls, verified.headers, ctx);
     return proxySegment(req, verified);
   },
 };
