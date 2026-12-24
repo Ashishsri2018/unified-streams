@@ -68,5 +68,8 @@ Session outcomes only. Current behavior: code + `architecture.md`; caveats: `kno
 ### Dec 19
 - Upstream-disabled providers stay inactive by default but can be enabled per fleet from `/admin` through an explicit per-ID runtime override; `adoptUpstreamDisabled` remains the deploy-time opt-in, wildcard overrides never adopt them, and `locked` still wins. Removed the admin 409/button dimming and updated footer/docs/tests.
 
+### Dec 24
+- **Anime nested-media validation + KickAssAnime header fix:** tested 13 anime links with their published headers and nested HLS segments. Twelve reproduced playable media after retrying two transient Xylos 502s; the remaining KickAssAnime segment returned Cloudflare 403. Origin-only control (existing Referer + `Origin: https://krussdomi.com`, no added browser UA) returned real MPEG-TS, while User-Agent alone did not. Scoped the fix to the live-manifest SA7 provider via `applySa7ForkPatches`; epoch 6 forces existing snapshots to reinstall. The real snapshot advanced from epoch 5 to 6 and reloaded; local Attack on Titan `tt2560140:1:1` yielded 103 streams including one KickAssAnime entry whose proxied nested segment returned 206 MPEG-TS. No generic media filtering or unrelated provider change. The unrelated test IMDb `tt0413573` is Grey's Anatomy (not this anime) and was discarded as an anime testcase; no metadata fix was made.
+
 ## Attribution
 SA7 ANI / cb-providers (GPL-3.0), Nuvio Plugin / eclipsia (MIT), Vega Providers / Zenda-Cross (MIT) — licenses retained.

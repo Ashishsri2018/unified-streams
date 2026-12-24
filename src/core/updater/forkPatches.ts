@@ -14,7 +14,7 @@ import path from 'node:path';
 // force-reinstalls the SA7 snapshot once when they differ, so installs made
 // before a patch existed still get patched even if the upstream SHA is
 // unchanged. Vega patches apply at snapshot load, so Vega needs no epoch.
-export const FORK_PATCH_EPOCH = 5;
+export const FORK_PATCH_EPOCH = 6;
 
 export interface ForkPatchLogger {
   warn(message: string): void;
@@ -437,6 +437,20 @@ const SA7_SEARCH_FALLBACK_STEPS: ForkPatchStep[] = [
 ];
 
 export const SA7_FORK_PATCH_RULES: ForkPatchRule[] = [
+  {
+    kind: 'replace',
+    id: 'sa7-kickassanime-manifest-origin',
+    relativePath: 'providers/kickassanime.js',
+    steps: [
+      {
+        // The active provider publishes Referer-only playback headers. Its
+        // nested segment CDN returns a Cloudflare 403 without the matching
+        // Origin; with it the same bounded request returns MPEG-TS.
+        find: 'var hdrs = { Referer: "https://krussdomi.com/" };',
+        replace: 'var hdrs = { Referer: "https://krussdomi.com/", Origin: "https://krussdomi.com" };',
+      },
+    ],
+  },
   {
     kind: 'replace',
     id: 'sa7-moviesdrive-season-boundary',

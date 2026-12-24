@@ -11,6 +11,7 @@ import {
 } from '../../src/core/updater/forkPatches.js';
 import { deriveFleetEnv, loadAppEnv } from '../../src/core/env.js';
 import { parseVegaSettings } from '../../src/core/fleetSettings.js';
+import { mergeAndFilterStreams } from '../../src/addon/merge.js';
 
 let tmpDir = '';
 
@@ -261,6 +262,63 @@ describe('fork patch applier (fail-soft)', () => {
       const code = await fs.readFile(path.join(tmpDir, `providers/${id}.js`), 'utf-8');
       expect(() => new vm.Script(code), id).not.toThrow();
     }
+  });
+
+  it('patches KickAssAnime media Origin and preserves it through the gateway response', async () => {
+    // Shape of the active, non-bundled SA7 snapshot's stream constructor.
+    const upstream = [
+      ' const streams = [];',
+      ' var hdrs = { Referer: "https://krussdomi.com/" };',
+      ' streams.push({',
+      '   name: "KickAssAnime",',
+      '   url: "https://hls.krussdomi.com/manifest/example/video.m3u8",',
+      '   title: "KickAssAnime - 1080p SUB",',
+      '   type: "m3u8",',
+      '   headers: hdrs,',
+      '   behaviorHints: { notWebReady: false, proxyHeaders: { request: hdrs } },',
+      ' });',
+    ].join('\n');
+    const file = await writeFixture('providers/kickassanime.js', upstream);
+    const { logger } = makeLogger();
+
+    await expect(applySa7ForkPatches(tmpDir, logger)).resolves.toMatchObject({ applied: 1 });
+    const patched = await fs.readFile(file, 'utf-8');
+    const sandbox: { module: { exports: Array<Record<string, unknown>> } } = {
+      module: { exports: [] },
+    };
+    new vm.Script(`${patched}\nmodule.exports = streams;`).runInNewContext(sandbox);
+    const emitted = sandbox.module.exports[0];
+    expect(emitted.headers).toEqual({
+      Referer: 'https://krussdomi.com/',
+      Origin: 'https://krussdomi.com',
+    });
+
+    // The actual SA7 formatter must preserve Origin in the wire headers,
+    // rather than classifying this HLS thumbnail URL as an HTML page.
+    const formatLoader = (await import('node:module')).createRequire(import.meta.url);
+    const { toStremioStream } = formatLoader('../../src/fleets/sa7/format.js') as {
+      toStremioStream(
+        stream: Record<string, unknown>,
+        provider: { name: string },
+      ): Parameters<typeof mergeAndFilterStreams>[0][number]['streams'][number];
+    };
+    const result = toStremioStream(emitted, { name: 'KickAssAnime' });
+    expect(result.url).toBeDefined();
+    expect(result.externalUrl).toBeUndefined();
+    const [stream] = mergeAndFilterStreams(
+      [{ fleet: 'sa7', streams: [result] }],
+      { includeUnknownRes: true, includeUnknownSize: true },
+      100,
+    );
+    expect(stream).toBeDefined();
+    expect(stream.behaviorHints?.proxyHeaders?.request).toMatchObject({
+      Referer: 'https://krussdomi.com/',
+      Origin: 'https://krussdomi.com',
+    });
+    await expect(applySa7ForkPatches(tmpDir, logger)).resolves.toMatchObject({
+      applied: 0,
+      alreadyApplied: 1,
+    });
   });
 
   it('patches real Nuvio snapshot files in memory and keeps them syntactically valid', async () => {
