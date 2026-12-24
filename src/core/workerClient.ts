@@ -111,7 +111,9 @@ export class WorkerClient {
         body?.partial === true || (streams.length > 0 && responseMs >= deadlineProximityMs);
       return {
         streams,
-        outcome: streams.length > 0 ? (partial ? 'timeout' : 'ok') : 'empty',
+        // An empty deadline-truncated fleet is still partial: classifying it as
+        // empty would let a mixed fleet result receive the complete cache TTL.
+        outcome: partial ? 'timeout' : streams.length > 0 ? 'ok' : 'empty',
         fleet: this.fleet,
         durationMs: responseMs,
       };

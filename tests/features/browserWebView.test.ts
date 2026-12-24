@@ -70,6 +70,80 @@ describe('provider web view helper', () => {
     expect(launch).not.toHaveBeenCalled();
   });
 
+  it('times out page extraction and does not await hung context cleanup', async () => {
+    vi.useFakeTimers();
+    try {
+      const { page, context, launch } = makeHarness([]);
+      page.content.mockReturnValue(new Promise<string>(() => undefined));
+      context.close.mockReturnValue(new Promise<void>(() => undefined));
+
+      const pending = createWebViewOpener(launch)('https://vixsrc.to/embed/240126', {
+        timeoutMs: 1000,
+      });
+      const assertion = expect(pending).rejects.toMatchObject({ code: 'WAF_REQUIRED' });
+      await vi.advanceTimersByTimeAsync(1000);
+      await assertion;
+      expect(context.close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('expires queued callers and releases all slots after operation timeouts', async () => {
+    vi.useFakeTimers();
+    try {
+      const assertions: Promise<void>[] = [];
+      for (let i = 0; i < 4; i += 1) {
+        const { page, launch } = makeHarness([]);
+        page.content.mockReturnValue(new Promise<string>(() => undefined));
+        const pending = createWebViewOpener(launch)('https://vixsrc.to/embed/240126', {
+          timeoutMs: 1000,
+        });
+        assertions.push(expect(pending).rejects.toMatchObject({ code: 'WAF_REQUIRED' }));
+      }
+      const { launch: queuedLaunch } = makeHarness([]);
+      const queued = createWebViewOpener(queuedLaunch)('https://vixsrc.to/embed/240126', {
+        timeoutMs: 1000,
+      });
+      assertions.push(expect(queued).rejects.toMatchObject({ code: 'WAF_REQUIRED' }));
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await Promise.all(assertions);
+      const { launch } = makeHarness([]);
+      const recovered = await createWebViewOpener(launch)('https://vixsrc.to/embed/240126', {
+        timeoutMs: 1000,
+      });
+      expect(recovered.data).toBe('<html>player</html>');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes a context that arrives after its creation times out', async () => {
+    vi.useFakeTimers();
+    try {
+      const { context, browser, launch } = makeHarness([]);
+      let resolveContext!: (value: typeof context) => void;
+      browser.newContext.mockReturnValue(
+        new Promise<typeof context>((resolve) => {
+          resolveContext = resolve;
+        }),
+      );
+      const pending = createWebViewOpener(launch)('https://vixsrc.to/embed/240126', {
+        timeoutMs: 1000,
+      });
+      const assertion = expect(pending).rejects.toMatchObject({ code: 'WAF_REQUIRED' });
+      await vi.advanceTimersByTimeAsync(1000);
+      await assertion;
+
+      resolveContext(context);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(context.close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('falls back to WAF_REQUIRED when no browser can launch', async () => {
     const launch = vi.fn(async (): Promise<Browser> => {
       throw new Error('chromium missing');

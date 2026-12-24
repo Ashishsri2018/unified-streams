@@ -132,7 +132,7 @@ function validateSignedHeaders(raw) {
   return headers;
 }
 
-function validatePrefetchHints(raw, currentUrl) {
+function validatePrefetchHints(raw, currentUrl, prefix) {
   if (!Array.isArray(raw)) return [];
   const urls = [];
   for (const hint of raw) {
@@ -143,7 +143,7 @@ function validatePrefetchHints(raw, currentUrl) {
     if (typeof s !== 'string' || !s || s.length > MAX_UPSTREAM_URL_LENGTH) continue;
     if (o + s.length > MAX_UPSTREAM_URL_LENGTH) continue;
     const url = currentUrl.slice(0, o) + s;
-    if (url === currentUrl || !isSafeUpstreamUrl(url)) continue;
+    if (url === currentUrl || !isSafeUpstreamUrl(url) || !url.startsWith(prefix)) continue;
     urls.push(url);
   }
   return urls;
@@ -191,7 +191,7 @@ async function verifySegmentToken(token, secret, now) {
   if (!headers) return null;
   // Hints are an optimisation only: malformed entries are ignored rather
   // than rejecting an otherwise valid segment token.
-  const prefetchUrls = validatePrefetchHints(payload.n, payload.u);
+  const prefetchUrls = validatePrefetchHints(payload.n, payload.u, payload.m);
   return { url: payload.u, prefix: payload.m, headers, exp: payload.e, prefetchUrls };
 }
 
@@ -215,8 +215,7 @@ async function readAndDiscard(response) {
 // Warm the upstream cache for the next cold segments. Eagerly draining the
 // response body makes the origin generate the segment once in the background
 // so the player's own request later hits the warm edge/origin path.
-async function prefetchSegment(url, headers) {
-  const origin = new URL(url).origin;
+async function prefetchSegment(url, headers, prefix, origin) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PREFETCH_TIMEOUT_MS);
   try {
@@ -238,7 +237,7 @@ async function prefetchSegment(url, headers) {
         } catch {
           return;
         }
-        if (!isSafeUpstreamUrl(nextUrl) || new URL(nextUrl).origin !== origin) return;
+        if (!isSafeUpstreamUrl(nextUrl) || !nextUrl.startsWith(prefix)) return;
         currentUrl = nextUrl;
         continue;
       }
@@ -256,10 +255,12 @@ async function prefetchSegment(url, headers) {
   }
 }
 
-function schedulePrefetch(prefetchUrls, headers, ctx) {
+function schedulePrefetch(prefetchUrls, headers, prefix, origin, ctx) {
   if (prefetchUrls.length === 0) return;
   if (!ctx || typeof ctx.waitUntil !== 'function') return;
-  ctx.waitUntil(Promise.all(prefetchUrls.map((url) => prefetchSegment(url, headers))));
+  ctx.waitUntil(
+    Promise.all(prefetchUrls.map((url) => prefetchSegment(url, headers, prefix, origin))),
+  );
 }
 
 function streamedResponse(upstream, method, deadlineAt, hooks) {
@@ -437,7 +438,15 @@ export default {
 
     const verified = await verifySegmentToken(token, env.MANIFEST_PROXY_SECRET, Date.now());
     if (!verified) return errorResponse(403, 'invalid or expired token');
-    if (req.method === 'GET') schedulePrefetch(verified.prefetchUrls, verified.headers, ctx);
+    if (req.method === 'GET') {
+      schedulePrefetch(
+        verified.prefetchUrls,
+        verified.headers,
+        verified.prefix,
+        new URL(verified.url).origin,
+        ctx,
+      );
+    }
     return proxySegment(req, verified);
   },
 };

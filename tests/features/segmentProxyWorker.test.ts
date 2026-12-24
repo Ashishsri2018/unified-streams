@@ -226,6 +226,36 @@ describe('segment proxy Worker', () => {
     expect(pulled).toBeGreaterThanOrEqual(2);
   });
 
+  it('ignores off-prefix prefetch hints even when the token is signed', async () => {
+    const tasks: Promise<unknown>[] = [];
+    const current = 'https://pinned.example/res/one.ts';
+    const inside = 'https://pinned.example/res/two.ts';
+    const outsidePath = 'https://pinned.example/direct/two.ts';
+    const outsideHost = 'https://outside.example/two.ts';
+    const fetchMock = vi.fn(async () => new Response('current', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const token = rawToken(
+      validPayload({
+        u: current,
+        m: 'https://pinned.example/res/',
+        n: [outsidePath, outsideHost, inside].map((url) => hintFor(current, url)),
+      }),
+    );
+
+    const response = await invoke(token, undefined, ENV, {
+      waitUntil(promise) {
+        tasks.push(promise);
+      },
+    });
+    expect(response.status).toBe(200);
+    await Promise.all(tasks);
+    expect(fetchMock.mock.calls.map((call) => call[0]).sort()).toEqual([current, inside].sort());
+    const hintCall = fetchMock.mock.calls.find((call) => call[0] === inside);
+    expect(hintCall?.[1]).toMatchObject({
+      headers: { Referer: 'https://www.vidy.st/' },
+    });
+  });
+
   it('does not prefetch for HEAD requests or when no waitUntil context is provided', async () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
@@ -286,12 +316,12 @@ describe('segment proxy Worker', () => {
     expect(urls).toEqual([current, nextA, nextB].sort());
   });
 
-  it('ignores non-200 prefetches and only follows same-origin redirects', async () => {
+  it('ignores non-200 prefetches and confines redirects to the signed prefix', async () => {
     const tasks: Promise<unknown>[] = [];
     const current = `${MATCH}seg/1.ts`;
     const nextA = `${MATCH}seg/2.ts`;
     const nextB = `${MATCH}seg/3.ts`;
-    const warm = 'https://sun2.warmsquare.top/warm.ts';
+    const warm = `${MATCH}warm.ts`;
     const fetchMock = vi.fn(async (input: string) => {
       if (input === nextA) return new Response('missing', { status: 404 });
       if (input === nextB) {

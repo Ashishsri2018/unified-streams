@@ -188,6 +188,49 @@ describe('gateway HTTP endpoints and contract', () => {
     expect(res.headers['cloudflare-cdn-cache-control']).toBeUndefined();
   });
 
+  it('GET /stream refreshes mixed empty-partial results with the partial TTL', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const okWorker = {
+        ...mockWorker,
+        fetchStream: vi.fn().mockResolvedValue({
+          streams: [{ title: 'Direct', url: 'https://test/partial.mp4' }],
+          outcome: 'ok',
+        }),
+      };
+      const partialWorker = {
+        ...mockWorker,
+        fetchStream: vi.fn().mockResolvedValue({ streams: [], outcome: 'timeout' }),
+      };
+      const partialCache = new GatewayStreamCache();
+      const partialSets = vi.spyOn(partialCache, 'set');
+      const partialApp = createGatewayApp(
+        {
+          ...ctx,
+          cache: partialCache,
+          workers: {
+            sa7: okWorker,
+            nuvio: partialWorker,
+            vega: partialWorker,
+          } as unknown as StreamHandlerContext['workers'],
+        },
+        Date.now(),
+      );
+
+      await request(partialApp).get('/stream/movie/tt0111161.json');
+      expect(partialSets).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(Object),
+        true,
+      );
+      await vi.advanceTimersByTimeAsync(31_000);
+      const refreshed = await request(partialApp).get('/stream/movie/tt0111161.json');
+      expect(refreshed.headers['x-cache']).toBe('miss');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('GET /configure returns HTML with security headers', async () => {
     const res = await request(app).get('/configure');
     expect(res.status).toBe(200);

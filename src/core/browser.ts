@@ -121,20 +121,68 @@ function sanitizeHeaders(raw: Record<string, string> | undefined): Record<string
 // Chromium, so the semaphore must live outside createWebViewOpener.
 const MAX_CONCURRENT_CONTEXTS = 4;
 let activeContexts = 0;
-const contextWaiters: Array<() => void> = [];
+type ContextWaiter = { resume: () => void; timer?: NodeJS.Timeout };
+const contextWaiters: ContextWaiter[] = [];
 
-async function acquireContextSlot(): Promise<void> {
+function deadlineExceeded(): Error {
+  const error = wafUnavailable();
+  error.name = 'WebViewDeadlineError';
+  return error;
+}
+
+function isDeadlineExceeded(error: unknown): boolean {
+  return error instanceof Error && error.name === 'WebViewDeadlineError';
+}
+
+/** Playwright operations are bounded individually by one shared deadline. */
+async function beforeDeadline<T>(operation: Promise<T>, deadline: number): Promise<T> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    // Promise.race below handles late rejection; preserve that behavior when
+    // the deadline expired between the preceding await and this operation.
+    void operation.catch(() => undefined);
+    throw deadlineExceeded();
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(deadlineExceeded()), remaining);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function acquireContextSlot(deadline: number): Promise<void> {
   if (activeContexts < MAX_CONCURRENT_CONTEXTS) {
     activeContexts += 1;
     return;
   }
-  await new Promise<void>((resolve) => contextWaiters.push(resolve));
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw deadlineExceeded();
+  await new Promise<void>((resolve, reject) => {
+    const waiter: ContextWaiter = {
+      resume: () => {
+        clearTimeout(waiter.timer);
+        resolve();
+      },
+      timer: setTimeout(() => {
+        const index = contextWaiters.indexOf(waiter);
+        if (index >= 0) contextWaiters.splice(index, 1);
+        reject(deadlineExceeded());
+      }, remaining),
+    };
+    contextWaiters.push(waiter);
+  });
 }
 
 function releaseContextSlot(): void {
   const next = contextWaiters.shift();
   if (next) {
-    next();
+    next.resume();
     return;
   }
   activeContexts = Math.max(0, activeContexts - 1);
@@ -155,7 +203,7 @@ export function createWebViewOpener(
 
     let browser: Browser;
     try {
-      browser = await launch();
+      browser = await beforeDeadline(launch(), deadline);
     } catch (error) {
       warn('webview_launch_failed', {
         host: target.host,
@@ -166,38 +214,60 @@ export function createWebViewOpener(
 
     const proxy = resolveProxy?.(target.href);
     let context: BrowserContext | undefined;
-    await acquireContextSlot();
+    let timedOut = false;
+    await acquireContextSlot(deadline);
     try {
-      context = await browser.newContext({
+      const creatingContext = browser.newContext({
         userAgent: BROWSER_UA,
         ...(Object.keys(headers).length > 0 ? { extraHTTPHeaders: headers } : {}),
-        ...(proxy ? { proxy: { server: proxy.url, username: proxy.username, password: proxy.password } } : {}),
+        ...(proxy
+          ? { proxy: { server: proxy.url, username: proxy.username, password: proxy.password } }
+          : {}),
       });
-      const page = await context.newPage();
+      try {
+        context = await beforeDeadline(creatingContext, deadline);
+      } catch (error) {
+        // A late context was created outside our tracked operation; close it
+        // rather than leaking it when the driver eventually responds.
+        void creatingContext
+          .then((lateContext) => lateContext.close())
+          .catch(() => undefined);
+        throw error;
+      }
+      const page = await beforeDeadline(context.newPage(), deadline);
       // Block private/non-http(s) hosts before load, including redirect
       // targets: validating only page.url() after goto still fetches them.
       if (typeof page.route === 'function') {
-        await page.route('**/*', (route) => {
-          try {
-            const requestUrl = new URL(route.request().url());
-            if (requestUrl.protocol !== 'https:' && requestUrl.protocol !== 'http:') {
+        await beforeDeadline(
+          page.route('**/*', (route) => {
+            try {
+              const requestUrl = new URL(route.request().url());
+              if (requestUrl.protocol !== 'https:' && requestUrl.protocol !== 'http:') {
+                void route.abort();
+                return;
+              }
+              if (isPrivateHostname(requestUrl.hostname)) {
+                void route.abort();
+                return;
+              }
+            } catch {
               void route.abort();
               return;
             }
-            if (isPrivateHostname(requestUrl.hostname)) {
-              void route.abort();
-              return;
-            }
-          } catch {
-            void route.abort();
-            return;
-          }
-          void route.continue();
-        });
+            void route.continue();
+          }),
+          deadline,
+        );
       }
       let response: { status(): number } | null;
       try {
-        response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+        response = await beforeDeadline(
+          page.goto(target.href, {
+            waitUntil: 'domcontentloaded',
+            timeout: Math.max(1, deadline - Date.now()),
+          }),
+          deadline,
+        );
       } catch (error) {
         warn('webview_navigation_failed', {
           url: sanitizeUrl(target.href),
@@ -213,20 +283,22 @@ export function createWebViewOpener(
       if (options.waitForCookie) {
         let cookieFound = false;
         while (Date.now() < deadline) {
-          const cookies = await context.cookies(finalUrl.href);
+          const cookies = await beforeDeadline(context.cookies(finalUrl.href), deadline);
           if (cookies.some((cookie) => cookie.name === options.waitForCookie)) {
             cookieFound = true;
             break;
           }
-          await new Promise((resolve) => setTimeout(resolve, 500));
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.min(500, Math.max(0, deadline - Date.now()))),
+          );
         }
         if (!cookieFound) {
           warn('webview_cookie_timeout', { host: target.host, cookie: options.waitForCookie });
         }
       }
 
-      const data = (await page.content()).slice(0, MAX_DATA_LENGTH);
-      const cookieRecords = await context.cookies(finalUrl.href);
+      const data = (await beforeDeadline(page.content(), deadline)).slice(0, MAX_DATA_LENGTH);
+      const cookieRecords = await beforeDeadline(context.cookies(finalUrl.href), deadline);
       const cookies = cookieRecords
         .map((cookie) => `${cookie.name}=${cookie.value}`)
         .join('; ')
@@ -238,8 +310,18 @@ export function createWebViewOpener(
         userAgent: BROWSER_UA,
         cookieRecords,
       };
+    } catch (error) {
+      timedOut = isDeadlineExceeded(error);
+      if (timedOut) warn('webview_deadline_exceeded', { host: target.host });
+      throw error;
     } finally {
-      if (context) await context.close().catch(() => undefined);
+      if (context) {
+        // close() also asks Playwright to cancel pending operations. Once the
+        // deadline has passed, release the semaphore immediately: a broken
+        // driver that ignores close() must not exhaust all four shared slots.
+        const closing = context.close().catch(() => undefined);
+        if (!timedOut) await beforeDeadline(closing, deadline).catch(() => undefined);
+      }
       releaseContextSlot();
     }
   };

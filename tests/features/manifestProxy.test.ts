@@ -944,7 +944,18 @@ describe('manifest proxy route', () => {
       const pinnedLines = pinned.text.split('\n');
       const inside = pinnedLines[2] ?? '';
       expect(inside).toContain('https://segments.example/proxy/segment?t=');
-      expect(decodeToken(inside)).toMatchObject({ m: 'https://pinned.example.com/res/' });
+      const insidePayload = decodeToken(inside) as unknown as {
+        u: string;
+        m: string;
+        n?: Array<{ o: number; s: string }>;
+      };
+      expect(insidePayload).toMatchObject({ m: 'https://pinned.example.com/res/' });
+      const hints = (insidePayload.n ?? []).map(
+        (hint) => insidePayload.u.slice(0, hint.o) + hint.s,
+      );
+      expect(hints).not.toContain('https://pinned.example.com/other/outside.ts');
+      expect(hints).not.toContain('https://other-cdn.example.net/seg2.ts');
+      expect(pinned.text).toContain('https://other-cdn.example.net/seg2.ts');
       expect(pinned.text).toContain('https://pinned.example.com/other/outside.ts');
       expect(pinned.text).toContain('https://other-cdn.example.net/seg2.ts');
     } finally {

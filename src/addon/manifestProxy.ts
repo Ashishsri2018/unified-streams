@@ -476,8 +476,9 @@ function rewriteSegmentUri(
   } catch {
     // Cross-host fallback: segments served from another CDN host than the
     // entry host get a token signed for their own origin prefix. The
-    // segment Worker only verifies the signed prefix, so no Worker change
-    // is needed. Restricted to origin-root entries; path-pinned entries
+    // segment Worker enforces that prefix for segment fetches and prefetch
+    // redirects; cross-host segments deliberately carry no lookahead hints.
+    // Restricted to origin-root entries; path-pinned entries
     // keep their confinement, and any signing failure leaves the segment
     // direct instead of emitting an unusable URL.
     try {
@@ -561,7 +562,7 @@ function collectMediaSegmentUrls(
  * URIs (including extensionless segments and init/part bytes) through the
  * segment Worker. Tags, comments, and line order are always preserved.
  * Segment tokens carry look-ahead hints for token i+2 (token 0 hints 1 and 2)
- * so the Worker can prefetch cold upstream segments in the background.
+ * so the Worker can prefetch cold in-prefix upstream segments in the background.
  */
 export function rewriteManifest(
   text: string,
@@ -616,10 +617,13 @@ export function rewriteManifest(
     const absolute = resolveUri(line, upstreamUrl);
     if (segmentProxy && !isHlsPlaylistUrl(absolute)) {
       mediaSegmentIndex += 1;
-      const nextUrls =
-        mediaSegmentIndex === 0
-          ? mediaSegmentUrls.slice(1, 1 + MAX_SEGMENT_PREFETCH_HINTS)
-          : mediaSegmentUrls.slice(mediaSegmentIndex + 2, mediaSegmentIndex + 3);
+      const nextUrls = absolute.startsWith(segmentProxy.entry.match)
+        ? (
+            mediaSegmentIndex === 0
+              ? mediaSegmentUrls.slice(1, 1 + MAX_SEGMENT_PREFETCH_HINTS)
+              : mediaSegmentUrls.slice(mediaSegmentIndex + 2, mediaSegmentIndex + 3)
+          ).filter((next) => next.startsWith(segmentProxy.entry.match))
+        : undefined;
       output.push(rewriteSegmentUri(line, upstreamUrl, segmentProxy, nextUrls));
     } else {
       output.push(

@@ -108,4 +108,16 @@ describe('worker client and internal worker contract', () => {
     const result = await client.fetchStream('movie', 'tt0111161', '', 5000);
     expect(result.outcome).toBe('timeout');
   });
+
+  it('keeps an empty explicit partial response incomplete', async () => {
+    streamBody = { streams: [], partial: true };
+    const client = new WorkerClient({
+      fleet: 'sa7',
+      baseUrl: `http://127.0.0.1:${serverPort}`,
+    });
+
+    const result = await client.fetchStream('movie', 'tt0111161', '', 5000);
+    expect(result.streams).toEqual([]);
+    expect(result.outcome).toBe('timeout');
+  });
 });
