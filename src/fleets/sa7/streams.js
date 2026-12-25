@@ -159,7 +159,11 @@ function createCollector({
         const timeoutMs = Math.max(1, Math.min(providerTimeoutMs, remaining));
         const deadlineLimited = timeoutMs < providerTimeoutMs;
         const started = now();
-        const tracker = createTracker(signal);
+        const providerController = new AbortController();
+        const providerSignal = signal
+          ? AbortSignal.any([signal, providerController.signal])
+          : providerController.signal;
+        const tracker = createTracker(providerSignal);
         try {
           const streams = await sa7NetworkStorage.run(tracker, () =>
             withTimeout(
@@ -168,7 +172,8 @@ function createCollector({
               ),
               timeoutMs,
               provider.id,
-              signal
+              providerSignal,
+              providerController
             )
           );
           const seriesEpisode =
@@ -203,9 +208,11 @@ function createCollector({
           }
           return list;
         } catch (err) {
-          const deadlineExpired = now() >= deadline || signal?.aborted === true;
-          const outcome =
-            err instanceof TimeoutError && (deadlineExpired || deadlineLimited)
+          const aborted = signal?.aborted === true;
+          const deadlineExpired = now() >= deadline;
+          const outcome = aborted
+            ? 'skipped'
+            : err instanceof TimeoutError && (deadlineExpired || deadlineLimited)
               ? 'skipped'
               : err instanceof TimeoutError
                 ? 'timeout'
@@ -213,9 +220,12 @@ function createCollector({
           if (outcome !== 'skipped') counters.providerFailures += 1;
           breaker.record(provider.id, outcome, {
             latencyMs: now() - started,
-            error: err,
+            ...(outcome === 'skipped' ? {} : { error: err }),
           });
-          if (outcome === 'skipped') {
+          if (aborted) {
+            partial = true;
+            logger.warn(`[streams] ${provider.id} skipped after request abort`);
+          } else if (outcome === 'skipped') {
             partial = true;
             logger.warn(`[streams] ${provider.id} skipped at the global deadline`);
           } else if (outcome === 'timeout') {

@@ -112,6 +112,15 @@ export function createInternalServer(host: string, instance: FleetInstance): htt
   return http.createServer(async (req, res) => {
     const requestId = sanitizeRequestId(req.headers['x-request-id']);
 
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        allow: 'GET, HEAD, POST, OPTIONS',
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': '*',
+      });
+      return res.end();
+    }
+
     if (internalToken && req.headers['x-internal-token'] !== internalToken) {
       return safeSendJson(res, 401, { error: 'Unauthorized' }, requestId);
     }
@@ -122,15 +131,6 @@ export function createInternalServer(host: string, instance: FleetInstance): htt
       pathname = parsedUrl.pathname;
     } catch {
       return safeSendJson(res, 400, { error: 'Bad Request' }, requestId);
-    }
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        allow: 'GET, HEAD, POST, OPTIONS',
-        'access-control-allow-origin': '*',
-        'access-control-allow-headers': '*',
-      });
-      return res.end();
     }
 
     if (

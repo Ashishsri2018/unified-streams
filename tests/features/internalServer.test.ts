@@ -58,6 +58,16 @@ describe('shared internal fleet server', () => {
     expect(calls).toEqual([]);
   });
 
+  it('answers CORS preflight before token authentication', async () => {
+    const port = await start('secret');
+    const res = await fetch(`http://127.0.0.1:${port}/internal/health`, {
+      method: 'OPTIONS',
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(calls).toEqual([]);
+  });
+
   it('routes health, stream and reload with request ids', async () => {
     const port = await start('');
     const headers = { 'x-request-id': 'req-1' };

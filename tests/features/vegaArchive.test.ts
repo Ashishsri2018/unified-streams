@@ -267,4 +267,76 @@ describe("Vega archive downloads", () => {
       expect.objectContaining({ sha: "abc1234" }),
     );
   });
+
+  it("preserves response size limit errors instead of rewriting them as timeouts", async () => {
+    const fetchImpl = vi.fn(async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(16));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200 });
+    });
+    const client = new SourceClient({
+      repo: "owner/repo",
+      branch: "main",
+      logger: logger(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    type RequestFn = (
+      url: string,
+      init: RequestInit,
+      label: string,
+      options?: { timeoutMs?: number; maxBytes?: number },
+    ) => Promise<unknown>;
+
+    await expect(
+      (
+        client as unknown as { request: RequestFn }
+      ).request("https://api.test/file", {}, "raw", {
+        timeoutMs: 1000,
+        maxBytes: 8,
+      }),
+    ).rejects.toThrow(/Response exceeds the 8 byte limit/);
+  });
+
+  it("reports request timeouts when the timeout timer fires", async () => {
+    const fetchImpl = vi.fn(
+      (_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) {
+            reject(new Error("missing signal"));
+            return;
+          }
+          signal.addEventListener(
+            "abort",
+            () => reject(signal.reason ?? new Error("aborted")),
+            { once: true },
+          );
+        }),
+    );
+    const client = new SourceClient({
+      repo: "owner/repo",
+      branch: "main",
+      logger: logger(),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    type RequestFn = (
+      url: string,
+      init: RequestInit,
+      label: string,
+      options?: { timeoutMs?: number; maxBytes?: number },
+    ) => Promise<unknown>;
+
+    await expect(
+      (
+        client as unknown as { request: RequestFn }
+      ).request("https://api.test/file", {}, "raw", {
+        timeoutMs: 20,
+        maxBytes: 8,
+      }),
+    ).rejects.toThrow("raw request timed out after 20ms");
+  });
 });

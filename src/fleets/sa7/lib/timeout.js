@@ -8,14 +8,18 @@ class TimeoutError extends Error {
   }
 }
 
-function withTimeout(promise, ms, label = 'operation', signal) {
+function withTimeout(promise, ms, label = 'operation', signal, controller) {
   const source = Promise.resolve(promise);
   source.catch(() => {});
 
   let timer;
   let onAbort;
   const timeout = new Promise((resolve, reject) => {
-    timer = setTimeout(() => reject(new TimeoutError(label, ms)), ms);
+    timer = setTimeout(() => {
+      const error = new TimeoutError(label, ms);
+      if (controller && !controller.signal.aborted) controller.abort(error);
+      reject(error);
+    }, ms);
     if (signal) {
       onAbort = () => reject(signal.reason || new Error(`${label} aborted`));
       if (signal.aborted) onAbort();

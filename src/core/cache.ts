@@ -226,6 +226,11 @@ export class GatewayStreamCache<T extends { streams: unknown[] }> {
 
   clear(): void {
     this.generation += 1;
+    for (const entry of this.inFlight.values()) {
+      if (!entry.settled) {
+        entry.controller.abort(new Error('cache cleared'));
+      }
+    }
     this.map.clear();
     this.inFlight.clear();
     this.stats.size = 0;

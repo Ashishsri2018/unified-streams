@@ -81,6 +81,7 @@ export function withTimeout<T>(
   ms: number,
   label = "operation",
   signal?: AbortSignal,
+  controller?: AbortController,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) {
@@ -90,7 +91,9 @@ export function withTimeout<T>(
     let onAbort: (() => void) | undefined;
     const timer = setTimeout(() => {
       cleanup();
-      reject(new TimeoutError(`${label} timed out after ${ms}ms`));
+      const error = new TimeoutError(`${label} timed out after ${ms}ms`);
+      if (controller && !controller.signal.aborted) controller.abort(error);
+      reject(error);
     }, Math.max(1, ms));
     timer.unref?.();
 

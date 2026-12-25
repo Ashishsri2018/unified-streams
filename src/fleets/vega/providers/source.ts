@@ -394,7 +394,9 @@ export class SourceClient {
     const timeoutMs = options.timeoutMs ?? this.timeoutMs;
     const maxBytes = options.maxBytes ?? MAX_FILE_BYTES;
     const controller = new AbortController();
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       controller.abort(new Error(`${label} request timed out`));
     }, timeoutMs);
     timer.unref?.();
@@ -446,7 +448,7 @@ export class SourceClient {
       }
       return { response, body: Buffer.concat(chunks, total) };
     } catch (error) {
-      if (controller.signal.aborted) {
+      if (timedOut) {
         throw new Error(`${label} request timed out after ${timeoutMs}ms`);
       }
       throw error;

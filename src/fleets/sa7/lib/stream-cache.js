@@ -22,13 +22,16 @@ function createStreamCache({
       const hit = lru.get(key);
       if (hit !== undefined) return hit;
     }
+    if (signal?.aborted) {
+      throw signal.reason || new Error('request aborted');
+    }
 
     let entry = inFlight.get(key);
     if (entry) {
       coalesced += 1;
     } else {
       const controller = new AbortController();
-      const created = { controller, waiters: 0, promise: null };
+      const created = { controller, waiters: 0, settled: false, promise: null };
       created.promise = Promise.resolve()
         .then(() => loader(controller.signal))
         .then((result) => {
@@ -45,6 +48,7 @@ function createStreamCache({
           return valueEntry;
         })
         .finally(() => {
+          created.settled = true;
           if (inFlight.get(key) === created) inFlight.delete(key);
         });
       inFlight.set(key, created);
@@ -52,11 +56,18 @@ function createStreamCache({
     }
 
     entry.waiters += 1;
+    let aborted = false;
     try {
       if (!signal) return await entry.promise;
-      if (signal.aborted) throw signal.reason || new Error('request aborted');
+      if (signal.aborted) {
+        aborted = true;
+        throw signal.reason || new Error('request aborted');
+      }
       return await new Promise((resolve, reject) => {
-        const onAbort = () => reject(signal.reason || new Error('request aborted'));
+        const onAbort = () => {
+          aborted = true;
+          reject(signal.reason || new Error('request aborted'));
+        };
         signal.addEventListener('abort', onAbort, { once: true });
         entry.promise.then(
           (value) => {
@@ -71,8 +82,7 @@ function createStreamCache({
       });
     } finally {
       entry.waiters -= 1;
-      if (entry.waiters <= 0) {
-        if (inFlight.get(key) === entry) inFlight.delete(key);
+      if (aborted && entry.waiters <= 0 && !entry.settled) {
         entry.controller.abort(new Error('all callers aborted'));
       }
     }

@@ -56,6 +56,7 @@ const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 const MAX_ARCHIVE_TOTAL_BYTES = 64 * 1024 * 1024;
 const SNAPSHOT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{6,79}$/;
 const TEMP_MARKER = ".tmp-";
+const MISSING_MARKER = "missing.json";
 
 export type SnapshotSource = "disk" | "bundled" | "network";
 
@@ -902,11 +903,16 @@ export class SnapshotManager {
           continue;
         }
       }
+      const expectedMissing = await this.readMissingMarker(dir);
       const missing = entries.filter((entry) => !files.has(entry.filename));
-      if (missing.length > 0) {
+      const unexpectedMissing = missing.filter(
+        (entry) => !expectedMissing.has(entry.filename),
+      );
+      if (unexpectedMissing.length > 0) {
         this.logger.warn("nuvio_snapshot_incomplete", {
           sha,
           missing: missing.length,
+          unexpected: unexpectedMissing.length,
           total: entries.length,
         });
         return null;
@@ -945,6 +951,22 @@ export class SnapshotManager {
     }
   }
 
+  private async readMissingMarker(dir: string): Promise<Set<string>> {
+    try {
+      const value = await readJsonFile<unknown>(
+        path.join(dir, MISSING_MARKER),
+      );
+      if (!Array.isArray(value)) return new Set();
+      return new Set(
+        value.filter(
+          (filename): filename is string => typeof filename === "string",
+        ),
+      );
+    } catch {
+      return new Set();
+    }
+  }
+
   private async persist(sha: string, data: SnapshotData): Promise<void> {
     const destination = this.snapshotDir(sha);
     const staging = `${destination}${TEMP_MARKER}${randomInt(0, 0x7fffffff).toString(36)}`;
@@ -957,19 +979,14 @@ export class SnapshotManager {
         await ensureDir(path.dirname(target));
         await writeFileAtomic(target, buffer);
       }
-      const availableEntries = data.manifest.scrapers.filter((entry) =>
-        data.files.has(entry.filename),
+      const missing = data.manifest.scrapers
+        .filter((entry) => !data.files.has(entry.filename))
+        .map((entry) => entry.filename);
+      await writeFileAtomic(
+        path.join(staging, "manifest.json"),
+        data.manifestBytes,
       );
-      const manifestBytes =
-        availableEntries.length === data.manifest.scrapers.length
-          ? data.manifestBytes
-          : Buffer.from(
-              JSON.stringify({
-                ...data.manifest,
-                scrapers: availableEntries,
-              }),
-            );
-      await writeFileAtomic(path.join(staging, "manifest.json"), manifestBytes);
+      await writeJsonAtomic(path.join(staging, MISSING_MARKER), missing);
       await fsyncDir(staging);
       if (await fileExists(destination)) {
         backup = `${destination}${TEMP_MARKER}old-${randomInt(0, 0x7fffffff).toString(36)}`;

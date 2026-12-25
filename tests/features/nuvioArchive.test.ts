@@ -166,4 +166,54 @@ describe("Nuvio archive snapshots", () => {
       expect.objectContaining({ missing: 1, total: 2 }),
     );
   });
+
+  it("rejects missing files that are not listed in the missing marker", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "nuvio-snapshot-"));
+    tempDirs.push(dir);
+    await fs.writeFile(
+      path.join(dir, "manifest.json"),
+      JSON.stringify({
+        scrapers: [
+          {
+            id: "alpha",
+            name: "Alpha",
+            filename: "providers/alpha.js",
+            enabled: true,
+          },
+          {
+            id: "beta",
+            name: "Beta",
+            filename: "providers/beta.js",
+            enabled: true,
+          },
+        ],
+      }),
+    );
+    await fs.writeFile(
+      path.join(dir, "missing.json"),
+      JSON.stringify(["providers/alpha.js"]),
+    );
+
+    const testLogger = logger();
+    const manager = new SnapshotManager(
+      config(),
+      testLogger,
+      {} as CodebergClient,
+    );
+    const result = await (
+      manager as unknown as {
+        loadFromDirectory(
+          dir: string,
+          sha: string,
+          fetchedAt: number,
+        ): Promise<unknown>;
+      }
+    ).loadFromDirectory(dir, "abc1234", Date.now());
+
+    expect(result).toBeNull();
+    expect(testLogger.warn).toHaveBeenCalledWith(
+      "nuvio_snapshot_incomplete",
+      expect.objectContaining({ missing: 2, unexpected: 1, total: 2 }),
+    );
+  });
 });

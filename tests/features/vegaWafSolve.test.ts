@@ -233,4 +233,130 @@ describe('Vega WAF solve coordinator (shared-solve resilience)', () => {
     expect(b.url).toBe('https://vcloud.my/b');
     expect(openWebView).toHaveBeenCalledTimes(2);
   });
+
+  it('force bypasses a cached result and a cached failure', async () => {
+    let attempts = 0;
+    const openWebView = vi.fn(async (url: string) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('first navigation failed');
+      return webViewResult(url, `solve-${attempts}`);
+    });
+    const solver = createWafSolver({ openWebView, logger });
+    const url = 'https://vcloud.my/force';
+    await expect(solver.open(url)).rejects.toThrow('first navigation failed');
+    await expect(solver.open(url)).rejects.toThrow('first navigation failed');
+    expect(openWebView).toHaveBeenCalledTimes(1);
+
+    const forced = await solver.open(url, { force: true });
+    expect(forced.data).toBe('solve-2');
+    expect(openWebView).toHaveBeenCalledTimes(2);
+    await expect(solver.open(url)).resolves.toBe(forced);
+
+    const forcedAgain = await solver.open(url, { force: true });
+    expect(forcedAgain.data).toBe('solve-3');
+    expect(openWebView).toHaveBeenCalledTimes(3);
+  });
+
+  it('force does not reuse the result of an in-flight solve', async () => {
+    let resolveFirst!: (value: ReturnType<typeof webViewResult>) => void;
+    let calls = 0;
+    const openWebView = vi.fn((url: string) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<ReturnType<typeof webViewResult>>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve(webViewResult(url, `solve-${calls}`));
+    });
+    const solver = createWafSolver({ openWebView, logger });
+    const url = 'https://vcloud.my/shared-force';
+    const first = solver.open(url);
+    const forced = solver.open(url, { force: true });
+    resolveFirst(webViewResult(url, 'solve-1'));
+    const firstResult = await first;
+    const forcedResult = await forced;
+    expect(forcedResult).not.toBe(firstResult);
+    expect(forcedResult.data).toBe('solve-2');
+    expect(openWebView).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not cache deadline-limited failures', async () => {
+    const nowMs = 1_000_000;
+    let calls = 0;
+    const openWebView = vi.fn(
+      async (url: string, _options?: Record<string, unknown>) => {
+        calls += 1;
+        if (calls === 1) throw new Error('navigation failed');
+        return webViewResult(url);
+      },
+    );
+    const solver = createWafSolver({ openWebView, logger, now: () => nowMs });
+    await expect(
+      solver.open('https://vcloud.my/a', {
+        deadlineAt: nowMs + 8_000,
+        timeoutMs: 30_000,
+      }),
+    ).rejects.toThrow('navigation failed');
+    expect(openWebView).toHaveBeenLastCalledWith(
+      'https://vcloud.my/a',
+      expect.objectContaining({ timeoutMs: 7_500 }),
+    );
+    const retried = await solver.open('https://vcloud.my/a');
+    expect(retried.url).toBe('https://vcloud.my/a');
+    expect(openWebView).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not cache timeout failures', async () => {
+    const timeoutError = Object.assign(new Error('browser timed out'), {
+      name: 'TimeoutError',
+    });
+    const openWebView = vi
+      .fn()
+      .mockRejectedValueOnce(timeoutError)
+      .mockRejectedValueOnce(new Error('navigation failed'));
+    const solver = createWafSolver({ openWebView, logger });
+    await expect(
+      solver.open('https://vcloud.my/a', { timeoutMs: 5_000 }),
+    ).rejects.toThrow('browser timed out');
+    await expect(
+      solver.open('https://vcloud.my/a', { timeoutMs: 5_000 }),
+    ).rejects.toThrow('navigation failed');
+    await expect(solver.open('https://vcloud.my/a')).rejects.toThrow(
+      'navigation failed',
+    );
+    expect(openWebView).toHaveBeenCalledTimes(2);
+  });
+
+  it('recomputes a follower deadline after waiting on a shared solve', async () => {
+    let nowMs = 1_000_000;
+    let resolveLeader!: (value: ReturnType<typeof webViewResult>) => void;
+    let calls = 0;
+    const openWebView = vi.fn((url: string) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<ReturnType<typeof webViewResult>>((resolve) => {
+          resolveLeader = resolve;
+        });
+      }
+      return Promise.resolve(webViewResult(url));
+    });
+    const solver = createWafSolver({ openWebView, logger, now: () => nowMs });
+    const leader = solver.open('https://vcloud.my/a');
+    const follower = solver.open('https://vcloud.my/b', {
+      deadlineAt: nowMs + 8_000,
+      timeoutMs: 30_000,
+    });
+    expect(openWebView).toHaveBeenCalledTimes(1);
+    nowMs += 3_000;
+    resolveLeader(webViewResult('https://vcloud.my/a'));
+    await leader;
+    const result = await follower;
+    expect(result.url).toBe('https://vcloud.my/b');
+    expect(openWebView).toHaveBeenCalledTimes(2);
+    expect(openWebView).toHaveBeenLastCalledWith(
+      'https://vcloud.my/b',
+      expect.objectContaining({ timeoutMs: 4_500 }),
+    );
+  });
 });

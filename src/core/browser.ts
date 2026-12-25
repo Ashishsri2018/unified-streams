@@ -209,6 +209,10 @@ export function createWebViewOpener(
         host: target.host,
         reason: redactString(errorMessage(error)),
       });
+      if (isDeadlineExceeded(error)) {
+        warn('webview_deadline_exceeded', { host: target.host });
+        throw error;
+      }
       throw wafUnavailable();
     }
 
@@ -243,18 +247,18 @@ export function createWebViewOpener(
             try {
               const requestUrl = new URL(route.request().url());
               if (requestUrl.protocol !== 'https:' && requestUrl.protocol !== 'http:') {
-                void route.abort();
+                void route.abort().catch(() => undefined);
                 return;
               }
               if (isPrivateHostname(requestUrl.hostname)) {
-                void route.abort();
+                void route.abort().catch(() => undefined);
                 return;
               }
             } catch {
-              void route.abort();
+              void route.abort().catch(() => undefined);
               return;
             }
-            void route.continue();
+            void route.continue().catch(() => undefined);
           }),
           deadline,
         );
@@ -273,6 +277,7 @@ export function createWebViewOpener(
           url: sanitizeUrl(target.href),
           reason: redactString(errorMessage(error)),
         });
+        if (isDeadlineExceeded(error)) throw error;
         throw wafUnavailable();
       }
       if (!response) {

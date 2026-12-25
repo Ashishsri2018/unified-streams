@@ -82,6 +82,15 @@ function isAbortLike(error: unknown): boolean {
   );
 }
 
+function isDeadlineFailure(error: unknown): boolean {
+  const candidate = error as { name?: string; code?: string } | null;
+  return (
+    candidate?.code === "WAF_DEADLINE" ||
+    candidate?.name === "WebViewDeadlineError" ||
+    candidate?.name === "TimeoutError"
+  );
+}
+
 function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) return Promise.reject(abortError(signal));
@@ -115,8 +124,8 @@ export function createWafSolver(options: {
   const inflightByOrigin = new Map<string, Promise<WebViewResult>>();
   // Shared-solve failures are cached briefly per origin so a burst of
   // concurrent callers does not hammer the browser for a currently
-  // unreachable host. Caller-signal aborts never reach this map (they only
-  // reject the aborting caller), so deadline pressure cannot poison it.
+  // unreachable host. Caller-signal aborts and deadline/timeout failures
+  // never reach this map, so deadline pressure cannot poison it.
   const FAILURE_CACHE_TTL_MS = 30_000;
   const failuresByOrigin = new Map<string, { error: unknown; expiresAt: number }>();
   const stats: WafStats = { solves: 0, cacheHits: 0, failures: 0, active: 0 };
@@ -142,7 +151,8 @@ export function createWafSolver(options: {
     url: string,
     solveOptions: WafSolveOptions = {},
   ): Promise<WebViewResult> => {
-    const hit = cached(url);
+    const force = solveOptions.force === true;
+    const hit = force ? undefined : cached(url);
     if (hit) {
       stats.cacheHits += 1;
       options.logger.debug("waf.solve_cached", {
@@ -153,8 +163,9 @@ export function createWafSolver(options: {
     }
 
     const deadlineAt = solveOptions.deadlineAt;
-    const remaining = deadlineAt === undefined ? Infinity : deadlineAt - now();
-    if (remaining < WAF_MIN_BUDGET_MS) throw new WafDeadlineError();
+    if (deadlineAt !== undefined && deadlineAt - now() < WAF_MIN_BUDGET_MS) {
+      throw new WafDeadlineError();
+    }
 
     const origin = originOf(url);
     const existing = inflightByOrigin.get(origin);
@@ -163,19 +174,18 @@ export function createWafSolver(options: {
       // this caller's signal aborts, only this caller rejects; the shared
       // solve continues and its result is cached for the next caller.
       await raceAbort(existing, solveOptions.signal);
-      const afterWait = cached(url);
-      if (afterWait) {
-        stats.cacheHits += 1;
-        options.logger.debug("waf.solve_cached", {
-          host: hostOf(url),
-          cacheHits: stats.cacheHits,
-        });
-        return afterWait.result;
+      if (!force) {
+        const afterWait = cached(url);
+        if (afterWait) {
+          stats.cacheHits += 1;
+          options.logger.debug("waf.solve_cached", {
+            host: hostOf(url),
+            cacheHits: stats.cacheHits,
+          });
+          return afterWait.result;
+        }
       }
-      if (deadlineAt !== undefined && deadlineAt - now() < WAF_MIN_BUDGET_MS) {
-        throw new WafDeadlineError();
-      }
-    } else {
+    } else if (!force) {
       const failure = failuresByOrigin.get(origin);
       if (failure) {
         if (failure.expiresAt > now()) throw failure.error;
@@ -183,13 +193,21 @@ export function createWafSolver(options: {
       }
     }
 
+    // Recompute the budget after waiting on any shared solve: a follower may
+    // have spent most of its deadline waiting, and must not start a browser
+    // solve with the stale pre-wait remaining budget.
+    const remaining = deadlineAt === undefined ? Infinity : deadlineAt - now();
+    if (remaining < WAF_MIN_BUDGET_MS) throw new WafDeadlineError();
+
     const webViewOptions: Record<string, unknown> = { ...solveOptions };
     delete webViewOptions.deadlineAt;
     delete webViewOptions.signal;
+    let deadlineLimited = false;
     if (deadlineAt !== undefined || solveOptions.timeoutMs !== undefined) {
       const requested = solveOptions.timeoutMs ?? DEFAULT_WAF_SOLVE_TIMEOUT_MS;
       const budget =
         remaining === Infinity ? requested : Math.max(1_000, remaining - 500);
+      deadlineLimited = remaining !== Infinity && budget < requested;
       webViewOptions.timeoutMs = Math.min(requested, budget);
     }
 
@@ -219,10 +237,12 @@ export function createWafSolver(options: {
       })
       .catch((error: unknown) => {
         stats.failures += 1;
-        failuresByOrigin.set(origin, {
-          error,
-          expiresAt: now() + FAILURE_CACHE_TTL_MS,
-        });
+        if (!deadlineLimited && !isAbortLike(error) && !isDeadlineFailure(error)) {
+          failuresByOrigin.set(origin, {
+            error,
+            expiresAt: now() + FAILURE_CACHE_TTL_MS,
+          });
+        }
         options.logger.warn("waf.solve_failed", {
           host: hostOf(url),
           durationMs: now() - startedAt,

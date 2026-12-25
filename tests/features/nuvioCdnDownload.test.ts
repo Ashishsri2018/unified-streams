@@ -101,7 +101,10 @@ describe('Nuvio CDN manifest downloads', () => {
     const persisted = JSON.parse(
       fs.readFileSync(path.join(snap.dir, 'manifest.json'), 'utf8'),
     ) as { scrapers: Array<{ id: string }> };
-    expect(persisted.scrapers.map((item) => item.id)).toEqual(['goodone']);
+    expect(persisted.scrapers.map((item) => item.id)).toEqual(['goodone', 'goneone']);
+    expect(
+      JSON.parse(fs.readFileSync(path.join(snap.dir, 'missing.json'), 'utf8')),
+    ).toEqual(['providers/goneone.js']);
 
     const restarted = new SnapshotManager(
       config,
@@ -110,7 +113,15 @@ describe('Nuvio CDN manifest downloads', () => {
     );
     const restored = await restarted.refresh(false);
     expect(restored?.sha).toBe(sha);
+    expect(restored?.entries.map((e) => e.id)).toEqual(['goodone', 'goneone']);
     expect(restored?.scrapers.map((s) => s.entry.id)).toEqual(['goodone']);
+    const restoredProvider = restarted
+      .getCatalog()
+      .providers.find((item) => item.id === 'goneone');
+    expect(restoredProvider).toMatchObject({
+      loaded: false,
+      lastError: 'provider file missing',
+    });
   });
 
   it('serializes provider selection with snapshot refresh', async () => {

@@ -156,14 +156,21 @@ async function collectStreams(options: {
           : remaining;
       const deadlineLimited =
         perProviderTimeoutMs <= 0 || timeoutMs < perProviderTimeoutMs;
+      const providerController = new AbortController();
+      const providerSignal = signal
+        ? AbortSignal.any([signal, providerController.signal])
+        : providerController.signal;
       try {
-        const streams = await scraperNetworkStorage.run({ tracker, signal }, () =>
-          withTimeout(
-            Promise.resolve(run(scraper)),
-            timeoutMs,
-            scraper.entry.id,
-            signal,
-          ),
+        const streams = await scraperNetworkStorage.run(
+          { tracker, signal: providerSignal },
+          () =>
+            withTimeout(
+              Promise.resolve(run(scraper)),
+              timeoutMs,
+              scraper.entry.id,
+              providerSignal,
+              providerController,
+            ),
         );
         const latencyMs = Date.now() - startedAt;
         if (Array.isArray(streams)) {

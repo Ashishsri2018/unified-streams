@@ -2,11 +2,20 @@ import { describe, it, expect, vi } from 'vitest';
 import type { Browser } from 'playwright';
 import { createWebViewOpener, type BrowserLauncher } from '../../src/core/browser.js';
 
+type FakeRoute = {
+  request: () => { url: () => string };
+  abort: () => Promise<void>;
+  continue: () => Promise<void>;
+};
+
 function makeHarness(cookieResult: Array<{ name: string; value: string }>) {
   const page = {
     url: vi.fn(() => 'https://vixsrc.to/embed/240126'),
     goto: vi.fn(async () => ({ status: () => 200 })),
     content: vi.fn(async () => '<html>player</html>'),
+    route: vi.fn(
+      async (_pattern: string, _handler: (route: FakeRoute) => void) => {},
+    ),
   };
   const context = {
     newPage: vi.fn(async () => page),
@@ -171,5 +180,101 @@ describe('provider web view helper', () => {
         reason: expect.not.stringContaining('token=abc'),
       }),
     );
+  });
+
+  it('preserves deadline errors when browser launch times out', async () => {
+    vi.useFakeTimers();
+    try {
+      const launch = vi.fn(() => new Promise<Browser>(() => undefined));
+      const onWarning = vi.fn();
+      const pending = createWebViewOpener(launch, { onWarning })(
+        'https://vixsrc.to/embed/240126',
+        { timeoutMs: 1000 },
+      );
+      const assertion = expect(pending).rejects.toMatchObject({
+        code: 'WAF_REQUIRED',
+        name: 'WebViewDeadlineError',
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      await assertion;
+      expect(onWarning).toHaveBeenCalledWith(
+        'webview_launch_failed',
+        expect.objectContaining({ host: 'vixsrc.to' }),
+      );
+      expect(onWarning).toHaveBeenCalledWith('webview_deadline_exceeded', {
+        host: 'vixsrc.to',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves deadline errors when navigation times out', async () => {
+    vi.useFakeTimers();
+    try {
+      const { page, launch } = makeHarness([]);
+      page.goto.mockReturnValue(
+        new Promise<{ status(): number }>(() => undefined),
+      );
+      const onWarning = vi.fn();
+      const pending = createWebViewOpener(launch, { onWarning })(
+        'https://vixsrc.to/embed/240126',
+        { timeoutMs: 1000 },
+      );
+      const assertion = expect(pending).rejects.toMatchObject({
+        code: 'WAF_REQUIRED',
+        name: 'WebViewDeadlineError',
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      await assertion;
+      expect(onWarning).toHaveBeenCalledWith(
+        'webview_navigation_failed',
+        expect.objectContaining({ url: 'https://vixsrc.to/embed/240126' }),
+      );
+      expect(onWarning).toHaveBeenCalledWith('webview_deadline_exceeded', {
+        host: 'vixsrc.to',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores rejected route abort and continue promises', async () => {
+    const { page, launch } = makeHarness([]);
+    let handler: ((route: FakeRoute) => void) | undefined;
+    page.route.mockImplementation(async (_pattern, fn) => {
+      handler = fn;
+    });
+    await createWebViewOpener(launch)('https://vixsrc.to/embed/240126', {
+      timeoutMs: 1000,
+    });
+    if (!handler) throw new Error('route handler was not registered');
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const blocked: FakeRoute = {
+        request: () => ({ url: () => 'http://127.0.0.1/private' }),
+        abort: vi.fn(() => Promise.reject(new Error('route abort failed'))),
+        continue: vi.fn(() => Promise.resolve()),
+      };
+      const allowed: FakeRoute = {
+        request: () => ({ url: () => 'https://example.com/page' }),
+        abort: vi.fn(() => Promise.resolve()),
+        continue: vi.fn(() => Promise.reject(new Error('route continue failed'))),
+      };
+      handler(blocked);
+      handler(allowed);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(blocked.abort).toHaveBeenCalledTimes(1);
+      expect(allowed.continue).toHaveBeenCalledTimes(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

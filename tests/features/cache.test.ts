@@ -153,6 +153,29 @@ describe('gateway stream cache', () => {
     if (cached.hit) expect(cached.isPartial).toBe(true);
   });
 
+  it('aborts in-flight work when the cache is cleared', async () => {
+    const cache = new GatewayStreamCache<{ streams: unknown[] }>();
+    let upstreamSignal: AbortSignal | undefined;
+    const pending = cache.coalesce(
+      'clear-abort',
+      (signal) =>
+        new Promise((_resolve, reject) => {
+          upstreamSignal = signal;
+          signal.addEventListener(
+            'abort',
+            () => reject(signal.reason ?? new Error('aborted')),
+            { once: true },
+          );
+        }),
+    );
+    await Promise.resolve();
+
+    cache.clear();
+
+    expect(upstreamSignal?.aborted).toBe(true);
+    await expect(pending).rejects.toThrow('cache cleared');
+  });
+
   it('does not let in-flight work repopulate a cleared cache', async () => {
     const cache = new GatewayStreamCache<{ streams: unknown[] }>();
     let release!: (value: { value: { streams: unknown[] }; isPartial: boolean }) => void;
