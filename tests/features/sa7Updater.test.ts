@@ -174,6 +174,69 @@ describe('SA7 upstream provider updater', () => {
     );
   });
 
+  it('retains the previous snapshot on successful updates and keeps it across failed fetches', async () => {
+    const root = path.join(tmpDir, 'sa7', 'cb-providers');
+    const previous = path.join(tmpDir, 'sa7', 'cb-providers.previous');
+    const shaA = 'a'.repeat(40);
+    const shaB = 'b'.repeat(40);
+    const shaC = 'c'.repeat(40);
+
+    await updateSa7Providers({
+      dataDir: tmpDir,
+      sha: shaA,
+      fetchImpl: fetchFrom({
+        '/manifest.json': manifestFor(['providers/a.js']),
+        '/providers/a.js': 'module.exports = "a-old";',
+      }),
+    });
+    expect(fs.existsSync(previous)).toBe(false);
+
+    await updateSa7Providers({
+      dataDir: tmpDir,
+      sha: shaB,
+      fetchImpl: fetchFrom({
+        '/manifest.json': manifestFor(['providers/b.js']),
+        '/providers/b.js': 'module.exports = "b-new";',
+      }),
+    });
+    expect(fs.readFileSync(path.join(root, 'UPSTREAM_COMMIT'), 'utf-8').trim()).toBe(shaB);
+    expect(fs.readFileSync(path.join(previous, 'UPSTREAM_COMMIT'), 'utf-8').trim()).toBe(shaA);
+    expect(fs.readFileSync(path.join(previous, 'providers', 'a.js'), 'utf-8')).toBe(
+      'module.exports = "a-old";',
+    );
+    expect(fs.existsSync(path.join(previous, 'providers', 'b.js'))).toBe(false);
+
+    await expect(
+      updateSa7Providers({
+        dataDir: tmpDir,
+        sha: shaC,
+        fetchImpl: fetchFrom({
+          '/manifest.json': manifestFor(['providers/c.js']),
+        }),
+      }),
+    ).rejects.toThrow('HTTP 404');
+    expect(fs.readFileSync(path.join(root, 'UPSTREAM_COMMIT'), 'utf-8').trim()).toBe(shaB);
+    expect(fs.readFileSync(path.join(previous, 'UPSTREAM_COMMIT'), 'utf-8').trim()).toBe(shaA);
+    expect(fs.readFileSync(path.join(previous, 'providers', 'a.js'), 'utf-8')).toBe(
+      'module.exports = "a-old";',
+    );
+
+    await updateSa7Providers({
+      dataDir: tmpDir,
+      sha: shaC,
+      fetchImpl: fetchFrom({
+        '/manifest.json': manifestFor(['providers/c.js']),
+        '/providers/c.js': 'module.exports = "c";',
+      }),
+    });
+    expect(fs.readFileSync(path.join(root, 'UPSTREAM_COMMIT'), 'utf-8').trim()).toBe(shaC);
+    expect(fs.readFileSync(path.join(previous, 'UPSTREAM_COMMIT'), 'utf-8').trim()).toBe(shaB);
+    expect(fs.readFileSync(path.join(previous, 'providers', 'b.js'), 'utf-8')).toBe(
+      'module.exports = "b-new";',
+    );
+    expect(fs.existsSync(path.join(previous, 'providers', 'a.js'))).toBe(false);
+  });
+
   it('rejects unsafe provider paths from the upstream manifest', async () => {
     await expect(
       updateSa7Providers({

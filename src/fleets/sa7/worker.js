@@ -3,6 +3,7 @@
 require('./lib/cheerio-hook');
 
 const fs = require('node:fs');
+const path = require('node:path');
 const http = require('node:http');
 const config = require('./config');
 const {
@@ -10,6 +11,7 @@ const {
   reloadProviders,
   getCatalog,
   applyRuntimeSelection,
+  getSnapshotInfo,
 } = require('./providers');
 const { collectStreams, getRuntimeStats, resetCircuits } = require('./streams');
 const { parseContentId, toContentId } = require('./content-id');
@@ -29,14 +31,28 @@ function createSa7Handlers(fleetEnv = process.env) {
   }
 
   function readSnapshotInfo() {
+    const active = getSnapshotInfo();
     const fallback = {
-      sha: fleetEnv.SA7_SNAPSHOT_SHA || 'bundled',
+      sha: active.sha || fleetEnv.SA7_SNAPSHOT_SHA || 'bundled',
       fetchedAt: new Date(startedAt).toISOString(),
       ageMs: Date.now() - startedAt,
+      stale: active.stale,
     };
-    const file = config.snapshotFile;
-    if (!file) return fallback;
-
+    if (!active.root) return fallback;
+    const file = path.join(active.root, 'UPSTREAM_COMMIT');
+    if (active.sha) {
+      try {
+        const fetchedAt = fs.statSync(file).mtimeMs;
+        return {
+          sha: active.sha,
+          fetchedAt: new Date(fetchedAt).toISOString(),
+          ageMs: Math.max(0, Date.now() - fetchedAt),
+          stale: active.stale,
+        };
+      } catch {
+        return fallback;
+      }
+    }
     try {
       const sha = fs.readFileSync(file, 'utf8').trim();
       const fetchedAt = fs.statSync(file).mtimeMs;
@@ -45,6 +61,7 @@ function createSa7Handlers(fleetEnv = process.env) {
         sha,
         fetchedAt: new Date(fetchedAt).toISOString(),
         ageMs: Math.max(0, Date.now() - fetchedAt),
+        stale: active.stale,
       };
     } catch {
       return fallback;
@@ -159,14 +176,23 @@ function createSa7Handlers(fleetEnv = process.env) {
   function handleReload(req, res, requestId) {
     try {
       reloadProviders();
+      const info = readSnapshotInfo();
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-store',
         ...(requestId ? { 'x-request-id': requestId } : {}),
       });
       // Reload contract (all fleets): 200 = the on-disk snapshot is active
-      // after the call (`sha` identifies it); 500 = registry rebuild failed.
-      res.end(JSON.stringify({ ok: true, sha: readSnapshotInfo().sha, reloadedAt: new Date().toISOString() }));
+      // after the call (`sha` identifies it, `stale` marks fallback to the
+      // previous snapshot); 500 = no snapshot could be activated.
+      res.end(
+        JSON.stringify({
+          ok: true,
+          sha: info.sha,
+          stale: info.stale,
+          reloadedAt: new Date().toISOString(),
+        })
+      );
     } catch (err) {
       res.writeHead(500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       res.end(JSON.stringify({ ok: false, error: err.message }));

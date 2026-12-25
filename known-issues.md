@@ -35,10 +35,9 @@
 
 ## Maintenance and testing
 - **Duplicated fleet utilities (accepted):** `Semaphore`/`mapLimit`, `nativeFetch`, `fs`, `logger`, `telemetry`, `urlClassifier`, `config`, `parseId`, `types` exist in both Nuvio and Vega trees (upstream re-downloaded — don't edit fleet copies; shared helpers live in `src/core/`). Same for coalescing ×3, three Cinemeta clients, four stream-mapping sites, dead TTL branches, SA7 config/logging divergence, Vega worker `Updater.start/bootstrap` dead code: real duplication, deferred cross-fleet refactors.
-- **No coverage gate (open):** `@vitest/coverage-v8` not installed, so no coverage config/thresholds — behavior tests only.
+- **Coverage gate (scope caveat):** `npm run test:coverage` enforces v8 thresholds on maintained `src/` and excludes vendored snapshot seeds (`sa7/vendor`, `nuvio/snapshot`, `vega/providers-baseline`); vendored provider bundles remain exercised only indirectly through fleet tests.
+- **Snapshot rollback (caveat):** rollback keeps only one last-known-good previous snapshot per fleet, not multi-version history. Fallback logs a warning and surfaces via active SHA/`stale` state where supported; Nuvio refresh fallbacks keep `lastError` so health stays degraded until the next successful refresh, and Vega clears `previousSha`/removes the failed directory after promotion. Legitimate upstream manifests with zero enabled providers are valid snapshots, not rollback triggers.
 - **No real-DNS manifest-proxy test (open):** tests mock fetch/DNS; DNS-pin/rebinding defence lacks an integration harness (deferred).
-- **SA7 policy from dist (open):** SA7 loads `dist/core/policy.js` when present, else hand-rolled fallbacks (`src/fleets/sa7/providers.js`) — currently aligned but drift-prone; proper fix needs a shared CJS core entry.
-- **Rollback retention (open):** Vega keeps active+previous snapshots; Nuvio only current; SA7 backup only during swap — a bad-but-healthy snapshot has no fleet-local rollback for Nuvio/SA7.
 - **No first-class provider-setting fields (gap):** NetMirror `t_hash_t`, debrid keys, custom instance URLs only via `PROVIDER_SETTINGS_JSON`/`SCRAPER_SETTINGS_JSON` kv (SA7 `einthusan` languages example removed with the provider upstream, 2026-12-16).
 - **Kartoons session clearing (accepted):** unlike FebBox, `kartoons_device_session` comes from the provider's linking flow; clearing it when `KARTOONS_TOKEN` is unset would destroy legit sessions — the provider's own `kartoons_clear_credentials` toggle owns this.
 

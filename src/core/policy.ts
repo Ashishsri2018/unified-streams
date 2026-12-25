@@ -1,36 +1,36 @@
-export interface ProviderSelection {
-  enabled: readonly string[];
-  disabled: readonly string[];
-}
+import type {
+  ProviderOverrides,
+  ProviderSelection,
+  UpstreamProviderGateOptions,
+} from './providerPolicyRules.cjs';
+import {
+  findDepartedProviderIds as rulesFindDepartedProviderIds,
+  isProviderEnabled as rulesIsProviderEnabled,
+  isProviderEnabledWithOverrides as rulesIsProviderEnabledWithOverrides,
+  isProviderLocked as rulesIsProviderLocked,
+  isUpstreamDisabledProviderEnabled as rulesIsUpstreamDisabledProviderEnabled,
+  normalizeProviderOverrides as rulesNormalizeProviderOverrides,
+  providerOverrideFor as rulesProviderOverrideFor,
+  selectEnabledProviders as rulesSelectEnabledProviders,
+} from './providerPolicyRules.cjs';
 
-export type ProviderOverrides = Readonly<Record<string, boolean>>;
+export type {
+  ProviderOverrides,
+  ProviderSelection,
+  UpstreamProviderGateOptions,
+};
 
-function normalizeList(values: readonly string[]): Set<string> {
-  return new Set(values.map((value) => String(value).trim().toLowerCase()).filter(Boolean));
-}
-
-function normalizeId(value: string): string {
-  return String(value).trim().toLowerCase();
-}
-
-export function isProviderEnabled(id: string, selection: ProviderSelection): boolean {
-  const key = normalizeId(id);
-  const disabled = normalizeList(selection.disabled);
-  if (disabled.has('*') || disabled.has(key)) return false;
-  if (selection.enabled.length === 0) return true;
-  return normalizeList(selection.enabled).has(key);
+export function isProviderEnabled(
+  id: string,
+  selection: ProviderSelection,
+): boolean {
+  return rulesIsProviderEnabled(id, selection);
 }
 
 export function normalizeProviderOverrides(
   overrides: ProviderOverrides | null | undefined,
 ): Map<string, boolean> {
-  const normalized = new Map<string, boolean>();
-  if (!overrides) return normalized;
-  for (const [rawId, enabled] of Object.entries(overrides)) {
-    const id = normalizeId(rawId);
-    if (id) normalized.set(id, Boolean(enabled));
-  }
-  return normalized;
+  return rulesNormalizeProviderOverrides(overrides);
 }
 
 /**
@@ -43,18 +43,12 @@ export function isProviderEnabledWithOverrides(
   overrides: ProviderOverrides | null | undefined,
   hardDisabled: readonly string[] = [],
 ): boolean {
-  const key = normalizeId(id);
-  const hard = normalizeList(hardDisabled);
-  if (hard.has(key)) return false;
-  const normalized = normalizeProviderOverrides(overrides);
-  if (normalized.has(key)) return normalized.get(key) === true;
-  if (normalized.has('*')) return normalized.get('*') === true;
-  return isProviderEnabled(id, selection);
-}
-
-export interface UpstreamProviderGateOptions {
-  adoptUpstreamDisabled?: readonly string[];
-  overrides?: ProviderOverrides | null;
+  return rulesIsProviderEnabledWithOverrides(
+    id,
+    selection,
+    overrides,
+    hardDisabled,
+  );
 }
 
 /**
@@ -68,39 +62,21 @@ export function isUpstreamDisabledProviderEnabled(
   upstreamEnabled: boolean,
   options: UpstreamProviderGateOptions = {},
 ): boolean {
-  if (upstreamEnabled) return true;
-  const key = normalizeId(id);
-  if (
-    (options.adoptUpstreamDisabled ?? []).some(
-      (value) => normalizeId(value) === key,
-    )
-  ) {
-    return true;
-  }
-  return providerOverrideFor(id, options.overrides) === true;
+  return rulesIsUpstreamDisabledProviderEnabled(id, upstreamEnabled, options);
 }
 
-function overrideValue(
+export function isProviderLocked(
   id: string,
-  overrides: ProviderOverrides | null | undefined,
-): boolean | undefined {
-  const key = normalizeId(id);
-  if (!overrides) return undefined;
-  for (const [rawId, enabled] of Object.entries(overrides)) {
-    if (normalizeId(rawId) === key) return Boolean(enabled);
-  }
-  return undefined;
-}
-
-export function isProviderLocked(id: string, hardDisabled: readonly string[]): boolean {
-  return normalizeList(hardDisabled).has(normalizeId(id));
+  hardDisabled: readonly string[],
+): boolean {
+  return rulesIsProviderLocked(id, hardDisabled);
 }
 
 export function providerOverrideFor(
   id: string,
   overrides: ProviderOverrides | null | undefined,
 ): boolean | undefined {
-  return overrideValue(id, overrides);
+  return rulesProviderOverrideFor(id, overrides);
 }
 
 export function selectEnabledProviders<T>(
@@ -108,7 +84,7 @@ export function selectEnabledProviders<T>(
   selection: ProviderSelection,
   getId: (entry: T) => string,
 ): T[] {
-  return entries.filter((entry) => isProviderEnabled(getId(entry), selection));
+  return rulesSelectEnabledProviders(entries, selection, getId);
 }
 
 /**
@@ -121,16 +97,5 @@ export function findDepartedProviderIds(
   currentIds: Iterable<string>,
   selection: ProviderSelection,
 ): string[] {
-  const current = new Set(
-    Array.from(currentIds, (id) => String(id).trim().toLowerCase()).filter(Boolean),
-  );
-  const configured = normalizeList([...selection.enabled, ...selection.disabled]);
-  configured.delete('*');
-
-  const departed = new Set<string>();
-  for (const raw of previousIds) {
-    const id = String(raw).trim().toLowerCase();
-    if (id && configured.has(id) && !current.has(id)) departed.add(id);
-  }
-  return [...departed].sort();
+  return rulesFindDepartedProviderIds(previousIds, currentIds, selection);
 }

@@ -31,6 +31,7 @@ export interface WorkerSnapshot {
   ageMs: number | null;
   refreshing: boolean;
   lastError: string | null;
+  stale?: boolean;
   upstreamUrl?: string | null;
 }
 

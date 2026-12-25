@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const providerPolicyRules = require('../../core/providerPolicyRules.cjs');
 
 const bundledRoot = path.join(__dirname, 'vendor', 'cb-providers');
 
@@ -29,40 +30,7 @@ function envBool(env, name, fallback) {
 }
 
 function parsePolicy(raw) {
-  const empty = {
-    version: 0,
-    locked: [],
-    disabled: [],
-    overrides: {},
-    adoptUpstreamDisabled: [],
-  };
-  if (!raw) return empty;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
-    const stringList = (value) =>
-      Array.isArray(value)
-        ? value
-            .filter((item) => typeof item === 'string')
-            .map((item) => item.trim())
-            .filter(Boolean)
-        : [];
-    const overrides = {};
-    if (parsed.overrides && typeof parsed.overrides === 'object' && !Array.isArray(parsed.overrides)) {
-      for (const [key, value] of Object.entries(parsed.overrides)) {
-        if (typeof value === 'boolean') overrides[String(key).trim().toLowerCase()] = value;
-      }
-    }
-    return {
-      version: Number.isFinite(parsed.version) ? Math.max(0, Math.trunc(parsed.version)) : 0,
-      locked: stringList(parsed.locked),
-      disabled: stringList(parsed.disabled),
-      overrides,
-      adoptUpstreamDisabled: stringList(parsed.adoptUpstreamDisabled),
-    };
-  } catch {
-    return empty;
-  }
+  return providerPolicyRules.parseProviderPolicyPayload(raw);
 }
 
 function parseScraperSettings(raw) {

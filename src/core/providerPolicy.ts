@@ -1,6 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import type { ProviderPolicyPayload } from './providerPolicyRules.cjs';
+import {
+  dedupeIds,
+  isAdoptedUpstreamDisabled as rulesIsAdoptedUpstreamDisabled,
+  isLockedProvider as rulesIsLockedProvider,
+  isProviderEnabledByPolicy as rulesIsProviderEnabledByPolicy,
+  normalizeOverrides,
+  parseProviderPolicyPayload as rulesParseProviderPolicyPayload,
+} from './providerPolicyRules.cjs';
+
+export type { ProviderPolicyPayload };
 
 export const FLEETS = ['sa7', 'nuvio', 'vega'] as const;
 export type FleetName = (typeof FLEETS)[number];
@@ -33,14 +44,6 @@ export interface ProviderPolicyConfig {
   duplicates: DuplicateGroups;
   adoptUpstreamDisabled: string[];
   profiles: Record<string, ProfilePolicy>;
-}
-
-export interface ProviderPolicyPayload {
-  version: number;
-  locked: string[];
-  disabled: string[];
-  overrides: Record<string, boolean>;
-  adoptUpstreamDisabled: string[];
 }
 
 const ProviderIdSchema = z
@@ -77,32 +80,6 @@ const ProviderPolicyFileSchema = z.object({
   adoptUpstreamDisabled: z.array(ProviderIdSchema).default([]),
   profiles: z.record(z.string().min(1), ProfileSchema).default({}),
 });
-
-const ProviderPolicyPayloadSchema = z.object({
-  version: z.number().int().min(0).default(0),
-  locked: z.array(ProviderIdSchema).default([]),
-  disabled: z.array(ProviderIdSchema).default([]),
-  overrides: z.record(z.string(), z.boolean()).default({}),
-  adoptUpstreamDisabled: z.array(ProviderIdSchema).default([]),
-});
-
-function normalizeId(value: string): string {
-  return value.trim().toLowerCase();
-}
-
-function dedupeIds(values: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const raw of values) {
-    const value = raw.trim();
-    if (!value) continue;
-    const key = value === '*' ? '*' : normalizeId(value);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(value);
-  }
-  return result;
-}
 
 export function loadProviderPolicy(
   filePath = path.resolve(process.cwd(), 'config', 'providers.json'),
@@ -217,18 +194,6 @@ export function resolveProfileDenials(
   return dedupeIds(config.profiles[profileName]?.[fleet]?.deny ?? []);
 }
 
-function normalizeOverrides(
-  overrides: Record<string, boolean> | null | undefined,
-): Record<string, boolean> {
-  const result: Record<string, boolean> = {};
-  if (!overrides) return result;
-  for (const [rawId, enabled] of Object.entries(overrides)) {
-    const id = normalizeId(rawId);
-    if (id) result[id] = Boolean(enabled);
-  }
-  return result;
-}
-
 export function buildProviderPolicyPayload(
   config: ProviderPolicyConfig,
   profileName: string,
@@ -248,64 +213,33 @@ export function buildProviderPolicyPayload(
   };
 }
 
-export function parseProviderPolicyPayload(raw: string | undefined): ProviderPolicyPayload {
-  if (!raw) {
-    return { version: 0, locked: [], disabled: [], overrides: {}, adoptUpstreamDisabled: [] };
-  }
-  try {
-    const parsed = ProviderPolicyPayloadSchema.parse(JSON.parse(raw));
-    return {
-      version: parsed.version,
-      locked: dedupeIds(parsed.locked),
-      disabled: dedupeIds(parsed.disabled),
-      overrides: normalizeOverrides(parsed.overrides),
-      adoptUpstreamDisabled: dedupeIds(parsed.adoptUpstreamDisabled),
-    };
-  } catch {
-    return { version: 0, locked: [], disabled: [], overrides: {}, adoptUpstreamDisabled: [] };
-  }
+export function parseProviderPolicyPayload(
+  raw: string | undefined,
+): ProviderPolicyPayload {
+  return rulesParseProviderPolicyPayload(raw);
 }
 
 export function isAdoptedUpstreamDisabled(
   id: string,
   payload: { adoptUpstreamDisabled: readonly string[] },
 ): boolean {
-  const key = normalizeId(id);
-  return payload.adoptUpstreamDisabled.some((value) => normalizeId(value) === key);
+  return rulesIsAdoptedUpstreamDisabled(id, payload);
 }
 
-export function isLockedProvider(id: string, locked: readonly string[]): boolean {
-  const key = normalizeId(id);
-  return locked.some((value) => normalizeId(value) === key);
+export function isLockedProvider(
+  id: string,
+  locked: readonly string[],
+): boolean {
+  return rulesIsLockedProvider(id, locked);
 }
 
 /**
  * Workers evaluate: locked -> admin override -> disabled (profile + duplicate).
  * Keep this in one place so all three fleets agree.
  */
-const disabledCache = new WeakMap<ProviderPolicyPayload, Set<string>>();
-
-function disabledSet(payload: ProviderPolicyPayload): Set<string> {
-  let set = disabledCache.get(payload);
-  if (!set) {
-    set = new Set(payload.disabled.map(normalizeId));
-    disabledCache.set(payload, set);
-  }
-  return set;
-}
-
 export function isProviderEnabledByPolicy(
   id: string,
   payload: ProviderPolicyPayload,
 ): boolean {
-  const key = normalizeId(id);
-  if (isLockedProvider(key, payload.locked)) return false;
-  if (Object.prototype.hasOwnProperty.call(payload.overrides, key)) {
-    return payload.overrides[key] === true;
-  }
-  if (Object.prototype.hasOwnProperty.call(payload.overrides, '*')) {
-    return payload.overrides['*'] === true;
-  }
-  const disabled = disabledSet(payload);
-  return !disabled.has('*') && !disabled.has(key);
+  return rulesIsProviderEnabledByPolicy(id, payload);
 }

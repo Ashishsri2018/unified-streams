@@ -35,7 +35,7 @@ It can also deploy the optional Cloudflare pieces and redeploy; see [SECRETS.md]
 
 ## For developers
 
-`npm ci && npm run dev` · tests `npm run test:feature` · `npm run lint && npm run typecheck`. Agent instructions: [AGENTS.md](AGENTS.md). Internals: [architecture.md](architecture.md) · issues: [known-issues.md](known-issues.md) · history: [memory.md](memory.md). Defaults: `config/defaults.env`, `config/instances/<profile>.env`; enabled sources: `config/providers.json` + `/admin`. Browser-assisted providers need Chromium: Docker installs it, locally `npx playwright install chromium` (without it they fail open `WAF_REQUIRED`).
+`npm ci && npm run dev` · tests `npm run test:feature` · coverage `npm run test:coverage` · `npm run lint && npm run typecheck`. Agent instructions: [AGENTS.md](AGENTS.md). Internals: [architecture.md](architecture.md) · issues: [known-issues.md](known-issues.md) · history: [memory.md](memory.md). Defaults: `config/defaults.env`, `config/instances/<profile>.env`; enabled sources: `config/providers.json` + `/admin`. Browser-assisted providers need Chromium: Docker installs it, locally `npx playwright install chromium` (without it they fail open `WAF_REQUIRED`).
 
 ### Manual request IDs
 

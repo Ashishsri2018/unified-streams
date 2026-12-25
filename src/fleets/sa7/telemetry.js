@@ -145,6 +145,7 @@ function buildStatus(input = {}, now = Date.now()) {
       ageMs,
       refreshing: Boolean(snapshot.refreshing),
       lastError: errorOrNull(snapshot.lastError),
+      stale: Boolean(snapshot.stale),
     },
     providers: {
       total: numberOr(providers.total, stats.length),

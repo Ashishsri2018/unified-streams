@@ -3,81 +3,10 @@ require('./lib/cheerio-hook');
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
-
-let corePolicy = null;
-try {
-  corePolicy = require(path.resolve(process.cwd(), 'dist/core/policy.js'));
-} catch {
-  corePolicy = null;
-}
-
-let coreChanges = null;
-try {
-  coreChanges = require(path.resolve(process.cwd(), 'dist/core/providerChanges.js'));
-} catch {
-  coreChanges = null;
-}
-
-function computeProviderChanges(baseline, current) {
-  if (coreChanges && typeof coreChanges.computeProviderChanges === 'function') {
-    return coreChanges.computeProviderChanges(baseline, current);
-  }
-  const changes = {};
-  if (!Array.isArray(baseline) || baseline.length === 0) return changes;
-  const previous = new Map();
-  for (const entry of baseline) {
-    const id = String((entry && entry.id) || '').trim().toLowerCase();
-    if (!id) continue;
-    previous.set(id, String((entry && entry.version) || '').trim());
-  }
-  for (const entry of current) {
-    const id = String((entry && entry.id) || '').trim().toLowerCase();
-    if (!id) continue;
-    const version = String((entry && entry.version) || '').trim();
-    if (!previous.has(id)) {
-      changes[id] = { isNew: true, updated: false, previousVersion: null };
-      continue;
-    }
-    const previousVersion = previous.get(id);
-    if (previousVersion !== version) {
-      changes[id] = { isNew: false, updated: true, previousVersion };
-    }
-  }
-  return changes;
-}
-
-function isProviderEnabled(id, selection) {
-  if (corePolicy && typeof corePolicy.isProviderEnabled === 'function') {
-    return corePolicy.isProviderEnabled(id, selection);
-  }
-  const key = String(id).trim().toLowerCase();
-  const disabled = new Set((selection.disabled || []).map((value) => String(value).toLowerCase()));
-  const enabled = (selection.enabled || []).map((value) => String(value).toLowerCase());
-  if (disabled.has('*') || disabled.has(key)) return false;
-  return enabled.length === 0 || enabled.includes(key);
-}
-
-function findDepartedProviderIds(previousIds, currentIds, selection) {
-  if (corePolicy && typeof corePolicy.findDepartedProviderIds === 'function') {
-    return corePolicy.findDepartedProviderIds(previousIds, currentIds, selection);
-  }
-  const current = new Set(
-    (currentIds || []).map((id) => String(id).trim().toLowerCase()).filter(Boolean),
-  );
-  const configured = new Set(
-    [...(selection.enabled || []), ...(selection.disabled || [])]
-      .map((id) => String(id).trim().toLowerCase())
-      .filter((id) => id && id !== '*'),
-  );
-  const departed = new Set();
-  for (const raw of previousIds || []) {
-    const id = String(raw).trim().toLowerCase();
-    if (id && configured.has(id) && !current.has(id)) departed.add(id);
-  }
-  return [...departed].sort();
-}
+const rules = require('../../core/providerPolicyRules.cjs');
 
 let registry = null;
+let activeSource = null;
 let manifestProviderIds = null;
 let baselineVersions = null;
 let providerChanges = {};
@@ -85,53 +14,49 @@ let previousProviderStates = null;
 let reconciliation = { added: [], removed: [], stateChanged: [] };
 const loadErrors = new Map();
 
-function isAdoptedUpstreamDisabled(id) {
-  const key = String(id).trim().toLowerCase();
-  return (config.adoptUpstreamDisabled || []).some(
-    (value) => String(value).trim().toLowerCase() === key
-  );
+function readSnapshotSha(root) {
+  try {
+    const sha = fs.readFileSync(path.join(root, 'UPSTREAM_COMMIT'), 'utf8').trim();
+    return sha || null;
+  } catch {
+    return null;
+  }
 }
 
-function explicitOverrideFor(id) {
-  const key = String(id).trim().toLowerCase();
-  for (const [rawId, value] of Object.entries(config.runtimeOverrides || {})) {
-    const overrideId = String(rawId).trim().toLowerCase();
-    if (overrideId && overrideId !== '*' && overrideId === key) return value;
-  }
-  return undefined;
-}
+function sourceDefinitions() {
+  const manifestPath = config.providerManifest;
+  const primaryRoot = path.dirname(manifestPath);
+  const previousRoot = `${primaryRoot}.previous`;
+  const manifestName = path.basename(manifestPath);
+  const primaryDir = config.providerDir;
+  const relativeDir = path.relative(primaryRoot, primaryDir);
+  const previousDir =
+    relativeDir && !relativeDir.startsWith('..') && !path.isAbsolute(relativeDir)
+      ? path.join(previousRoot, relativeDir)
+      : path.join(previousRoot, path.basename(primaryDir || 'providers'));
 
-function upstreamAllowed(id, upstreamEnabled) {
-  if (upstreamEnabled !== false) return true;
-  if (
-    corePolicy &&
-    typeof corePolicy.isUpstreamDisabledProviderEnabled === 'function'
-  ) {
-    return corePolicy.isUpstreamDisabledProviderEnabled(id, upstreamEnabled, {
-      adoptUpstreamDisabled: config.adoptUpstreamDisabled,
-      overrides: config.runtimeOverrides,
-    });
-  }
-  return isAdoptedUpstreamDisabled(id) || explicitOverrideFor(id) === true;
-}
-
-function normalizeOverrideMap(input) {
-  const result = {};
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return result;
-  for (const [key, value] of Object.entries(input)) {
-    if (typeof value !== 'boolean') continue;
-    const id = String(key).trim().toLowerCase();
-    if (id) result[id] = value;
-  }
-  return result;
+  return [
+    {
+      kind: 'primary',
+      root: primaryRoot,
+      manifestPath,
+      providerDir: primaryDir,
+    },
+    {
+      kind: 'previous',
+      root: previousRoot,
+      manifestPath: path.join(previousRoot, manifestName),
+      providerDir: previousDir,
+    },
+  ];
 }
 
 function hardDisabledSet() {
-  const set = new Set();
-  for (const id of config.hardDisabledProviders || []) {
-    set.add(String(id).trim().toLowerCase());
-  }
-  return set;
+  return new Set(
+    (config.hardDisabledProviders || []).map((id) =>
+      String(id).trim().toLowerCase()
+    )
+  );
 }
 
 function baselineSelection() {
@@ -141,32 +66,33 @@ function baselineSelection() {
   };
 }
 
-function overrideFor(id) {
-  const overrides = config.runtimeOverrides || {};
-  const key = String(id).trim().toLowerCase();
-  if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
-  for (const [rawId, value] of Object.entries(overrides)) {
-    if (String(rawId).trim().toLowerCase() === key) return value;
-  }
-  if (Object.prototype.hasOwnProperty.call(overrides, '*')) return overrides['*'];
-  return undefined;
+function upstreamAllowed(id, upstreamEnabled) {
+  return rules.isUpstreamDisabledProviderEnabled(id, upstreamEnabled, {
+    adoptUpstreamDisabled: config.adoptUpstreamDisabled,
+    overrides: config.runtimeOverrides,
+  });
 }
 
 function effectiveEnabled(id) {
-  const key = String(id).trim().toLowerCase();
-  if (hardDisabledSet().has(key)) return false;
-  const override = overrideFor(id);
-  if (override !== undefined) return override;
-  return isProviderEnabled(id, baselineSelection());
+  return rules.isProviderEnabledWithOverrides(
+    id,
+    baselineSelection(),
+    config.runtimeOverrides,
+    config.hardDisabledProviders
+  );
 }
 
-function manifestEntries() {
-  const manifest = JSON.parse(fs.readFileSync(config.providerManifest, 'utf8'));
-  return Array.isArray(manifest.providers) ? manifest.providers : [];
+function manifestEntries(manifestPath) {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  return manifest && Array.isArray(manifest.providers) ? manifest.providers : [];
 }
 
-function loadProvider(entry) {
-  const file = path.join(config.providerDir, path.basename(entry.filename));
+function currentManifestPath() {
+  return activeSource ? activeSource.manifestPath : config.providerManifest;
+}
+
+function loadProvider(entry, providerDir) {
+  const file = path.join(providerDir, path.basename(entry.filename));
   const mod = require(file);
   const getStreams =
     typeof mod.getStreams === 'function'
@@ -195,106 +121,166 @@ function clearProviderModuleCache(dir) {
   }
 }
 
-function buildRegistry() {
-  const providers = manifestEntries();
+function clearAllProviderModuleCaches() {
+  for (const source of sourceDefinitions()) {
+    clearProviderModuleCache(source.providerDir);
+  }
+}
+
+function buildCandidate(source) {
+  let providers;
+  try {
+    providers = manifestEntries(source.manifestPath);
+  } catch (error) {
+    return { ok: false, error };
+  }
+  if (providers.length === 0) {
+    return {
+      ok: false,
+      error: new Error(`provider manifest is empty or invalid: ${source.manifestPath}`),
+    };
+  }
+
   const selection = baselineSelection();
   const manifestIds = providers
     .map((provider) => (provider && typeof provider.id === 'string' ? provider.id : ''))
     .filter(Boolean);
-
-  if (manifestProviderIds) {
-    const departed = findDepartedProviderIds(manifestProviderIds, manifestIds, selection);
-    if (departed.length > 0) {
-      console.warn(
-        `[providers] configured provider(s) missing from manifest: ${departed.join(', ')}`
-      );
-    }
-  }
-  manifestProviderIds = manifestIds;
-
   const versions = providers
     .map((provider) => ({
       id: provider && typeof provider.id === 'string' ? provider.id : '',
       version: provider && provider.version ? String(provider.version) : '',
     }))
     .filter((provider) => provider.id);
-  if (!baselineVersions || baselineVersions.length === 0) {
-    baselineVersions = versions;
-    providerChanges = {};
-  } else {
-    providerChanges = computeProviderChanges(baselineVersions, versions);
-  }
+
+  const hasBaseline = Boolean(baselineVersions && baselineVersions.length > 0);
+  const nextChanges = hasBaseline
+    ? rules.computeProviderChanges(baselineVersions, versions)
+    : {};
+  const nextBaselineVersions = hasBaseline ? baselineVersions : versions;
 
   const states = providers.map((provider) => ({
-    id: String(provider && provider.id ? provider.id : '').toLowerCase(),
+    id: String(provider && provider.id ? provider.id : '').trim().toLowerCase(),
     upstreamEnabled: provider && provider.enabled !== false,
   }));
+  let nextReconciliation = reconciliation;
+  let diffLog = null;
   if (previousProviderStates) {
-    const previous = new Map(previousProviderStates.map((state) => [state.id, state]));
-    const current = new Map(states.map((state) => [state.id, state]));
-    const added = [];
-    const removed = [];
-    const stateChanged = [];
-    for (const [id, state] of current) {
-      const before = previous.get(id);
-      if (!before) {
-        added.push({ id, upstreamEnabled: state.upstreamEnabled });
-      } else if (before.upstreamEnabled !== state.upstreamEnabled) {
-        stateChanged.push({
-          id,
-          from: before.upstreamEnabled ? 'enabled' : 'disabled',
-          to: state.upstreamEnabled ? 'enabled' : 'disabled',
-        });
-      }
-    }
-    for (const id of previous.keys()) {
-      if (!current.has(id)) removed.push(id);
-    }
-    reconciliation = { added, removed, stateChanged };
+    nextReconciliation = rules.reconcileProviderStates(previousProviderStates, states);
+    const { added, removed, stateChanged } = nextReconciliation;
     if (added.length || removed.length || stateChanged.length) {
-      console.log(
-        `[providers] snapshot diff: added=${added.length} removed=${removed.length} state_changed=${stateChanged.length}`
-      );
+      diffLog = `[providers] snapshot diff: added=${added.length} removed=${removed.length} state_changed=${stateChanged.length}`;
     }
   }
-  previousProviderStates = states;
 
-  const entries = providers.filter((p) => {
-    if (!upstreamAllowed(p.id, p.enabled !== false)) return false;
-    return effectiveEnabled(p.id);
+  let departedLog = null;
+  if (manifestProviderIds) {
+    const departed = rules.findDepartedProviderIds(
+      manifestProviderIds,
+      manifestIds,
+      selection
+    );
+    if (departed.length > 0) {
+      departedLog = `[providers] configured provider(s) missing from manifest: ${departed.join(', ')}`;
+    }
+  }
+
+  const enabledEntries = providers.filter((provider) => {
+    if (!upstreamAllowed(provider.id, provider.enabled !== false)) return false;
+    return effectiveEnabled(provider.id);
   });
 
+  const skippedLogs = [];
+  const nextLoadErrors = new Map();
   const next = [];
-  loadErrors.clear();
-  for (const entry of entries) {
+  for (const entry of enabledEntries) {
     try {
-      const provider = loadProvider(entry);
+      const provider = loadProvider(entry, source.providerDir);
       provider.order = next.length;
       next.push(provider);
-    } catch (err) {
-      loadErrors.set(String(entry.id).toLowerCase(), err.message);
-      console.warn(`[providers] skipped ${entry.id}: ${err.message}`);
+    } catch (error) {
+      const key = String(entry.id).trim().toLowerCase();
+      nextLoadErrors.set(key, error.message);
+      skippedLogs.push(`[providers] skipped ${entry.id}: ${error.message}`);
     }
+  }
+
+  if (enabledEntries.length > 0 && next.length === 0) {
+    return {
+      ok: false,
+      error: new Error('no enabled providers could be loaded from snapshot'),
+    };
   }
 
   const disabledList = selection.disabled.join(', ') || 'none';
-  console.log(
-    `[providers] loaded ${next.length}/${entries.length} (disabled: ${disabledList})`
-  );
-  return next;
+  return {
+    ok: true,
+    source: { ...source, sha: readSnapshotSha(source.root) },
+    registry: next,
+    manifestIds,
+    baselineVersions: nextBaselineVersions,
+    providerChanges: nextChanges,
+    reconciliation: nextReconciliation,
+    providerStates: states,
+    loadErrors: nextLoadErrors,
+    logs: {
+      departed: departedLog,
+      diff: diffLog,
+      skipped: skippedLogs,
+      loaded: `[providers] loaded ${next.length}/${enabledEntries.length} (disabled: ${disabledList})`,
+    },
+  };
+}
+
+function commitCandidate(candidate) {
+  registry = candidate.registry;
+  activeSource = candidate.source;
+  manifestProviderIds = candidate.manifestIds;
+  baselineVersions = candidate.baselineVersions;
+  providerChanges = candidate.providerChanges;
+  reconciliation = candidate.reconciliation;
+  previousProviderStates = candidate.providerStates;
+  loadErrors.clear();
+  for (const [key, value] of candidate.loadErrors) loadErrors.set(key, value);
+
+  if (candidate.logs.departed) console.warn(candidate.logs.departed);
+  if (candidate.logs.diff) console.log(candidate.logs.diff);
+  for (const message of candidate.logs.skipped) console.warn(message);
+  console.log(candidate.logs.loaded);
+}
+
+function loadFromCandidates() {
+  clearAllProviderModuleCaches();
+  let primaryError = null;
+  let lastError = null;
+  for (const source of sourceDefinitions()) {
+    if (source.kind === 'previous' && !fs.existsSync(source.manifestPath)) {
+      continue;
+    }
+    const candidate = buildCandidate(source);
+    if (candidate.ok) {
+      if (source.kind === 'previous' && primaryError) {
+        console.warn(
+          `[providers] primary snapshot unusable (${primaryError.message}); using previous snapshot`
+        );
+      }
+      commitCandidate(candidate);
+      return candidate.registry;
+    }
+    if (source.kind === 'primary') primaryError = candidate.error;
+    lastError = candidate.error;
+  }
+  throw primaryError || lastError || new Error('no usable provider snapshot');
 }
 
 function getRegistry() {
   if (!registry) {
-    registry = buildRegistry();
+    loadFromCandidates();
   }
   return registry;
 }
 
 function reloadProviders() {
-  clearProviderModuleCache(config.providerDir);
-  registry = buildRegistry();
-  return registry;
+  return loadFromCandidates();
 }
 
 function providersFor(mediaType) {
@@ -303,15 +289,17 @@ function providersFor(mediaType) {
 }
 
 function getCatalog() {
-  const loaded = new Set(getRegistry().map((provider) => String(provider.id).toLowerCase()));
-  const hard = hardDisabledSet();
-  const entries = manifestEntries();
+  const registryList = getRegistry();
+  const loaded = new Set(registryList.map((provider) => String(provider.id).toLowerCase()));
+  const entries = manifestEntries(currentManifestPath());
   const known = new Set(
-    entries.map((entry) => String((entry && entry.id) || '').trim().toLowerCase()).filter(Boolean),
+    entries
+      .map((entry) => String((entry && entry.id) || '').trim().toLowerCase())
+      .filter(Boolean)
   );
   const providers = entries.map((entry) => {
     const id = typeof entry.id === 'string' ? entry.id : '';
-    const key = id.toLowerCase();
+    const key = id.trim().toLowerCase();
     const available = entry.enabled !== false;
     const change = providerChanges[key];
     return {
@@ -320,9 +308,11 @@ function getCatalog() {
       types: Array.isArray(entry.supportedTypes) ? entry.supportedTypes : ['movie', 'tv'],
       enabled: upstreamAllowed(id, available) && effectiveEnabled(id),
       upstreamEnabled: available,
-      adopted: isAdoptedUpstreamDisabled(id),
+      adopted: rules.isAdoptedUpstreamDisabled(id, {
+        adoptUpstreamDisabled: config.adoptUpstreamDisabled || [],
+      }),
       loaded: loaded.has(key),
-      locked: hard.has(key),
+      locked: rules.isLockedProvider(id, config.hardDisabledProviders || []),
       missing: false,
       lastError: loadErrors.get(key) || null,
       version: entry.version ? String(entry.version) : '',
@@ -345,7 +335,7 @@ function getCatalog() {
       upstreamEnabled: false,
       adopted: false,
       loaded: false,
-      locked: hard.has(key),
+      locked: rules.isLockedProvider(rawId, config.hardDisabledProviders || []),
       missing: true,
       lastError: 'provider not present in manifest',
       version: '',
@@ -362,14 +352,44 @@ function getCatalog() {
   };
 }
 
+function normalizeRuntimeOverrides(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const booleanOnly = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (typeof value === 'boolean') booleanOnly[key] = value;
+  }
+  return rules.normalizeOverrides(booleanOnly);
+}
+
 function applyRuntimeSelection(overrides, version) {
-  config.runtimeOverrides = normalizeOverrideMap(overrides);
+  config.runtimeOverrides = normalizeRuntimeOverrides(overrides);
   if (typeof version === 'number' && Number.isFinite(version)) {
     config.selectionVersion = version;
   }
-  clearProviderModuleCache(config.providerDir);
-  registry = buildRegistry();
+  clearAllProviderModuleCaches();
+  if (!activeSource) {
+    loadFromCandidates();
+  } else {
+    const candidate = buildCandidate(activeSource);
+    if (!candidate.ok) {
+      registry = loadFromCandidates();
+    } else {
+      commitCandidate(candidate);
+    }
+  }
   return getCatalog();
+}
+
+function getSnapshotInfo() {
+  if (!activeSource) {
+    return { sha: null, stale: false, source: null, root: null };
+  }
+  return {
+    sha: activeSource.sha || readSnapshotSha(activeSource.root),
+    stale: activeSource.kind === 'previous',
+    source: activeSource.kind,
+    root: activeSource.root,
+  };
 }
 
 module.exports = {
@@ -378,4 +398,5 @@ module.exports = {
   reloadProviders,
   getCatalog,
   applyRuntimeSelection,
+  getSnapshotInfo,
 };

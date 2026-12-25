@@ -290,7 +290,7 @@ export async function updateSa7Providers(options: Sa7UpdateOptions): Promise<Sa7
   }
 
   const staging = path.join(fleetDir, `.cb-providers.tmp-${process.pid}-${Date.now()}`);
-  const backup = path.join(fleetDir, `.cb-providers.old-${process.pid}-${Date.now()}`);
+  const previous = path.join(fleetDir, 'cb-providers.previous');
   const baseUrl = `https://raw.githubusercontent.com/${repo}/${options.sha}`;
 
   await fs.mkdir(path.join(staging, 'providers'), { recursive: true });
@@ -352,26 +352,25 @@ export async function updateSa7Providers(options: Sa7UpdateOptions): Promise<Sa7
       );
     }
 
+    await fs.rm(previous, { recursive: true, force: true });
     let movedOld = false;
     try {
       try {
-        await fs.rename(root, backup);
+        await fs.rename(root, previous);
         movedOld = true;
-      } catch {
-        // No previous install.
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
       await fs.rename(staging, root);
     } catch (error) {
       if (movedOld) {
         try {
-          await fs.rename(backup, root);
+          await fs.rename(previous, root);
         } catch {
-          // Keep the original error.
+          // Keep the original swap error.
         }
       }
       throw error;
-    } finally {
-      await fs.rm(backup, { recursive: true, force: true }).catch(() => undefined);
     }
 
     return {

@@ -16,7 +16,13 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.mjs", "vitest.config.ts"],
+    files: [
+      "src/**/*.ts",
+      "tests/**/*.ts",
+      "scripts/**/*.mjs",
+      "src/**/*.cjs",
+      "vitest.config.ts",
+    ],
     languageOptions: {
       globals: {
         ...globals.node,

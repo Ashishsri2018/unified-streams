@@ -313,9 +313,13 @@ export class Updater {
       const state = this.stateStore.get();
       const pinned = this.config.providerSha;
       if (pinned) {
-        const loaded = await this.loadSnapshotFromDisk(pinned);
+        const loaded = await this.loadSnapshotWithFallback(pinned);
         if (loaded) {
-          await this.activateLoadedSnapshot(loaded.snapshot, loaded.entries);
+          await this.activateLoadedSnapshot(
+            loaded.snapshot,
+            loaded.entries,
+            loaded.promotedFromPrevious,
+          );
           return;
         }
         await this.runOnce("bootstrap-pinned");
@@ -323,9 +327,13 @@ export class Updater {
       }
 
       if (state.activeSha) {
-        const loaded = await this.loadSnapshotFromDisk(state.activeSha);
+        const loaded = await this.loadSnapshotWithFallback(state.activeSha);
         if (loaded) {
-          await this.activateLoadedSnapshot(loaded.snapshot, loaded.entries);
+          await this.activateLoadedSnapshot(
+            loaded.snapshot,
+            loaded.entries,
+            loaded.promotedFromPrevious,
+          );
           return;
         }
       }
@@ -347,9 +355,13 @@ export class Updater {
 
       const sha = this.config.providerSha ?? this.stateStore.get().activeSha;
       if (!sha) return false;
-      const loaded = await this.loadSnapshotFromDisk(sha);
+      const loaded = await this.loadSnapshotWithFallback(sha);
       if (!loaded) return false;
-      await this.activateLoadedSnapshot(loaded.snapshot, loaded.entries);
+      await this.activateLoadedSnapshot(
+        loaded.snapshot,
+        loaded.entries,
+        loaded.promotedFromPrevious,
+      );
       return true;
     } catch (error) {
       this.logger.warn("provider_preload_failed", { error: errorMessage(error) });
@@ -1335,14 +1347,54 @@ export class Updater {
     }
   }
 
+  private async loadSnapshotWithFallback(
+    requestedSha: string,
+  ): Promise<{
+    snapshot: ProviderSnapshot;
+    entries: UpstreamProviderEntry[];
+    promotedFromPrevious: boolean;
+  } | null> {
+    const primary = await this.loadSnapshotFromDisk(requestedSha);
+    if (primary && this.isUsableSnapshot(primary)) {
+      return { ...primary, promotedFromPrevious: false };
+    }
+
+    const previousSha = this.stateStore.get().previousSha;
+    if (
+      !previousSha ||
+      previousSha === requestedSha ||
+      !isSafeTargetSha(previousSha) ||
+      !(await fileExists(this.snapshotDir(previousSha)))
+    ) {
+      return null;
+    }
+    const previous = await this.loadSnapshotFromDisk(previousSha);
+    if (!previous || !this.isUsableSnapshot(previous)) return null;
+    this.logger.warn("provider_snapshot_fallback_previous", {
+      failedSha: requestedSha,
+      sha: previousSha,
+    });
+    return { ...previous, promotedFromPrevious: true };
+  }
+
+  private isUsableSnapshot(loaded: {
+    snapshot: ProviderSnapshot;
+    entries: UpstreamProviderEntry[];
+  }): boolean {
+    const hasActiveEntries = loaded.entries.some((entry) => this.isActive(entry));
+    return !hasActiveEntries || loaded.snapshot.bundles.size > 0;
+  }
+
   private async activateLoadedSnapshot(
     snapshot: ProviderSnapshot,
     entries: UpstreamProviderEntry[],
+    promotedFromPrevious = false,
   ): Promise<void> {
     const state = this.stateStore.get();
     const now = nowIso();
-    const previousSha =
-      state.activeSha && state.activeSha !== snapshot.sha
+    const previousSha = promotedFromPrevious
+      ? null
+      : state.activeSha && state.activeSha !== snapshot.sha
         ? state.activeSha
         : state.previousSha;
     const providers: Record<string, ProviderStateEntry> = {};

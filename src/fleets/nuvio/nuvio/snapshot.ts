@@ -60,9 +60,14 @@ const MISSING_MARKER = "missing.json";
 
 export type SnapshotSource = "disk" | "bundled" | "network";
 
-interface DiskState {
+interface PreviousSnapshotState {
   sha: string;
   fetchedAt: number;
+}
+
+interface DiskState extends PreviousSnapshotState {
+  previousSha?: string;
+  previousFetchedAt?: number;
 }
 
 interface SnapshotData {
@@ -85,6 +90,17 @@ function errorMessage(error: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validPreviousSnapshot(
+  sha: unknown,
+  fetchedAt: unknown,
+  activeSha?: string,
+): PreviousSnapshotState | null {
+  if (typeof sha !== "string" || !SNAPSHOT_ID.test(sha)) return null;
+  if (sha === activeSha) return null;
+  if (typeof fetchedAt !== "number" || !Number.isFinite(fetchedAt)) return null;
+  return { sha, fetchedAt };
 }
 
 export class SnapshotManager {
@@ -436,7 +452,8 @@ export class SnapshotManager {
           const disk = await this.loadFromDisk(false, targetSha);
           if (disk) {
             const refreshed: NuvioSnapshot = { ...disk, fetchedAt: Date.now() };
-            await this.writeState(targetSha, refreshed.fetchedAt);
+            const previous = await this.readPreservedPrevious(targetSha);
+            await this.writeState(targetSha, refreshed.fetchedAt, previous);
             return this.activate(refreshed, "disk");
           }
         }
@@ -445,7 +462,8 @@ export class SnapshotManager {
           const active: NuvioSnapshot = { ...this.snapshot, fetchedAt: Date.now() };
           this.snapshot = active;
           this.lastError = null;
-          await this.writeState(targetSha, active.fetchedAt);
+          const previous = await this.readPreservedPrevious(targetSha);
+          await this.writeState(targetSha, active.fetchedAt, previous);
           this.logger.info("nuvio_snapshot_reused", {
             sha: targetSha,
             source: "active",
@@ -465,6 +483,10 @@ export class SnapshotManager {
         }
 
         await this.persist(targetSha, snapshotData);
+        const previous = await this.previousSnapshotForPersist(
+          targetSha,
+          diskState,
+        );
         const snapshot: NuvioSnapshot = {
           sha: targetSha,
           fetchedAt: Date.now(),
@@ -473,9 +495,9 @@ export class SnapshotManager {
           dir: this.snapshotDir(targetSha),
           providerIds: snapshotData.manifest.scrapers.map((entry) => entry.id),
         };
-        await this.writeState(targetSha, snapshot.fetchedAt);
+        await this.writeState(targetSha, snapshot.fetchedAt, previous);
         this.activate(snapshot, "network");
-        await this.cleanupSnapshots(targetSha);
+        await this.cleanupSnapshots(targetSha, previous ? previous.sha : null);
         return snapshot;
       });
     } catch (error) {
@@ -487,6 +509,15 @@ export class SnapshotManager {
             error: message,
           });
           return this.snapshot;
+        }
+        const disk = await this.loadFromDisk(false);
+        if (disk) {
+          this.logger.warn("nuvio_snapshot_refresh_failed_using_disk", {
+            error: message,
+          });
+          const active = this.activate(disk, "disk");
+          this.lastError = message;
+          return active;
         }
         const bundled = await this.loadBundled(false);
         if (bundled) {
@@ -847,14 +878,93 @@ export class SnapshotManager {
     const state = await this.readState();
     if (!state) return null;
     if (!SNAPSHOT_ID.test(state.sha)) return null;
-    if (expectedSha && state.sha !== expectedSha) return null;
-    if (requireFresh && !this.isFresh(state.fetchedAt)) return null;
 
-    return this.loadFromDirectory(
-      this.snapshotDir(state.sha),
+    const candidates: Array<{
+      state: PreviousSnapshotState;
+      previous: boolean;
+    }> = [{ state, previous: false }];
+    const previous = this.previousFromState(state);
+    if (previous) {
+      candidates.push({ state: previous, previous: true });
+    }
+
+    for (const candidate of candidates) {
+      const candidateState = candidate.state;
+      if (expectedSha && candidateState.sha !== expectedSha) continue;
+      if (requireFresh && !this.isFresh(candidateState.fetchedAt)) continue;
+      const loaded = await this.loadFromDirectory(
+        this.snapshotDir(candidateState.sha),
+        candidateState.sha,
+        candidateState.fetchedAt,
+      );
+      if (!loaded) continue;
+      if (candidate.previous) {
+        await this.writeState(candidateState.sha, candidateState.fetchedAt);
+        this.logger.warn("nuvio_snapshot_fallback_previous", {
+          sha: candidateState.sha,
+          failedSha: state.sha,
+        });
+      }
+      return loaded;
+    }
+    return null;
+  }
+
+  private previousFromState(
+    state: DiskState | null | undefined,
+  ): PreviousSnapshotState | null {
+    if (!state) return null;
+    return validPreviousSnapshot(
+      state.previousSha,
+      state.previousFetchedAt,
       state.sha,
-      state.fetchedAt,
     );
+  }
+
+  private async readPreservedPrevious(
+    activeSha: string,
+  ): Promise<PreviousSnapshotState | null> {
+    const state = await this.readState();
+    const previous = this.previousFromState(state);
+    if (!previous || previous.sha === activeSha) return null;
+    return previous;
+  }
+
+  private async previousSnapshotForPersist(
+    targetSha: string,
+    diskState: DiskState | null,
+  ): Promise<PreviousSnapshotState | null> {
+    const candidates: PreviousSnapshotState[] = [];
+    if (this.snapshot) {
+      candidates.push({
+        sha: this.snapshot.sha,
+        fetchedAt: this.snapshot.fetchedAt,
+      });
+    }
+    if (diskState) {
+      candidates.push({ sha: diskState.sha, fetchedAt: diskState.fetchedAt });
+    }
+
+    const seen = new Set<string>([targetSha]);
+    for (const candidate of candidates) {
+      if (seen.has(candidate.sha)) continue;
+      seen.add(candidate.sha);
+      const valid = validPreviousSnapshot(
+        candidate.sha,
+        candidate.fetchedAt,
+        targetSha,
+      );
+      if (!valid) continue;
+      if (await fileExists(this.snapshotDir(valid.sha))) return valid;
+    }
+
+    if (diskState && diskState.sha === targetSha) {
+      const kept = this.previousFromState(diskState);
+      if (kept && (await fileExists(this.snapshotDir(kept.sha)))) {
+        return kept;
+      }
+    }
+    return null;
   }
 
   private async loadBundled(
@@ -1024,19 +1134,52 @@ export class SnapshotManager {
       if (typeof value.fetchedAt !== "number" || !Number.isFinite(value.fetchedAt)) {
         return null;
       }
-      return { sha: value.sha, fetchedAt: value.fetchedAt };
+      const state: DiskState = { sha: value.sha, fetchedAt: value.fetchedAt };
+      const previous = validPreviousSnapshot(
+        value.previousSha,
+        value.previousFetchedAt,
+        value.sha,
+      );
+      if (previous) {
+        state.previousSha = previous.sha;
+        state.previousFetchedAt = previous.fetchedAt;
+      }
+      return state;
     } catch {
       return null;
     }
   }
 
-  private async writeState(sha: string, fetchedAt: number): Promise<void> {
-    await writeJsonAtomic(this.statePath(), { sha, fetchedAt });
+  private async writeState(
+    sha: string,
+    fetchedAt: number,
+    previous?: PreviousSnapshotState | null,
+  ): Promise<void> {
+    const state: Record<string, unknown> = { sha, fetchedAt };
+    const valid = previous
+      ? validPreviousSnapshot(previous.sha, previous.fetchedAt, sha)
+      : null;
+    if (valid) {
+      state.previousSha = valid.sha;
+      state.previousFetchedAt = valid.fetchedAt;
+    }
+    await writeJsonAtomic(this.statePath(), state);
   }
 
-  private async cleanupSnapshots(currentSha: string): Promise<void> {
+  private async cleanupSnapshots(
+    currentSha: string,
+    previousSha?: string | null,
+  ): Promise<void> {
+    const keep = new Set<string>([currentSha]);
+    if (previousSha === undefined) {
+      const state = await this.readState();
+      const previous = this.previousFromState(state);
+      if (previous) keep.add(previous.sha);
+    } else if (previousSha) {
+      keep.add(previousSha);
+    }
     for (const name of await listDirs(this.config.cacheDir)) {
-      if (name === currentSha) continue;
+      if (keep.has(name)) continue;
       if (name.includes(TEMP_MARKER)) {
         await removeDir(path.join(this.config.cacheDir, name)).catch(() => undefined);
         continue;
