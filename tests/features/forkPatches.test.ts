@@ -324,7 +324,7 @@ describe('fork patch applier (fail-soft)', () => {
   it('patches real Nuvio snapshot files in memory and keeps them syntactically valid', async () => {
     const wrap = (code: string) =>
       `(function(module,exports,require,fetch,TMDB_API_KEY,SCRAPER_SETTINGS,openWebView,__filename,__dirname){${code}\n})`;
-    for (const id of ['zyrvael', 'pynvix', 'quinox']) {
+    for (const id of ['zyrvael', 'pynvix', 'quinox', 'soryn']) {
       const code = await fs.readFile(
         path.resolve(`src/fleets/nuvio/snapshot/providers/${id}.js`),
         'utf-8',
@@ -334,6 +334,21 @@ describe('fork patch applier (fail-soft)', () => {
       expect(patched.skipped, id).toHaveLength(0);
       expect(() => new vm.Script(wrap(patched.code)), id).not.toThrow();
     }
+
+    const soryn = await fs.readFile(
+      path.resolve('src/fleets/nuvio/snapshot/providers/soryn.js'),
+      'utf-8',
+    );
+    const patchedSoryn = patchNuvioProviderCode(soryn, 'soryn');
+    expect(patchedSoryn.code).toContain('"/mobile/pv/playlist.php"');
+    expect(patchedSoryn.code).toContain('"/mobile/hs/playlist.php"');
+    expect(patchedSoryn.code).toContain('"Referer": mobileBase + "/home"');
+    expect(patchedSoryn.code).not.toContain('player.php');
+    expect(patchNuvioProviderCode(patchedSoryn.code, 'soryn')).toMatchObject({
+      applied: [],
+      alreadyApplied: ['nuvio-soryn-mobile-playlist'],
+      skipped: [],
+    });
 
     const zyrvael = await fs.readFile(
       path.resolve('src/fleets/nuvio/snapshot/providers/zyrvael.js'),
