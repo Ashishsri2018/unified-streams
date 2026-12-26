@@ -14,7 +14,7 @@ import path from 'node:path';
 // force-reinstalls the SA7 snapshot once when they differ, so installs made
 // before a patch existed still get patched even if the upstream SHA is
 // unchanged. Vega patches apply at snapshot load, so Vega needs no epoch.
-export const FORK_PATCH_EPOCH = 7;
+export const FORK_PATCH_EPOCH = 8;
 
 export interface ForkPatchLogger {
   warn(message: string): void;
@@ -446,6 +446,40 @@ const SA7_VEGAMOVIES_TITLE_GATE_STEPS: ForkPatchStep[] = [
   },
 ];
 
+// anikage matches browse hits with `includes` and falls back to results[0].
+// Empty `english` titles match every query via `cleanQ.includes("")`, and a
+// missing exact hit picks an unrelated first result (verified live 2026-12-26:
+// Parasite -> Bubblegum Crisis TOKYO 2040, year from TMDB relabeled as 2019).
+// Require a non-empty title match plus year overlap (when both years exist)
+// and fail closed instead of taking results[0].
+const SA7_ANIKAGE_TITLE_GATE_STEPS: ForkPatchStep[] = [
+  {
+    find:
+      '      const anime = results.find((r) => {\n' +
+      '        var _a2, _b2;\n' +
+      '        const eng = (((_a2 = r.title) == null ? void 0 : _a2.english) || "").toLowerCase();\n' +
+      '        const rom = (((_b2 = r.title) == null ? void 0 : _b2.romaji) || "").toLowerCase();\n' +
+      '        return eng.includes(cleanQ) || cleanQ.includes(eng) || rom.includes(cleanQ) || cleanQ.includes(rom);\n' +
+      '      }) || results[0];',
+    replace:
+      '      const reqAniYear = parseInt(String(meta.year || "").slice(0, 4), 10) || null;\n' +
+      '      const normAniTitle = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();\n' +
+      '      const wantAniTitle = normAniTitle(meta.title) || normAniTitle(cleanQ);\n' +
+      '      const anime = results.find((r) => {\n' +
+      '        var _a2, _b2;\n' +
+      '        const eng = normAniTitle(((_a2 = r.title) == null ? void 0 : _a2.english) || "");\n' +
+      '        const rom = normAniTitle(((_b2 = r.title) == null ? void 0 : _b2.romaji) || "");\n' +
+      '        if (!eng && !rom) return false;\n' +
+      '        const titleOk = [eng, rom].some((t) => t && (t === wantAniTitle || t.startsWith(wantAniTitle + " ") || wantAniTitle.startsWith(t + " ")));\n' +
+      '        if (!titleOk) return false;\n' +
+      '        const yr = parseInt(String(r.year || "").slice(0, 4), 10) || null;\n' +
+      '        if (reqAniYear && yr && Math.abs(yr - reqAniYear) > 1) return false;\n' +
+      '        return true;\n' +
+      '      });\n' +
+      '      if (!anime) return [];',
+  },
+];
+
 // play4u/vegaplay searchFallback takes the first /series/tt… href on the
 // search page, which is a trending carousel card (verified live
 // 2026-12-16: query "Breaking Bad" → first card Panchayat). Require the
@@ -596,6 +630,12 @@ export const SA7_FORK_PATCH_RULES: ForkPatchRule[] = [
   },
   {
     kind: 'replace',
+    id: 'sa7-anikage-title-gate',
+    relativePath: 'providers/anikage.js',
+    steps: SA7_ANIKAGE_TITLE_GATE_STEPS,
+  },
+  {
+    kind: 'replace',
     id: 'sa7-vegamovies-title-gate',
     relativePath: 'providers/vegamovies.js',
     steps: SA7_VEGAMOVIES_TITLE_GATE_STEPS,
@@ -677,6 +717,46 @@ export const NUVIO_FORK_PATCH_RULES: NuvioForkPatchRule[] = [
           '      const seasonFolder = listRes.data.file_list.find(\n' +
           '        f => f.file_name && new RegExp(`^season\\\\s*0*${seasonNum}$`, "i").test(f.file_name.trim())\n' +
           '      );',
+      },
+    ],
+  },
+  {
+    id: 'nuvio-qorva-alphabetic-title-gate',
+    providerId: 'qorva',
+    steps: [
+      {
+        // Alternative titles in non-Latin scripts reduce to year-only tokens
+        // in normWords() (e.g. Japanese Parasite alt title -> "2019"), which
+        // then matches unrelated 2019 posts. Keep only names containing at
+        // least one alphabetic word; full-title scoring stays unchanged.
+        find: '        return n && a.indexOf(n) === i && normWords(n).length;',
+        replace:
+          '        return n && a.indexOf(n) === i && normWords(n).some(function (w) { return /[a-z]/.test(w); });',
+      },
+    ],
+  },
+  {
+    id: 'nuvio-fyron-exact-title-only',
+    providerId: 'fyron',
+    steps: [
+      {
+        // pickDrama() fell back to results[0] when no exact title matched,
+        // so "Squid Game" selected an unrelated KissKH drama and would emit
+        // wrong-title streams once the Episode PNG JSON response is allowed.
+        find: '        return results[0];\n    }\n\n    function pickEpisode',
+        replace: '        return null;\n    }\n\n    function pickEpisode',
+      },
+    ],
+  },
+  {
+    id: 'nuvio-xylos-exact-title-only',
+    providerId: 'xylos',
+    steps: [
+      {
+        // searchSlug() fell back to results[0] when no exact title matched,
+        // so "Squid Game" became "Squid Girl" and emitted unrelated streams.
+        find: '            return results[0].slug || null;',
+        replace: '            return null;',
       },
     ],
   },

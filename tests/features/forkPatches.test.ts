@@ -201,6 +201,7 @@ describe('fork patch applier (fail-soft)', () => {
       'castle',
       'anizen',
       'animesky',
+      'anikage',
       'gokuhd',
       'rogmovies',
       'play4u',
@@ -213,7 +214,7 @@ describe('fork patch applier (fail-soft)', () => {
     const { logger } = makeLogger();
 
     const summary = await applySa7ForkPatches(tmpDir, logger);
-    expect(summary.applied).toBe(14);
+    expect(summary.applied).toBe(15);
 
     const moviesdrive = await fs.readFile(path.join(tmpDir, 'providers/moviesdrive.js'), 'utf-8');
     expect(moviesdrive).toContain('Season\\s*0*${seasonNum}(?!\\d)');
@@ -234,6 +235,10 @@ describe('fork patch applier (fail-soft)', () => {
 
     const animesky = await fs.readFile(path.join(tmpDir, 'providers/animesky.js'), 'utf-8');
     expect(animesky).toContain('if (matched.sim <= 0)');
+
+    const anikage = await fs.readFile(path.join(tmpDir, 'providers/anikage.js'), 'utf-8');
+    expect(anikage).toContain('if (!anime) return [];');
+    expect(anikage).not.toContain('}) || results[0];');
 
     for (const id of ['gokuhd', 'rogmovies']) {
       const code = await fs.readFile(path.join(tmpDir, `providers/${id}.js`), 'utf-8');
@@ -265,6 +270,7 @@ describe('fork patch applier (fail-soft)', () => {
       'castle',
       'anizen',
       'animesky',
+      'anikage',
       'gokuhd',
       'rogmovies',
       'play4u',
@@ -361,6 +367,113 @@ describe('fork patch applier (fail-soft)', () => {
     expect(calls.some((url) => url.includes('download-3-idiots'))).toBe(true);
   });
 
+  it('gates AniKage empty-title and wrong-year hits and fails closed', async () => {
+    await writeFixture(
+      'providers/anikage.js',
+      await fs.readFile(vendorProvider('anikage'), 'utf-8'),
+    );
+    const { logger } = makeLogger();
+    await applySa7ForkPatches(tmpDir, logger);
+    const patched = await fs.readFile(path.join(tmpDir, 'providers/anikage.js'), 'utf-8');
+
+    const browse = {
+      data: [
+        {
+          slug: 'kiseijuu',
+          year: 2014,
+          title: { romaji: 'Kiseijuu: Sei no Kakuritsu', english: 'Parasyte -the maxim-' },
+        },
+        {
+          slug: 'bubblegum',
+          year: 1987,
+          title: { romaji: 'Bubblegum Crisis', english: 'Bubblegum Crisis' },
+        },
+        {
+          slug: 'tokyo2040',
+          year: 1998,
+          title: { romaji: 'Bubblegum Crisis TOKYO 2040', english: null },
+        },
+        {
+          slug: 'parasite-dolls',
+          year: 2003,
+          title: { romaji: 'Parasite Dolls', english: 'Parasite Dolls' },
+        },
+        {
+          slug: 'parasite-music',
+          year: 2022,
+          title: { romaji: 'Parasite', english: 'Parasite' },
+        },
+      ],
+    };
+    const tmdb: Record<string, { title: string; release_date: string }> = {
+      '496243': { title: 'Parasite', release_date: '2019-05-30' },
+      '568': { title: 'Bubblegum Crisis TOKYO 2040', release_date: '1998-10-08' },
+    };
+    const calls: string[] = [];
+
+    function runProvider(tmdbId: string) {
+      const response = (data: unknown) => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => data,
+        text: async () => JSON.stringify(data),
+      });
+      const context = {
+        module: { exports: {} as Record<string, unknown> },
+        exports: {},
+        AbortSignal,
+        AbortController,
+        setTimeout,
+        clearTimeout,
+        URLSearchParams,
+        console,
+        fetch: async (input: string | URL | Request) => {
+          const url =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          calls.push(url);
+          if (url.includes('worker.zendax.me')) return response({});
+          if (url.includes('api.tmdb.org/3/movie/')) return response(tmdb[tmdbId] || {});
+          if (url.includes('/api/media/anime/browse')) return response(browse);
+          if (url.includes('/episodes') && !url.includes('/servers') && !url.includes('/sources')) {
+            return response({ episodes: [{ number: 1, seasonNumber: 1, episodeInSeason: 1 }] });
+          }
+          if (url.includes('/servers')) {
+            return response({ servers: [{ id: 'koto', label: 'Koto', subTypes: ['sub'] }] });
+          }
+          if (url.includes('/sources')) {
+            return response({ sources: [{ url: 'tokyo-source' }], subtitles: [] });
+          }
+          return response({});
+        },
+      };
+      vm.runInNewContext(patched, context);
+      const getStreams = context.module.exports.getStreams as (
+        tmdbId: string,
+        mediaType: string,
+        season: number | null,
+        episode: number | null,
+      ) => Promise<Array<{ name: string; url: string }>>;
+      return getStreams(tmdbId, 'movie', null, null);
+    }
+
+    calls.length = 0;
+    const wrongTitle = await runProvider('496243');
+    expect(wrongTitle).toEqual([]);
+    expect(calls.some((url) => /\/api\/media\/anime\/[^/]+\/episodes/.test(url))).toBe(false);
+    expect(calls.some((url) => url.includes('/browse?q=Parasite'))).toBe(true);
+
+    calls.length = 0;
+    const rightTitle = await runProvider('568');
+    expect(rightTitle).toHaveLength(1);
+    expect(rightTitle[0]?.name).toContain('Bubblegum Crisis TOKYO 2040');
+    expect(calls.some((url) => url.includes('/api/media/anime/tokyo2040/episodes'))).toBe(true);
+  });
+
   it('patches KickAssAnime media Origin and preserves it through the gateway response', async () => {
     // Shape of the active, non-bundled SA7 snapshot's stream constructor.
     const upstream = [
@@ -421,7 +534,7 @@ describe('fork patch applier (fail-soft)', () => {
   it('patches real Nuvio snapshot files in memory and keeps them syntactically valid', async () => {
     const wrap = (code: string) =>
       `(function(module,exports,require,fetch,TMDB_API_KEY,SCRAPER_SETTINGS,openWebView,__filename,__dirname){${code}\n})`;
-    for (const id of ['zyrvael', 'pynvix', 'quinox', 'soryn', 'haylox']) {
+    for (const id of ['zyrvael', 'pynvix', 'quinox', 'qorva', 'fyron', 'soryn', 'haylox', 'xylos']) {
       const code = await fs.readFile(
         path.resolve(`src/fleets/nuvio/snapshot/providers/${id}.js`),
         'utf-8',
@@ -454,6 +567,252 @@ describe('fork patch applier (fail-soft)', () => {
     const patchedZyrvael = patchNuvioProviderCode(zyrvael, 'zyrvael');
     expect(patchedZyrvael.code).toContain('SCRAPER_SETTINGS.enable720p');
     expect(patchedZyrvael.code).not.toContain('quality: "1080p",');
+
+    const qorva = await fs.readFile(
+      path.resolve('src/fleets/nuvio/snapshot/providers/qorva.js'),
+      'utf-8',
+    );
+    const patchedQorva = patchNuvioProviderCode(qorva, 'qorva');
+    expect(patchedQorva.code).toContain(
+      'normWords(n).some(function (w) { return /[a-z]/.test(w); })',
+    );
+    expect(patchNuvioProviderCode(patchedQorva.code, 'qorva')).toMatchObject({
+      applied: [],
+      alreadyApplied: ['nuvio-qorva-alphabetic-title-gate'],
+      skipped: [],
+    });
+    const runQorva = async (code: string) => {
+      const queries: string[] = [];
+      const tmdb = {
+        title: 'Parasite',
+        original_title: '기생충',
+        release_date: '2019-05-30',
+        genres: [],
+        production_countries: [],
+        alternative_titles: {
+          results: [
+            {
+              iso_3166_1: 'JP',
+              title: 'パラサイト 半地下の家族：2019',
+            },
+          ],
+        },
+      };
+      const context = {
+        module: { exports: {} as Record<string, unknown> },
+        exports: {},
+        setTimeout,
+        clearTimeout,
+        TextEncoder,
+        crypto,
+        fetch: async (input: string | URL | Request) => {
+          const url =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          if (url.includes('api.themoviedb.org')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => tmdb,
+              text: async () => JSON.stringify(tmdb),
+            };
+          }
+          if (url.includes('__data.json') && new URL(url).searchParams.has('q')) {
+            queries.push(new URL(url).searchParams.get('q') || '');
+            return { ok: true, status: 200, text: async () => '{"type":"chunk","data":[]}' };
+          }
+          return { ok: true, status: 200, text: async () => '' };
+        },
+      };
+      vm.runInNewContext(code, context);
+      const streams = await (
+        context.module.exports.getStreams as (
+          tmdbId: number,
+          mediaType: string,
+        ) => Promise<unknown[]>
+      )(496243, 'movie');
+      return { queries: [...new Set(queries)], streams };
+    };
+    expect((await runQorva(qorva)).queries).toContain('2019');
+    const patchedQorvaRun = await runQorva(patchedQorva.code);
+    expect(patchedQorvaRun.queries).toEqual(['Parasite', 'parasite']);
+    expect(patchedQorvaRun.streams).toEqual([]);
+
+    const fyron = await fs.readFile(
+      path.resolve('src/fleets/nuvio/snapshot/providers/fyron.js'),
+      'utf-8',
+    );
+    const patchedFyron = patchNuvioProviderCode(fyron, 'fyron');
+    expect(patchedFyron.code).toContain('        return null;\n    }\n\n    function pickEpisode');
+    expect(patchedFyron.code).not.toContain('        return results[0];');
+    expect(patchNuvioProviderCode(patchedFyron.code, 'fyron')).toMatchObject({
+      applied: [],
+      alreadyApplied: ['nuvio-fyron-exact-title-only'],
+      skipped: [],
+    });
+    const runFyron = async (code: string, searchResults: unknown[]) => {
+      const calledUrls: string[] = [];
+      const context = {
+        module: { exports: {} as Record<string, unknown> },
+        exports: {},
+        setTimeout,
+        clearTimeout,
+        TextEncoder,
+        crypto,
+        fetch: async (input: string | URL | Request) => {
+          const url =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          calledUrls.push(url);
+          let data: unknown = {};
+          if (url.includes('api.themoviedb.org/3/tv/93405')) {
+            data = { name: 'Squid Game' };
+          } else if (url.includes('/api/DramaList/Search')) {
+            data = searchResults;
+          } else if (url.includes('/api/DramaList/Drama/')) {
+            data = { episodes: [{ id: 501, number: 1 }] };
+          } else if (url.includes('enc-kisskh?text=501&type=vid')) {
+            data = { status: 200, result: 'vid-key' };
+          } else if (url.includes('/api/DramaList/Episode/501.png')) {
+            data = { Video: 'https://cdn.example/Squid.Game.S01E01.m3u8', Type: 1 };
+          } else if (url.includes('enc-kisskh')) {
+            data = { status: 200, result: 'sub-key' };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => data,
+            text: async () => JSON.stringify(data),
+          };
+        },
+      };
+      vm.runInNewContext(code, context);
+      const streams = await (
+        context.module.exports.getStreams as (
+          tmdbId: number,
+          mediaType: string,
+          season: number,
+          episode: number,
+        ) => Promise<Array<{ url: string }>>
+      )(93405, 'tv', 1, 1);
+      return { streams, calledUrls };
+    };
+    const wrongFyron = await runFyron(
+      fyron,
+      [{ id: 999, title: 'Game of True Love', episodesCount: 56 }],
+    );
+    expect(wrongFyron.streams).toHaveLength(1);
+    expect(wrongFyron.calledUrls.some((url) => url.includes('/api/DramaList/Drama/999'))).toBe(true);
+    const gatedFyron = await runFyron(
+      patchedFyron.code,
+      [{ id: 999, title: 'Game of True Love', episodesCount: 56 }],
+    );
+    expect(gatedFyron.streams).toEqual([]);
+    expect(gatedFyron.calledUrls.some((url) => url.includes('/api/DramaList/Drama/999'))).toBe(
+      false,
+    );
+    const exactFyron = await runFyron(
+      patchedFyron.code,
+      [
+        { id: 999, title: 'Game of True Love', episodesCount: 56 },
+        { id: 777, title: 'Squid Game', episodesCount: 9 },
+      ],
+    );
+    expect(exactFyron.streams).toHaveLength(1);
+    expect(exactFyron.calledUrls.some((url) => url.includes('/api/DramaList/Drama/777'))).toBe(
+      true,
+    );
+
+    const xylos = await fs.readFile(
+      path.resolve('src/fleets/nuvio/snapshot/providers/xylos.js'),
+      'utf-8',
+    );
+    const patchedXylos = patchNuvioProviderCode(xylos, 'xylos');
+    expect(patchedXylos.code).toContain('            return null;');
+    expect(patchedXylos.code).not.toContain('return results[0].slug || null;');
+    expect(patchNuvioProviderCode(patchedXylos.code, 'xylos')).toMatchObject({
+      applied: [],
+      alreadyApplied: ['nuvio-xylos-exact-title-only'],
+      skipped: [],
+    });
+    const runXylos = async (code: string, searchResults: unknown[], sourceLabel: string) => {
+      const calledUrls: string[] = [];
+      const context = {
+        module: { exports: {} as Record<string, unknown> },
+        exports: {},
+        setTimeout,
+        clearTimeout,
+        TextEncoder,
+        crypto,
+        fetch: async (input: string | URL | Request) => {
+          const url =
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.toString()
+                : input.url;
+          calledUrls.push(url);
+          let data: unknown = {};
+          if (url.includes('api.themoviedb.org/3/tv/93405?')) {
+            data = { name: 'Squid Game', first_air_date: '2021-09-17', seasons: [] };
+          } else if (url.includes('/tv/93405/season/1')) {
+            data = { name: 'Season 1' };
+          } else if (url.includes('/api/media/anime/search')) {
+            data = { data: searchResults };
+          } else if (url.includes('/sources')) {
+            data = { sources: [{ url: sourceLabel }], subtitles: [] };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => data,
+            text: async () => JSON.stringify(data),
+          };
+        },
+      };
+      vm.runInNewContext(code, context);
+      const streams = await (
+        context.module.exports.getStreams as (
+          tmdbId: number,
+          mediaType: string,
+          season: number,
+          episode: number,
+        ) => Promise<Array<{ url: string }>>
+      )(93405, 'tv', 1, 1);
+      return { streams, calledUrls };
+    };
+    const wrongXylos = await runXylos(
+      xylos,
+      [{ slug: 'squid-girl', title: { english: 'Squid Girl' } }],
+      'wrong-source',
+    );
+    expect(wrongXylos.streams).not.toEqual([]);
+    expect(
+      wrongXylos.calledUrls.some((url) => url.includes('/squid-girl/episodes/1/sources')),
+    ).toBe(true);
+    const gatedXylos = await runXylos(
+      patchedXylos.code,
+      [{ slug: 'squid-girl', title: { english: 'Squid Girl' } }],
+      'wrong-source',
+    );
+    expect(gatedXylos.streams).toEqual([]);
+    expect(gatedXylos.calledUrls.some((url) => url.includes('/squid-girl/'))).toBe(false);
+    const exactXylos = await runXylos(
+      patchedXylos.code,
+      [
+        { slug: 'squid-girl', title: { english: 'Squid Girl' } },
+        { slug: 'squid-game-anime', title: { english: 'Squid Game' } },
+      ],
+      'right-source',
+    );
+    expect(exactXylos.streams).toHaveLength(1);
+    expect(exactXylos.streams[0]?.url).toContain('right-source');
 
     const haylox = await fs.readFile(
       path.resolve('src/fleets/nuvio/snapshot/providers/haylox.js'),

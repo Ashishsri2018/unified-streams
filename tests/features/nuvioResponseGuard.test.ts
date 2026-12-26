@@ -38,6 +38,77 @@ describe('Nuvio provider response guard', () => {
     expect(() => guardProviderResponse(response, url)).toThrow(/blocked binary response/);
   });
 
+  it('allows the KissKH Episode JSON-in-PNG endpoint', async () => {
+    const url =
+      'https://kisskh.ovh/api/DramaList/Episode/49526.png?err=false&ts=&time=&kkey=KEY';
+    const payload = JSON.stringify({
+      Video: 'https://hls09.cdnvideo11.shop/hls09/ep.1.720.m3u8',
+      Type: 1,
+    });
+    const response = makeResponse(url, { 'content-type': 'image/png' }, payload);
+
+    const guarded = guardProviderResponse(response, url);
+
+    expect(guarded.url).toBe(url);
+    expect(await guarded.json()).toEqual({
+      Video: 'https://hls09.cdnvideo11.shop/hls09/ep.1.720.m3u8',
+      Type: 1,
+    });
+  });
+
+  it('keeps image and media responses blocked outside the KissKH Episode PNG endpoint', () => {
+    const pngUrl = 'https://kisskh.ovh/api/DramaList/Episode/49526.jpg';
+    expect(() =>
+      guardProviderResponse(
+        makeResponse(pngUrl, { 'content-type': 'image/png' }, '{"Video":"https://x"}'),
+        pngUrl,
+      ),
+    ).toThrow(/blocked binary response/);
+
+    const episodeUrl =
+      'https://kisskh.ovh/api/DramaList/Episode/49526.png?err=false&ts=&time=&kkey=KEY';
+    for (const contentType of ['video/mp4', 'application/octet-stream']) {
+      expect(() =>
+        guardProviderResponse(
+          makeResponse(episodeUrl, { 'content-type': contentType }, new Uint8Array(8)),
+          episodeUrl,
+        ),
+      ).toThrow(/blocked binary response/);
+    }
+
+    const redirectedUrl = 'https://cdn.example/real.png';
+    expect(() =>
+      guardProviderResponse(
+        makeResponse(redirectedUrl, { 'content-type': 'image/png' }, '{"Video":"https://x"}'),
+        episodeUrl,
+      ),
+    ).toThrow(/blocked binary response/);
+  });
+
+  it('keeps the body cap on the KissKH Episode JSON-in-PNG endpoint', async () => {
+    const url = 'https://kisskh.ovh/api/DramaList/Episode/49526.png?err=false&ts=&time=&kkey=KEY';
+    const oversized = makeResponse(
+      url,
+      { 'content-type': 'image/png', 'content-length': '20000000' },
+      '{"Video":"https://x"}',
+    );
+    expect(() => guardProviderResponse(oversized, url)).toThrow(/blocked oversized response/);
+
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(5));
+        controller.enqueue(new Uint8Array(5));
+        controller.close();
+      },
+    });
+    const guarded = guardProviderResponse(
+      makeResponse(url, { 'content-type': 'image/png' }, body),
+      url,
+      { maxBytes: 8 },
+    );
+    await expect(guarded.text()).rejects.toThrow(/blocked oversized response/);
+  });
+
   it('allows a small bounded 206 range probe for binary media', () => {
     const url = 'https://cdn.example/Steps.2026.1080p.WEB-DL.mkv?sig=1';
     const response = makeResponse(

@@ -138,6 +138,17 @@ function isBinaryContentType(contentType: string): boolean {
   return BINARY_PROVIDER_CONTENT_TYPE.test(normalized);
 }
 
+// KissKH serves its Episode API payload as JSON (video URLs) under an
+// `image/png` content type and a `.png` path. Allow only that exact endpoint
+// shape so the provider can parse it; every other image/media response stays
+// blocked and the body cap below still applies.
+const KISSKH_EPISODE_PNG_PATH = /^\/api\/DramaList\/Episode\/\d+\.png$/i;
+
+function isKissKhEpisodeJsonResponse(url: string, contentType: string): boolean {
+  const normalized = contentType.split(";")[0].trim().toLowerCase();
+  return normalized === "image/png" && KISSKH_EPISODE_PNG_PATH.test(safeUrlPath(url));
+}
+
 /**
  * Scrapers should only parse HTML/JSON. Refuse direct media/archive downloads
  * and oversized bodies before a provider can buffer them with .text()/.json().
@@ -161,13 +172,14 @@ export function guardProviderResponse(
       `blocked oversized response (${contentLength} bytes, ${contentType || "unknown type"}) from ${host}`,
     );
   }
-  if (isBinaryContentType(contentType) && !safeRangeProbe) {
-    void response.body?.cancel().catch(() => undefined);
-    throw new ProviderResponseLimitError(`blocked binary response (${contentType}) from ${host}`);
-  }
   const isMediaPath =
     MEDIA_OR_ARCHIVE_PATH.test(safeUrlPath(finalUrl)) ||
     MEDIA_OR_ARCHIVE_PATH.test(safeUrlPath(requestedUrl));
+  const isKissKhEpisodeJson = isKissKhEpisodeJsonResponse(finalUrl, contentType);
+  if (isBinaryContentType(contentType) && !safeRangeProbe && !isKissKhEpisodeJson) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new ProviderResponseLimitError(`blocked binary response (${contentType}) from ${host}`);
+  }
   if (isMediaPath && !safeRangeProbe) {
     void response.body?.cancel().catch(() => undefined);
     throw new ProviderResponseLimitError(`blocked media/archive response from ${host}`);
