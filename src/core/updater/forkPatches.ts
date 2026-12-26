@@ -14,7 +14,7 @@ import path from 'node:path';
 // force-reinstalls the SA7 snapshot once when they differ, so installs made
 // before a patch existed still get patched even if the upstream SHA is
 // unchanged. Vega patches apply at snapshot load, so Vega needs no epoch.
-export const FORK_PATCH_EPOCH = 6;
+export const FORK_PATCH_EPOCH = 7;
 
 export interface ForkPatchLogger {
   warn(message: string): void;
@@ -410,6 +410,42 @@ const SA7_BEST_MATCH_STEPS: ForkPatchStep[] = [
   },
 ];
 
+// vegamovies `searchVega` returns every fuzzy ts-search hit (verified live
+// 2026-12-26: "3 Idiots" returns 318 hits led by The Apothecary Diaries
+// because the token "3" matched; "Sacred Games" returns The Sacred Jewel /
+// The Seed of the Sacred Fig), and getStreams then takes searchResults[0]
+// and labels unrelated links as the requested title. Accept only a candidate
+// containing every meaningful requested title word (prefix-tolerant for
+// plural/suffix drift), and fail closed when nothing matches.
+const SA7_VEGAMOVIES_TITLE_GATE_STEPS: ForkPatchStep[] = [
+  {
+    find: '      const bestMatch = searchResults[0];',
+    replace:
+      '      const normTitle = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\\s+/g, " ").trim();\n' +
+      '      const titleStopWords = new Set(["the", "a", "an", "of", "and", "or", "in", "on", "at", "to", "for"]);\n' +
+      '      const wantTitle = normTitle(mediaInfo.title);\n' +
+      '      const wantWords = wantTitle.split(" ").filter((w) => w.length > 1 && !titleStopWords.has(w));\n' +
+      '      let bestMatch = null;\n' +
+      '      if (wantTitle) {\n' +
+      '        for (const cand of searchResults) {\n' +
+      '          const ct = normTitle(cand.title);\n' +
+      '          if (!ct) continue;\n' +
+      '          const ctWords = ct.split(" ");\n' +
+      '          if (wantWords.length) {\n' +
+      '            const all = wantWords.every((w) => ctWords.includes(w) || (w.length >= 4 && ctWords.some((t) => t.length >= 4 && (t.indexOf(w) === 0 || w.indexOf(t) === 0))));\n' +
+      '            if (all) { bestMatch = cand; break; }\n' +
+      '          } else if (ct.indexOf(wantTitle) !== -1) {\n' +
+      '            bestMatch = cand;\n' +
+      '            break;\n' +
+      '          }\n' +
+      '        }\n' +
+      '        if (!bestMatch) return [];\n' +
+      '      } else {\n' +
+      '        bestMatch = searchResults[0];\n' +
+      '      }',
+  },
+];
+
 // play4u/vegaplay searchFallback takes the first /series/tt… href on the
 // search page, which is a trending carousel card (verified live
 // 2026-12-16: query "Breaking Bad" → first card Panchayat). Require the
@@ -560,6 +596,30 @@ export const SA7_FORK_PATCH_RULES: ForkPatchRule[] = [
   },
   {
     kind: 'replace',
+    id: 'sa7-vegamovies-title-gate',
+    relativePath: 'providers/vegamovies.js',
+    steps: SA7_VEGAMOVIES_TITLE_GATE_STEPS,
+  },
+  {
+    kind: 'replace',
+    id: 'sa7-moviebox-placeholder-filter',
+    relativePath: 'providers/moviebox.js',
+    steps: [
+      {
+        // Same unsigned raw /other/YYYY/MM/ placeholder MP4 family as the
+        // existing September skip; production returned the same 23-second
+        // placeholder for both 3 Idiots and Sacred Games in October.
+        find:
+          '              if (finalStreamUrl === rawStreamUrl && rawStreamUrl.includes("/other/2026/09/"))\n' +
+          '                continue;',
+        replace:
+          '              if (finalStreamUrl === rawStreamUrl && /\\/other\\/2026\\/(?:09|10)\\//.test(rawStreamUrl))\n' +
+          '                continue;',
+      },
+    ],
+  },
+  {
+    kind: 'replace',
     id: 'sa7-play4u-search-fallback-title-gate',
     relativePath: 'providers/play4u.js',
     steps: SA7_SEARCH_FALLBACK_STEPS,
@@ -628,6 +688,21 @@ export const NUVIO_FORK_PATCH_RULES: NuvioForkPatchRule[] = [
         // Index 62-63 of the 64-char nonce alphabet were unreachable.
         find: 'Math.random() * 62',
         replace: 'Math.random() * 64',
+      },
+    ],
+  },
+  {
+    id: 'nuvio-haylox-html-url-reject',
+    providerId: 'haylox',
+    steps: [
+      {
+        // Production payload emitted an upstream HTML landing page
+        // (www.fzmovies.cms/movie-3 Idiots_720P-.html/season-0/...); media
+        // responses are playlist/file URLs, never .html pages. Reject them
+        // in the shared stream constructor so direct and walked fields agree.
+        find: '    function toStream(url, qualityKey) {\n        if (!url) return null;',
+        replace:
+          '    function toStream(url, qualityKey) {\n        if (!url || /\\.html?(?:[/?#]|$)/i.test(url)) return null;',
       },
     ],
   },

@@ -205,13 +205,15 @@ describe('fork patch applier (fail-soft)', () => {
       'rogmovies',
       'play4u',
       'vegaplay',
+      'vegamovies',
+      'moviebox',
     ]) {
       await writeFixture(`providers/${id}.js`, await fs.readFile(vendorProvider(id), 'utf-8'));
     }
     const { logger } = makeLogger();
 
     const summary = await applySa7ForkPatches(tmpDir, logger);
-    expect(summary.applied).toBe(12);
+    expect(summary.applied).toBe(14);
 
     const moviesdrive = await fs.readFile(path.join(tmpDir, 'providers/moviesdrive.js'), 'utf-8');
     expect(moviesdrive).toContain('Season\\s*0*${seasonNum}(?!\\d)');
@@ -248,6 +250,15 @@ describe('fork patch applier (fail-soft)', () => {
       expect(code).not.toContain('const match = pattern.exec(searchHtml);');
     }
 
+    const vegamovies = await fs.readFile(path.join(tmpDir, 'providers/vegamovies.js'), 'utf-8');
+    expect(vegamovies).toContain('const wantWords = wantTitle.split(" ").filter');
+    expect(vegamovies).toContain('if (!bestMatch) return [];');
+    expect(vegamovies).not.toContain('const bestMatch = searchResults[0];');
+
+    const moviebox = await fs.readFile(path.join(tmpDir, 'providers/moviebox.js'), 'utf-8');
+    expect(moviebox).toContain('/\\/other\\/2026\\/(?:09|10)\\//.test(rawStreamUrl)');
+    expect(moviebox).not.toContain('rawStreamUrl.includes("/other/2026/09/")');
+
     for (const id of [
       'moviesdrive',
       'hdhub4u',
@@ -258,10 +269,96 @@ describe('fork patch applier (fail-soft)', () => {
       'rogmovies',
       'play4u',
       'vegaplay',
+      'vegamovies',
+      'moviebox',
     ]) {
       const code = await fs.readFile(path.join(tmpDir, `providers/${id}.js`), 'utf-8');
       expect(() => new vm.Script(code), id).not.toThrow();
     }
+  });
+
+  it('gates VegaMovies fuzzy search hits by requested title and fails closed', async () => {
+    await writeFixture(
+      'providers/vegamovies.js',
+      await fs.readFile(vendorProvider('vegamovies'), 'utf-8'),
+    );
+    const { logger } = makeLogger();
+    await applySa7ForkPatches(tmpDir, logger);
+    const patched = await fs.readFile(path.join(tmpDir, 'providers/vegamovies.js'), 'utf-8');
+    const calls: string[] = [];
+
+    function runProvider(hits: Array<{ document: Record<string, unknown> }>) {
+      const response = (data: unknown) => ({
+        ok: true,
+        status: 200,
+        json: async () => data,
+        text: async () => JSON.stringify(data),
+      });
+      const context = {
+        module: { exports: {} as Record<string, unknown> },
+        exports: {},
+        AbortSignal,
+        AbortController,
+        setTimeout,
+        clearTimeout,
+        URLSearchParams,
+        console,
+        fetch: async (input: string | URL | Request) => {
+          const url =
+            typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          calls.push(url);
+          if (url.includes('api.tmdb.org/3/find/tt1187043')) {
+            return response({
+              movie_results: [{ id: 20453, title: '3 Idiots', release_date: '2009-12-25' }],
+            });
+          }
+          if (url.includes('domains.json')) {
+            return response({ vegamovies: 'https://vegamoviez.test' });
+          }
+          if (url.includes('ts-search.php')) {
+            return response({ found: hits.length, hits });
+          }
+          return response({});
+        },
+      };
+      vm.runInNewContext(patched, context);
+      const getStreams = context.module.exports.getStreams as (
+        tmdbId: string,
+        mediaType: string,
+        season: number | null,
+        episode: number | null,
+      ) => Promise<unknown[]>;
+      return getStreams('tt1187043', 'movie', null, null);
+    }
+
+    const wrongOnly = await runProvider([
+      {
+        document: {
+          post_title: 'Download The Apothecary Diaries (Season 1 - 3) Anime Series 1080p',
+          permalink: '/download-the-apothecary-diaries/',
+        },
+      },
+    ]);
+    expect(wrongOnly).toEqual([]);
+    expect(calls.some((url) => url.includes('download-the-apothecary-diaries'))).toBe(false);
+
+    calls.length = 0;
+    await runProvider([
+      {
+        document: {
+          post_title: 'Download The Sacred Jewel (Season 1) K-DRAMA Series 1080p',
+          permalink: '/download-the-sacred-jewel/',
+        },
+      },
+      {
+        document: {
+          post_title: 'Download 3 Idiots (2009) Hindi 1080p WEB-DL',
+          permalink: '/download-3-idiots/',
+        },
+      },
+    ]);
+    expect(calls.some((url) => url.includes('download-the-sacred-jewel'))).toBe(false);
+    expect(calls.some((url) => url.includes('download-3-idiots'))).toBe(true);
   });
 
   it('patches KickAssAnime media Origin and preserves it through the gateway response', async () => {
@@ -324,7 +421,7 @@ describe('fork patch applier (fail-soft)', () => {
   it('patches real Nuvio snapshot files in memory and keeps them syntactically valid', async () => {
     const wrap = (code: string) =>
       `(function(module,exports,require,fetch,TMDB_API_KEY,SCRAPER_SETTINGS,openWebView,__filename,__dirname){${code}\n})`;
-    for (const id of ['zyrvael', 'pynvix', 'quinox', 'soryn']) {
+    for (const id of ['zyrvael', 'pynvix', 'quinox', 'soryn', 'haylox']) {
       const code = await fs.readFile(
         path.resolve(`src/fleets/nuvio/snapshot/providers/${id}.js`),
         'utf-8',
@@ -357,6 +454,57 @@ describe('fork patch applier (fail-soft)', () => {
     const patchedZyrvael = patchNuvioProviderCode(zyrvael, 'zyrvael');
     expect(patchedZyrvael.code).toContain('SCRAPER_SETTINGS.enable720p');
     expect(patchedZyrvael.code).not.toContain('quality: "1080p",');
+
+    const haylox = await fs.readFile(
+      path.resolve('src/fleets/nuvio/snapshot/providers/haylox.js'),
+      'utf-8',
+    );
+    const patchedHaylox = patchNuvioProviderCode(haylox, 'haylox');
+    expect(patchedHaylox.code).toContain(
+      'if (!url || /\\.html?(?:[/?#]|$)/i.test(url)) return null;',
+    );
+    expect(patchNuvioProviderCode(patchedHaylox.code, 'haylox')).toMatchObject({
+      applied: [],
+      alreadyApplied: ['nuvio-haylox-html-url-reject'],
+    });
+    const hayloxContext = {
+      module: { exports: {} as Record<string, unknown> },
+      exports: {},
+      setTimeout,
+      clearTimeout,
+      TextEncoder,
+      crypto,
+      fetch: async (input: string | URL | Request) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const data = url.includes('enc-dec.app')
+          ? { result: 'encrypted-id' }
+          : {
+              stream: {
+                qualities: {
+                  '1080p': {
+                    url: 'https://www.fzmovies.cms/movie-3 Idiots_720P-.html/season-0/episode-0-r480P-h265',
+                  },
+                  '720p': { url: 'https://cdn.example/master.m3u8' },
+                },
+              },
+            };
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(data),
+        };
+      },
+    };
+    vm.runInNewContext(patchedHaylox.code, hayloxContext);
+    const hayloxStreams = await (
+      hayloxContext.module.exports.getStreams as (
+        tmdbId: number,
+        mediaType: string,
+      ) => Promise<Array<{ url: string }>>
+    )(1187043, 'movie');
+    expect(hayloxStreams).toHaveLength(1);
+    expect(hayloxStreams[0]?.url).toBe('https://cdn.example/master.m3u8');
 
     const drifted = zyrvael.replace('quality: "1080p",', 'quality: otherQuality,');
     const driftResult = patchNuvioProviderCode(drifted, 'zyrvael');
